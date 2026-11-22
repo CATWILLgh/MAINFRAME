@@ -164,6 +164,20 @@ class RepositoryContractTests(unittest.TestCase):
                 self.assertNotIn(source, forbidden)
                 self.assertFalse(source.startswith(("docs/", "tests/", ".github/")))
 
+    def test_bootstrap_source_paths_resolve(self):
+        bootstrap = (ROOT / "ADAPT-MAINFRAME.md").read_text(encoding="utf-8")
+        _, heading, body = bootstrap.partition("\n## Establish the source and target\n")
+        self.assertTrue(heading, "Bootstrap source requirements are missing.")
+        requirements = body.partition("\n## ")[0]
+        for reference in re.findall(r"`([\w./-]+)`", requirements):
+            if "/" not in reference and "." not in reference:
+                continue
+            with self.subTest(reference=reference):
+                relative = Path(reference)
+                self.assertFalse(relative.is_absolute(), reference)
+                path = (ROOT / relative).resolve()
+                self.assertTrue(path.is_relative_to(ROOT) and path.exists(), reference)
+
     def test_local_markdown_links_resolve(self):
         pattern = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
         failures = []

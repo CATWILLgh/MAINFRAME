@@ -29,6 +29,23 @@ Reconstruct the actual chain from the global baseline through the project root t
 
 Treat archives, backups, Trash, fixtures, caches, dependencies, and vendor trees as inactive unless documented discovery rules actually include them.
 
+## Diagnose an affected hook event
+
+When a hook is missing, appears twice, or has an unexpected effect, identify
+the affected event, workspace, and product surface. Use the host's effective
+hook diagnostics when available. For each relevant callback, identify its
+source and owner, event, matcher, enabled and trust state, handler, and timeout.
+Check which declarations are loaded and how precedence, merging, or
+deduplication affects dispatch.
+
+Distinguish declarations, effective registrations, and observed executions for
+the same event occurrence. Where execution is observed, check the handler's
+result and which output or effect the host actually applied. If runtime evidence
+is missing, report the limits of static findings. Use a targeted, harmless probe
+only within existing authority and only when the callbacks it could trigger are
+known and safe to run. Route any authorized correction to the owning project
+configuration or the canonical source that generates it.
+
 ## Surface conflicts proactively
 
 Verify a suspected conflict against actual scope and precedence before reporting it. Do not manufacture a problem from harmless inheritance, intentional specialization, or wording that has the same effect.

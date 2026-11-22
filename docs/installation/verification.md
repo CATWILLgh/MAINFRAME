@@ -134,6 +134,9 @@ hooks, first establish that the exact fixture callback ran; silence from an
 unregistered fixture cannot prove clean behavior or safe disable. For roles,
 inspect the actual child and native action result.
 
+Use the [implicit skill invocation probe](../../tests/probes/skill-invocation.md)
+to check the project-harness and React routing boundary in fresh sessions.
+
 Read relevant documentation and schemas once per mechanism and retain their
 small useful conclusions. Inspect diagnostic fields needed for the current
 claim instead of printing entire schemas or repeated component bodies. Rerun a
