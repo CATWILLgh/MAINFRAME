@@ -178,6 +178,29 @@ class RepositoryContractTests(unittest.TestCase):
                 path = (ROOT / relative).resolve()
                 self.assertTrue(path.is_relative_to(ROOT) and path.exists(), reference)
 
+    def test_readme_compatibility_versions_match_adapters(self):
+        from installer import codex, zcode
+
+        versions = {
+            "Codex Desktop": (codex.CURRENT_DESKTOP_RUNTIME, codex.SKILL_DELIVERY_DESKTOP_RUNTIMES),
+            "Codex CLI": (codex.KNOWN_RUNTIME, set()),
+            "ZCode Desktop": (zcode.CURRENT_DESKTOP_RUNTIME,
+                              zcode.SINGLE_SKILL_RUNTIMES | zcode.SKILL_DELIVERY_RUNTIMES),
+        }
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        section = readme.partition("\n## Where MAINFRAME installs\n")[2].partition("\n## ")[0]
+        rows = [line.strip().strip("|").split("|") for line in section.splitlines()
+                if line.lstrip().startswith("|")]
+        for product, (current, skill_updates) in versions.items():
+            with self.subTest(product=product):
+                matches = [cells[1:] for cells in rows if cells[0].strip().startswith(f"[{product}](")]
+                self.assertEqual(len(matches), 1, f"README.md must list {product} once.")
+                full_delivery, other_paths = matches[0]
+                self.assertEqual(re.findall(r"`([^`]+)`", full_delivery), [current],
+                                 "README.md full delivery version differs from the adapter.")
+                for version in re.findall(r"`([^`]+)`", other_paths):
+                    self.assertIn(version, skill_updates, "README.md lists an unsupported skill update version.")
+
     def test_local_markdown_links_resolve(self):
         pattern = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
         failures = []
@@ -215,4 +238,5 @@ class RepositoryContractTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
     unittest.main()
