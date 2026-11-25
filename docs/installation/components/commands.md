@@ -10,8 +10,8 @@ global representation that:
 - exposes the stable command name to the user;
 - keeps the full body out of routine context until invocation;
 - preserves explicit user activation rather than autonomous execution;
-- preserves the source's argument contract (existing commands take no arguments;
-  `todo` consumes the user's following idea or update text);
+- preserves the source's input contract, including free-form text in the same
+  message for `todo` and the two review commands;
 - runs in the user's current project rather than the MAINFRAME source project
   unless the command itself says otherwise.
 
@@ -77,11 +77,21 @@ tickets into MAINFRAME harness feedback or implicitly invoke initialization.
 ## `mainframe-review-branch`
 
 Deliver the [current-branch review command](../../../commands/mainframe-review-branch.md)
-as an explicit no-argument workflow in the receiving worktree. It compares
-pending branch changes with integration, publication, and release evidence,
-then repairs and verifies authorized local work in dependency order. Preserve
-the local checkpoint and read-only assignment boundaries. The invocation alone
-supplies no authority to push, merge, release, or perform live provider actions.
+as an explicit workflow in the receiving worktree. Preserve the caller's scope
+and questions in the invocation. In a delivery review it starts from the
+version running in the intended environment. Preserve its local checkpoint
+and read-only assignment boundaries. A push, merge, or rollout needs separate
+authority.
+
+## `mainframe-review-incoming`
+
+Deliver the [incoming review command](../../../commands/mainframe-review-incoming.md)
+as an explicit workflow. Preserve plain text alongside the invocation. It can
+identify the repository, narrow the review, ask questions, or supply specific
+approval. The command owns PR/MR discovery and verified engineering repairs in
+the source branch. Preserve its approval boundary for merge and deployment.
+Apply the host's ordinary prose handling and the existing explicit invocation
+policy.
 
 ## Verify
 
@@ -97,6 +107,9 @@ boundary in the test task; do not add arguments to a no-argument command. Do not
 execute `mainframe-project-skill`, ticket campaigns, or actual initialization as an installation
 side effect. If the target cannot expose loading safely, keep that proof at
 `verification: pending`; file contents alone do not prove invocation.
+
+For the review commands, put a synthetic target and a read-only constraint in the
+invocation message and confirm the host passes both with the command body.
 
 For optional native-memory adaptation, check actual persistent primary-session
 recall through the documented mechanism without real user content. Lack of a

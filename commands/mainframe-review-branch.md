@@ -1,9 +1,11 @@
 # Review and repair the current branch before release
 
-Run only on explicit invocation. It takes no arguments. Review the current
-branch and relevant uncommitted work before integration or release. Correct
-evidenced regressions and engineering defects in scope, verify them, and make
-local checkpoints. Follow any narrower assignment, including read-only review.
+Run only on explicit invocation. Use the caller's message and context for the
+publication or deployment target, questions, and limits. Review the current
+branch and relevant uncommitted work before publication, integration, or
+release. Correct evidenced regressions and engineering defects in scope, verify
+them, and make local checkpoints. Follow any narrower assignment, including
+read-only review.
 This command supplies local repair and commit authority. A push, merge, release,
 or live provider action needs its own authority. Preserve the current branch,
 checkout, unrelated work, and partial staging.
@@ -17,19 +19,17 @@ Resume from the actual branch, verified batches, and outstanding decisions.
   relevant untracked source files. Identify which existing changes belong to
   the assigned result before adopting them. Exclude secrets, scratch files,
   generated residue, and work whose ownership is unclear from commits.
-- Determine the intended integration target from the assigned scope, project
-  workflow, or current merge request. Use ancestry to find the branch delta.
-  On a release or integration branch, use the verified deployed or last
-  accepted revision when that defines the pending work. Use a user-supplied
-  stage or other comparison only for the stated scope. If a comparison is
-  missing, review what can be bounded and report the exact gap.
-- Check publication against the intended remote ref and delivery against the
-  actual target environment. Use production as the default delivery target
-  when the project has one. Keep test and stage evidence tied to those
-  environments. Use current authorized read-only evidence and distinguish it
-  from cached refs. Map the deployed artifact to its source revision for each
-  affected deployable unit. A green pipeline or branch name alone cannot
-  establish deployment. Report unknowns explicitly.
+- Resolve the intended ref or environment from the assignment and established
+  project workflow. For publication, compare with the actual destination ref
+  and use ancestry to find the relevant integration delta against the accepted
+  base. Use production as the fallback delivery target when the project has one
+  and neither the assignment nor the workflow selects another target.
+- For delivery, start with the version actually running in the selected
+  environment and review the full range to the candidate. Map each affected
+  deployable unit's running artifact to its source revision. Use current
+  authorized read-only evidence and distinguish it from cached refs or CI
+  results. When the baseline is unknown, review what can be bounded and report
+  the missing comparison.
 - Include unpublished local commits and relevant dirty work, and include
   published branch changes still pending release. Check for equivalent changes
   delivered under another commit before repeating them. If history diverged,

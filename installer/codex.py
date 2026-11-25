@@ -506,7 +506,11 @@ class Codex:
             body = (self.root / entry["source"]).read_text()
             if name == "mainframe-init":
                 body = re.sub(r"<!-- MAINFRAME OPTIONAL BLOCK: native-primary-memory.*?<!-- END MAINFRAME OPTIONAL BLOCK: native-primary-memory -->\n?", "", body, flags=re.S)
-            arguments = "accepts the caller's prose as arguments" if name == "todo" else "takes no arguments"
+            arguments = (
+                "accepts the caller's prose as arguments"
+                if name in {"todo", "mainframe-review-branch", "mainframe-review-incoming"}
+                else "takes no arguments"
+            )
             description = "Explicit user command: " + body.splitlines()[0].lstrip("# ") + ". User invocation only; " + arguments + "."
             packaged = "---\nname: " + name + "\ndescription: " + json.dumps(description) + "\n---\n\n" + body
             artifacts[self.skills / name / "SKILL.md"] = (packaged.encode(), 0o600, "commands." + name, False)
