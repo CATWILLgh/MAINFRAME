@@ -675,6 +675,9 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(self.invoke(PRE_SHELL_TRANSPORT, "printf clean").stdout, "")
         literal = self.invoke(PRE_SHELL_TRANSPORT, "printf %s ';' rg -r example", operation="quoted-data")
         self.assertEqual((literal.returncode, literal.stdout, literal.stderr), (0, "", ""))
+        clipboard = self.invoke(PRE_SHELL_TRANSPORT, "mainframe-secret set FIXTURE --clipboard>/dev/null",
+                                operation="protected-stdout")
+        self.assertEqual((clipboard.returncode, clipboard.stdout, clipboard.stderr), (0, "", ""))
 
         denied = json.loads(
             self.invoke(PRE_SHELL_TRANSPORT, "mainframe-secret get synthetic").stdout

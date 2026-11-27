@@ -193,7 +193,8 @@ consumer invocation. Its denial never quotes the credential name or value.
 For a direct `set`, a following unquoted shell control operator ends that
 invocation; the next command is not a positional credential value. Quoted or
 escaped operator literals remain arguments, and an actual extra value still
-causes a denial. Keep the standalone `get` boundary unchanged.
+causes a denial. A protected mode can have one trailing stdout redirection
+with one literal destination. This normalization applies only to `set`.
 
 Keep the detector stateless and silent on allowed actions. It is deliberately
 not a shell parser, authorization mechanism, or credential sandbox. Protect

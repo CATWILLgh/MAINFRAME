@@ -70,6 +70,9 @@ class ZCodeHookFixture(unittest.TestCase):
         literal = self.invoke(zcode_hook.PRE_SHELL_TRANSPORT,
                               self.payload("printf %s ';' rg -r example", "quoted-data"))
         self.assertEqual((literal.returncode, literal.stdout, literal.stderr), (0, "", ""))
+        clipboard = self.invoke(zcode_hook.PRE_SHELL_TRANSPORT,
+                                 self.payload("mainframe-secret set FIXTURE --clipboard>/dev/null", "protected-stdout"))
+        self.assertEqual((clipboard.returncode, clipboard.stdout, clipboard.stderr), (0, "", ""))
 
         (self.detectors / "mainframe-secret-access.py").write_text(
             "def decision_reason(command): return 'synthetic denial'\n"
