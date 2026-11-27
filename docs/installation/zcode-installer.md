@@ -226,7 +226,7 @@ python3 -B install.py zcode uninstall
 python3 -B install.py zcode recover
 ```
 
-Use `--hook NAME` with an identity from the inventory's `hooks` group for an individual hook.
+Use `--hook NAME` with an individual hook identity supported by the adapter.
 Disable markers are checked by the cached inline launcher; they do not depend
 on a native configuration reload. Uninstall disables first and waits for the
 bounded maintained callbacks before retiring implementation. It preserves
@@ -238,12 +238,16 @@ No lifecycle command runs a native acceptance campaign.
 
 ## Skill reminders
 
-The installer delivers the shared positive-only reminder method and this
-product's [native binding](../../hooks/skill-reminder-routing.md#native-bindings).
-An already considered skill stays quiet; reminders neither block nor continue
-a model. Existing disable choices are preserved. Start a fresh Desktop
-conversation after updating registrations; file convergence does not establish
-native receipt or skill application.
+ZCode reports the automatic reminder as unsupported because callbacks lack
+the effective skill policy. Skills are still delivered for native discovery.
+Full delivery removes owned reminder registrations and files. The updated
+bridge keeps cached reminder callbacks silent and retains the Bash guards.
+
+Bounded delivery on `3.14.3.7762` and `3.14.5.7961` cannot retire registrations
+and support files. If those artifacts are still installed, full reconciliation
+requires a reviewed full-mapping build. The existing
+`install.py zcode disable --hook mainframe-skill-reminder` control can silence
+the older reminder on its own while keeping the Bash guards active.
 
 Native role settings (`color`, `model`, `thoughtLevel`, `injectAgentsMd`) remain
 per-installation choices. Receipts separately hash the managed role core, so a

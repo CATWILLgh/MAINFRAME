@@ -134,7 +134,7 @@ class ZCodeHookFixture(unittest.TestCase):
             json.loads(secret.stdout)["hookSpecificOutput"]["permissionDecision"], "deny"
         )
 
-    def test_before_shell_combines_guard_and_skill_advice_with_individual_disables(self):
+    def test_before_shell_preserves_guards_without_suggesting_unverified_skills(self):
         data = self.payload("synthetic")
         data["cwd"] = self.temporary.name
         detectors = {"mainframe-secret-access": SimpleNamespace(decision_reason=lambda command: "deny"),
@@ -142,26 +142,38 @@ class ZCodeHookFixture(unittest.TestCase):
         skill = SimpleNamespace(advise=lambda *args: "skill advice")
         with (patch.object(zcode_hook, "ROOT", self.root),
               patch.object(zcode_hook, "_load_detector", side_effect=detectors.get),
-              patch.object(zcode_hook, "skill_advice", skill)):
+              patch.object(zcode_hook, "skill_advice", skill, create=True)):
             result = zcode_hook._dispatch_data("mainframe-before-shell", self.state, data)
             specific = result["hookSpecificOutput"]
             self.assertEqual(specific["permissionDecisionReason"], "deny")
             self.assertIn("guard advice", specific["additionalContext"])
-            self.assertIn("skill advice", specific["additionalContext"])
-            (self.root / ".disabled-mainframe-skill-reminder").touch()
-            data["tool_use_id"] = "second"
-            result = zcode_hook._dispatch_data("mainframe-before-shell", self.state, data)
-            self.assertNotIn("skill advice", result["hookSpecificOutput"].get("additionalContext", ""))
+            self.assertNotIn("skill advice", specific["additionalContext"])
             (self.root / ".disabled-mainframe-secret-access").touch()
             data["tool_use_id"] = "third"
             result = zcode_hook._dispatch_data("mainframe-before-shell", self.state, data)
             self.assertNotIn("permissionDecisionReason", result["hookSpecificOutput"])
-            (self.root / ".disabled-mainframe-skill-reminder").unlink()
             (self.root / ".disabled-mainframe-pre-shell").touch()
             data["tool_use_id"] = "fourth"
             result = zcode_hook._dispatch_data("mainframe-before-shell", self.state, data)
-            self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "skill advice")
-            self.assertNotIn("permissionDecisionReason", result["hookSpecificOutput"])
+            self.assertIsNone(result)
+
+    def test_cached_skill_advice_registration_is_silent(self):
+        (self.root / "native_skill_reminder.py").write_text(
+            "def known_failed(response): return False\n"
+            "def read_command(inputs, fields): return inputs[fields[0]]\n"
+            "def advise(*args): return 'synthetic skill advice'\n"
+        )
+        for event, tool, tool_input in (
+            ("PreToolUse", "Bash", {"command": "pwd"}),
+            ("PostToolUse", "Read", {"file_path": "/fixture/test_example.py"}),
+        ):
+            with self.subTest(event=event):
+                payload = self.payload()
+                payload.update(cwd=self.temporary.name, hook_event_name=event, tool_name=tool,
+                               tool_input=tool_input)
+                result = self.invoke("mainframe-skill-reminder", payload)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertFalse(self.state.exists())
 
     def test_secret_finding_is_a_native_denial_without_cwd_or_identity(self):
         payload = self.payload("mainframe-secret get synthetic")

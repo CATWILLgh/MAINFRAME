@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from installer import zcode_hook
-from installer.core import Conflict, encode_json, transact
+from installer.core import Conflict, digest, encode_json, transact
 from installer.runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS
 from installer.zcode import ZCode, FULL_MAPPING_RUNTIMES, hook_registration
 from installer.runtime import runtime_bin
@@ -193,11 +193,77 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
                 transact(changes, self.adapter.journal, self.adapter.allowed)
                 result = json.loads(self.adapter.config.read_bytes())["hooks"]["events"]["PreToolUse"]
                 actual = [hook for group in result if group.get("matcher") == "Bash" for hook in group["hooks"]]
-                if all(toggles):
+                if toggles[0]:
                     self.assertEqual([hook["args"][-2] for hook in actual], ["mainframe-before-shell"])
+                    self.assertTrue(actual[0]["enabled"])
                 else:
-                    self.assertEqual([hook["enabled"] for hook in actual], list(toggles))
+                    self.assertEqual([hook["args"][-2] for hook in actual], ["mainframe-pre-shell"])
+                    self.assertFalse(actual[0]["enabled"])
                 self.assertEqual(self.adapter.plan()[0], [])
+
+    def test_reminder_upgrade_retires_owned_files_and_preserves_native_policy(self):
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        name = "mainframe-skill-reminder"
+        receipt = self.adapter.receipt()
+        cfg = json.loads(self.adapter.config.read_bytes())
+        callback = hook_registration(self.adapter.hooks, name, self.adapter.event_state,
+                                     2000, runtime_bin(self.home))
+        group = {"matcher": "Bash|Read", "hooks": [callback]}
+        cfg["hooks"]["events"]["PostToolUse"].append(group)
+        receipt["hook_groups"]["PostToolUse"].append(group)
+        foreign = {"matcher": "Read", "hooks": [{"type": "process", "command": "user-check", "enabled": True}]}
+        cfg["hooks"]["events"]["PostToolUse"].append(foreign)
+        skill = self.adapter.skills / "mainframe-testing/SKILL.md"
+        cfg["skills"] = {str(skill): {"enable": False}}
+        retired_paths = [
+            self.adapter.hooks / filename for filename in
+            ("detectors/mainframe-skill-reminder.py", "native_skill_reminder.py",
+             "skill_reminder.py", "skill_profiles.py")
+        ]
+        retained = retired_paths[-1]
+        for path in retired_paths:
+            path.write_bytes(b"# synthetic former reminder artifact\n")
+            path.chmod(0o600)
+            receipt["files"][str(path)] = {
+                "component": "hooks." + name, "mode": 0o600, "owned": path != retained,
+                "retain": False, "sha256": digest(path.read_bytes()),
+            }
+        self.adapter.config.write_bytes(encode_json(cfg))
+        self.adapter.receipt_path.write_bytes(encode_json(receipt))
+
+        for version, validate in (("3.14.3.7762", "validate_content_update"),
+                                  ("3.14.5.7961", "validate_skill_delivery")):
+            bounded = ZCode(self.root, self.home, version=version)
+            with self.subTest(version=version), self.assertRaisesRegex(Conflict, "Bounded|bounded"):
+                getattr(bounded, validate)(bounded.plan()[0], bounded.receipt())
+        self.assertEqual(json.loads(self.adapter.config.read_bytes()), cfg)
+        self.assertTrue(all(path.is_file() for path in retired_paths))
+
+        transact(self.adapter.control(False, name), self.adapter.journal, self.adapter.allowed)
+        marker = self.adapter.hooks / (".disabled-" + name)
+        self.assertTrue(marker.is_file())
+        with self.assertRaisesRegex(Conflict, "Unknown maintained ZCode hook"):
+            self.adapter.control(True, name)
+        changes, report = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.assertIn(name, report["unsupported_full_contracts"])
+        self.assertNotIn(name, report["retained_partial_bindings"])
+        self.assertTrue(skill.is_file())
+        self.assertTrue(all(not path.exists() for path in retired_paths[:-1]))
+        self.assertTrue(retained.is_file())
+        updated = json.loads(self.adapter.config.read_bytes())
+        self.assertEqual(updated["skills"], cfg["skills"])
+        self.assertNotIn(group, updated["hooks"]["events"]["PostToolUse"])
+        self.assertIn(foreign, updated["hooks"]["events"]["PostToolUse"])
+        self.assertEqual(self.adapter.plan()[0], [])
+        changes, _ = self.adapter.plan(remove=True)
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.assertFalse(marker.exists())
+        self.assertTrue(retained.is_file())
+        remaining = json.loads(self.adapter.config.read_bytes())
+        self.assertEqual(remaining["skills"], cfg["skills"])
+        self.assertEqual(remaining["hooks"]["events"]["PostToolUse"], [foreign])
 
     def test_full_apply_does_not_activate_hooks_when_runtime_preparation_fails(self):
         specification = importlib.util.spec_from_file_location("mainframe_zcode_failed_runtime", self.root / "install.py")

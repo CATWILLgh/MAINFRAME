@@ -34,7 +34,8 @@ SHELL_HOOK_NAMES = ("mainframe-secret-access", "mainframe-rg-short-replace", "ma
 PRE_SHELL_TRANSPORT = "mainframe-pre-shell"
 PRE_EVENT_TRANSPORT = "mainframe-before-shell"
 POST_EDIT_TRANSPORT = "mainframe-post-edit"
-HOOK_NAMES = (*SHELL_HOOK_NAMES, "mainframe-code-quality", "mainframe-commit-checkpoint", "mainframe-skill-reminder", TODO_HOOK, "mainframe-fallow-quality")
+RETIRED_SKILL_REMINDER = "mainframe-skill-reminder"
+HOOK_NAMES = (*SHELL_HOOK_NAMES, "mainframe-code-quality", "mainframe-commit-checkpoint", TODO_HOOK, "mainframe-fallow-quality")
 RUNTIME_TOOLS = CODE_QUALITY_TOOLS
 HOOK_RENAMES = {
     "secret-access": "mainframe-secret-access",
@@ -55,6 +56,7 @@ COMPATIBLE_UPDATE_BRIDGE_SHA256 = {
 UNSUPPORTED = {
     "mainframe-code-quality": "The core edit lifecycle and revalidating completion guard are installed. The full contract remains unsupported because Stop drops advisory-only output unless it forces another model turn.",
     "mainframe-fallow-quality": "ZCode Stop delivers completion advice only by continuing the model; the canonical non-blocking completion advisory is unsupported in this build.",
+    RETIRED_SKILL_REMINDER: "ZCode hook callbacks do not expose the effective skill policy. Automatic reminders are unavailable.",
 }
 CURRENT_UNSUPPORTED = {
     **UNSUPPORTED,
@@ -142,8 +144,7 @@ def _is_validated_hook_config_update(before: bytes, after: bytes, base: Path, st
         expected["hooks"]["events"]["SessionStart"][0]["matcher"] = new_start["matcher"]
         changed = True
     variants = {
-        ("PreToolUse", "Bash"): [(PRE_SHELL_TRANSPORT, 5000), (PRE_EVENT_TRANSPORT, 7000), ("mainframe-skill-reminder", 2000)],
-        ("PostToolUse", "Bash|Read"): [("mainframe-skill-reminder", 2000)],
+        ("PreToolUse", "Bash"): [(PRE_SHELL_TRANSPORT, 5000), (PRE_EVENT_TRANSPORT, 7000)],
         ("PreToolUse", "Write|Edit"): [("mainframe-code-quality", 30000), (TODO_HOOK, 5000)],
         ("PostToolUse", "Write|Edit"): [("mainframe-code-quality", 60000), ("mainframe-commit-checkpoint", 5000), (POST_EDIT_TRANSPORT, 20000)],
         ("PostToolUseFailure", "Write|Edit"): [("mainframe-code-quality", 30000)],
@@ -384,10 +385,6 @@ class ZCode:
                 continue
             add(self.hooks / "detectors" / (name + ".py"), (self.root / "hooks" / (name + ".py")).read_bytes(), "hooks." + name)
         add(self.hooks / "bridge.py", Path(__file__).with_name("zcode_hook.py").read_bytes(), "hook transport")
-        for filename, sourcefile in (("skill_reminder.py", "codex_skill_reminder.py"),
-                                     ("native_skill_reminder.py", "native_skill_reminder.py")):
-            add(self.hooks / filename, Path(__file__).with_name(sourcefile).read_bytes(), "hooks.mainframe-skill-reminder")
-        add(self.hooks / "skill_profiles.py", Path(__file__).with_name("skill_profiles.py").read_bytes(), "hooks.mainframe-skill-reminder")
         helper = self.home / ".local/bin/mainframe-secret"
         located = shutil.which("mainframe-secret") if self.home == Path.home().resolve() else None
         if located and Path(located) != helper:
@@ -498,8 +495,7 @@ class ZCode:
             desired_groups = {
                 "PreToolUse": [
                     {"matcher": "Bash", "hooks": [hook_registration(
-                        self.hooks, PRE_SHELL_TRANSPORT, self.event_state,
-                        analyzer_bin=runtime_bin(self.home),
+                        self.hooks, PRE_EVENT_TRANSPORT, self.event_state, 7000, runtime_bin(self.home),
                     )]},
                     {"matcher": "Write|Edit", "hooks": [quality(30000)]},
                     {"matcher": "Write|Edit", "hooks": [hook_registration(self.hooks, TODO_HOOK, self.event_state)]},
@@ -512,22 +508,15 @@ class ZCode:
                     analyzer_bin=runtime_bin(self.home),
                 )]}],
             }
-            desired_groups["PreToolUse"].append({"matcher": "Bash", "hooks": [hook_registration(self.hooks, "mainframe-skill-reminder", self.event_state, 2000, runtime_bin(self.home))]})
-            desired_groups["PostToolUse"].append({"matcher": "Bash|Read", "hooks": [hook_registration(self.hooks, "mainframe-skill-reminder", self.event_state, 2000, runtime_bin(self.home))]})
             prior_shell = [group for group in prior_groups.get("PreToolUse", [])
                            if group.get("matcher") == "Bash"
                            and any(hook.get("args", [])[-2:-1] in
-                                   ([PRE_SHELL_TRANSPORT], ["mainframe-skill-reminder"], *([name] for name in SHELL_HOOK_NAMES))
+                                   ([PRE_SHELL_TRANSPORT], *([name] for name in SHELL_HOOK_NAMES))
                                    for hook in group.get("hooks", []))]
             shell_split_disabled = any(hook.get("enabled") is False
                                        for group in prior_shell for hook in group.get("hooks", []))
             if shell_split_disabled:
-                desired_groups["PreToolUse"] = [group for group in desired_groups["PreToolUse"] if group.get("matcher") != "Bash"]
-                desired_groups["PreToolUse"] = prior_shell + desired_groups["PreToolUse"]
-            else:
-                desired_groups["PreToolUse"] = [group for group in desired_groups["PreToolUse"] if group.get("matcher") != "Bash"]
-                desired_groups["PreToolUse"].insert(0, {"matcher": "Bash", "hooks": [hook_registration(
-                    self.hooks, PRE_EVENT_TRANSPORT, self.event_state, 7000, runtime_bin(self.home))]})
+                desired_groups["PreToolUse"][:1] = prior_shell
             if self.version in EXTENDED_HOOK_RUNTIMES:
                 desired_groups["PostToolUse"].append({"matcher": "Write|Edit", "hooks": [hook_registration(
                     self.hooks, "mainframe-fallow-quality", self.event_state, 10000, runtime_bin(self.home))]})
@@ -727,7 +716,7 @@ class ZCode:
         changes.append(Change.from_snapshot(self.config, config_snapshot, config, config_snapshot[1] or 0o600, "native registrations"))
         if remove:
             for name, owned in previous.get("disabled_markers", {}).items():
-                if name not in {*HOOK_NAMES, *HOOK_RENAMES}:
+                if name not in {*HOOK_NAMES, *HOOK_RENAMES, RETIRED_SKILL_REMINDER}:
                     raise Conflict("Unknown disabled hook in ZCode receipt.")
                 if owned:
                     marker = self.hooks / (".disabled-" + name)
@@ -945,6 +934,9 @@ class ZCode:
                                            not desired["hooks"][0]["enabled"]
                                            or regular_bytes(self.hooks / (".disabled-" + TODO_HOOK)) is not None)
                                        else prior.get("next_action") if not changed else None))
+        if RETIRED_SKILL_REMINDER in state["components"]["hooks"]:
+            set_component(state, ("hooks", RETIRED_SKILL_REMINDER), delivery="unsupported",
+                          reason=UNSUPPORTED[RETIRED_SKILL_REMINDER])
         actions = state.setdefault("next_actions", [])
         if changed and OPEN_SESSION_ACTION not in actions:
             actions.append(OPEN_SESSION_ACTION)
@@ -1036,8 +1028,12 @@ class ZCode:
         snapshot = observed(self.receipt_path); receipt = self.receipt(snapshot)
         if not receipt: raise Conflict("No maintained ZCode hook installation.")
         changes = []; markers = receipt.setdefault("disabled_markers", {})
-        for hook in (name,) if name else HOOK_NAMES:
-            if hook not in HOOK_NAMES: raise Conflict("Unknown maintained ZCode hook.")
+        names = (name,) if name else HOOK_NAMES
+        if not enabled and not name and str(self.hooks / "native_skill_reminder.py") in receipt["files"]:
+            names += (RETIRED_SKILL_REMINDER,)
+        for hook in names:
+            if hook not in HOOK_NAMES and (enabled or hook != RETIRED_SKILL_REMINDER):
+                raise Conflict("Unknown maintained ZCode hook.")
             path = self.hooks / (".disabled-" + hook); old = observed(path)
             if markers.get(hook) and old[0] is not None and old != (b"", 0o600):
                 raise Conflict("Owned ZCode disable marker was edited; preserve it for review.")
@@ -1053,7 +1049,9 @@ class ZCode:
             if state.get("target", {}).get("config_home") == str(self.zcode):
                 if state.get("schema_version") != 2:
                     raise Conflict("Reconcile the ZCode delivery state before controlling hooks.")
-                for hook in (name,) if name else HOOK_NAMES:
+                for hook in names:
+                    if hook == RETIRED_SKILL_REMINDER and hook in state.get("components", {}).get("hooks", {}):
+                        set_component(state, ("hooks", hook), delivery="unsupported", reason=UNSUPPORTED[hook])
                     if hook in UNSUPPORTED:
                         continue
                     set_component(state, ("hooks", hook), delivery="installed", verification="pending",

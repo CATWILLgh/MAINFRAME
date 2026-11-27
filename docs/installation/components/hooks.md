@@ -23,7 +23,7 @@ This table covers Codex Desktop `0.169.0-alpha.11.1` and ZCode Desktop
 | `mainframe-code-quality` | Pre/post `apply_patch`, then `Stop` or `SubagentStop` | Pre/post `Write\|Edit` with failure cleanup, then `Stop` |
 | `mainframe-commit-checkpoint` | `PostToolUse apply_patch` | `PostToolUse Write\|Edit` |
 | `mainframe-fallow-quality` | `PreToolUse apply_patch` checks new-file existence. `PostToolUse` emits advice for exact edits. | `PostToolUse Write\|Edit` with exact reconstruction |
-| `mainframe-skill-reminder` | Pre/post `Bash` and `SubagentStart` for known roles | Pre/post `Bash` and `PostToolUse Read` in the primary runtime |
+| `mainframe-skill-reminder` | Pre/post `Bash` and `SubagentStart` for known roles | Unsupported because callback payloads lack effective skill policy |
 | `mainframe-subagent-selection` | `PreToolUse collaborationspawn_agent` when both fields are exposed | Unsupported by the ordinary `Agent` tool's per-call input schema |
 
 Fallow advice stays on the successful edit event because neither reviewed
@@ -31,8 +31,8 @@ product offers non-blocking model advice at `Stop`. ZCode ordinary subagents
 also lack a runner for these callbacks.
 
 Fresh reviewed Desktop mappings combine quality, Fallow, and checkpoint advice
-into one successful-edit callback and one context message. They also combine
-Bash guard output and skill advice.
+into one successful-edit callback and one context message. Both combine the
+Bash guards. Codex also includes eligible skill advice in that callback.
 Keep distinct detectors and disable markers behind these private transports.
 Isolate detector exceptions so an unavailable advisory cannot suppress a
 recognized denial from another detector. Limit combined text to 1600 characters

@@ -267,6 +267,7 @@ def zcode_main(args, root, parser):
         SKILL_DELIVERY_RUNTIMES as ZCODE_SKILL_DELIVERY_RUNTIMES,
         SINGLE_SKILL_RUNTIMES as ZCODE_SINGLE_SKILL_RUNTIMES,
         TODO_DELIVERY_RUNTIMES as ZCODE_TODO_DELIVERY_RUNTIMES,
+        RETIRED_SKILL_REMINDER as ZCODE_RETIRED_SKILL_REMINDER,
         runtime_tools as zcode_runtime_tools,
         desktop_version as zcode_version)
     if (args.codex_home
@@ -290,7 +291,8 @@ def zcode_main(args, root, parser):
         if version not in permitted:
             raise Conflict("Revalidate the maintained ZCode mapping for this build; supported full mapping is " + ZCODE_RUNTIME)
     from installer.zcode import HOOK_NAMES as ZCODE_HOOK_NAMES
-    if args.hook and args.hook not in ZCODE_HOOK_NAMES:
+    disabling_legacy_reminder = args.action == "disable" and args.hook == ZCODE_RETIRED_SKILL_REMINDER
+    if args.hook and args.hook not in ZCODE_HOOK_NAMES and not disabling_legacy_reminder:
         parser.error("Unknown maintained ZCode hook")
     adapter = ZCode(root, args.home, args.zcode_home, version, args.surface, args.adopt_existing)
     zcode_tools = zcode_runtime_tools(version, args.surface)

@@ -691,10 +691,10 @@ fixed operation keys, and expiry, never source or raw native IDs. Disable/missin
 a cached launcher must remain harmless after files are retired. Native receipt
 and useful application require separate observations from a successful callback.
 
-The maintained adapters deliver this advisory in Codex and ZCode. Native
-timing, identity and missing role-start advice are
-listed in the [native binding table](skill-reminder-routing.md#native-bindings).
-File delivery is not proof of native activation or useful skill application.
+The maintained Codex adapter delivers this advisory. ZCode reports it as
+unsupported because callback payloads lack effective skill policy. The
+[native binding table](skill-reminder-routing.md#native-bindings) gives the
+timing, identity requirements, and verification boundary.
 
 Implemented routes, deferred candidates and per-skill counterexamples are
 documented in [the routing design](skill-reminder-routing.md). Its status table

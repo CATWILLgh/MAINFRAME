@@ -78,6 +78,11 @@ class TodoZCodeTests(unittest.TestCase):
         return changes, report
 
     def test_narrow_delivery_preserves_unrelated_state_and_converges(self):
+        reminder = "mainframe-skill-reminder"
+        self.state["components"]["hooks"][reminder] = {
+            "source": "hooks/mainframe-skill-reminder.py", "delivery": "installed", "verification": "passed",
+        }
+        self.adapter.state_path.write_bytes(encode_json(self.state))
         changes, report = self.apply()
         destinations = {self.adapter.commands / "todo.md", self.adapter.hooks / "detectors/mainframe-todo-limits.py",
                         self.bridge, self.adapter.config, self.adapter.state_path, self.adapter.receipt_path}
@@ -98,6 +103,8 @@ class TodoZCodeTests(unittest.TestCase):
         self.assertEqual(state["user"], self.state["user"])
         self.assertEqual(state["components"]["hooks"]["old"], self.state["components"]["hooks"]["old"])
         self.assertEqual(state["components"]["hooks"][TODO]["verification"], "pending")
+        self.assertEqual(state["components"]["hooks"][reminder]["delivery"], "unsupported")
+        self.assertNotIn("verification", state["components"]["hooks"][reminder])
         self.assertEqual(self.plan()[0], [])
         self.assertIn("Primary", report["hook_scope"])
 

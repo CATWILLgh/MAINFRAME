@@ -57,6 +57,13 @@ The probe establishes the following current contracts:
   child construction still omits hook runners and workspace-hook ports; the
   call schema still has no per-call model or reasoning-effort field.
 
+The native session builds `disabledPaths` from effective skill overrides and
+dynamic workflow settings, or uses a host-provided skill service. The probe
+checks that the native scanner excludes a disabled skill path. The `akt` and
+`B2o` tool events carry operation data and identity to `LPn` for serialization.
+They carry neither that policy nor the effective catalog. Use the native
+catalog for skill selection in this build.
+
 Selected anchors below are **UTF-8 byte offsets** in the pinned runtime:
 
 | Boundary | Anchor | Offset |

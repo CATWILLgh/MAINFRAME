@@ -92,13 +92,13 @@ class ZCodeInstallationTests(unittest.TestCase):
         self.assertEqual(second['changes'], [])
         state = json.loads(self.adapter.state_path.read_text())
         reminder = state["components"]["hooks"]["mainframe-skill-reminder"]
-        self.assertEqual(reminder["delivery"], "installed")
-        self.assertEqual(reminder["verification"], "pending")
-        self.assertNotIn("reason", reminder)
-        self.assertTrue((self.adapter.hooks / "detectors" / "mainframe-skill-reminder.py").exists())
-        self.assertTrue(any("mainframe-skill-reminder" in path
-                             for path in self.adapter.receipt()["files"]))
-        self.assertIn("mainframe-skill-reminder", (self.adapter.config).read_text())
+        self.assertEqual(reminder["delivery"], "unsupported")
+        self.assertNotIn("verification", reminder)
+        self.assertIn("effective skill policy", reminder["reason"])
+        self.assertFalse((self.adapter.hooks / "detectors" / "mainframe-skill-reminder.py").exists())
+        self.assertFalse(any(record["component"] == "hooks.mainframe-skill-reminder"
+                             for record in self.adapter.receipt()["files"].values()))
+        self.assertNotIn("mainframe-skill-reminder", self.adapter.config.read_text())
         init_command = (self.adapter.commands / "mainframe-tickets-init.md").read_text()
         self.assertIn("<!-- MAINFRAME ticket rules: begin -->", init_command)
         self.assertIn("<!-- MAINFRAME ticket entry: end -->", init_command)
@@ -511,7 +511,7 @@ class ZCodeInstallationTests(unittest.TestCase):
         self.assertEqual(reports[2]['file_change_count'], 0)
         manifest = json.loads((self.source / 'ADAPTATION.example.json').read_text())
         component_count = sum(len(group) for group in manifest['components'].values())
-        expected_delivery = {'pending': 1, 'unsupported': 6}
+        expected_delivery = {'pending': 1, 'unsupported': 7}
         expected_delivery['installed'] = component_count - sum(expected_delivery.values())
         self.assertEqual(reports[2]['planned_delivery'], expected_delivery)
         self.assertEqual(reports[2]['planned_verification'], {
