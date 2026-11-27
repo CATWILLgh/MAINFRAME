@@ -30,9 +30,12 @@
 - Deliver the agreed behavior with the simplest complete solution. Trace the
   affected path and its callers to find what already works. Reuse suitable
   project code first. Prefer the standard library, native platform features,
-  or an existing dependency over a new implementation. Remove redundant
-  decisions and layers within scope while preserving required behavior. Add
-  complexity only for a concrete requirement or a demonstrated limit.
+  or an existing dependency over a new implementation. Choose clear local
+  code when it meets the contract with less upkeep than a new dependency.
+  Remove redundant decisions and layers within scope while preserving required
+  behavior and protections. Add complexity only for a concrete requirement
+  or a demonstrated limit. State material known limits of the chosen solution
+  and when they warrant revisiting.
 - Add a retry, fallback, or extra layer only for a reachable failure the
   established path cannot handle. Define its bound, side effects, and recovery
   owner. Keep required protections even for rare failures. Obtain agreement

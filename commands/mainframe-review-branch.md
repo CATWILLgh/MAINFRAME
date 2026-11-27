@@ -103,9 +103,11 @@ operator permissions within their established limits.
 
 Complete repairs that can be settled and verified in this review. Use
 `mainframe-record-project-problem` for evidenced work that needs a separate
-scope and can remain outside this result. State any unresolved decision or
-readiness blocker, its evidence, and what would resolve it. Continue unblocked
-repairs and checks.
+scope and can remain outside this result. Record unresolved decisions through
+the project's authorized ticket route with the affected behavior, evidence,
+viable choices, consequences, and acceptance condition. If recording is
+unavailable, include those details in the review. Keep readiness blockers
+visible and continue unblocked repairs and checks.
 
 Keep working notes in the conversation. Correct stale guidance in the owning
 command, skill, or instruction when it is part of the reviewed scope.
