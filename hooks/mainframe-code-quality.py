@@ -565,8 +565,13 @@ def _code_only(text: str, extension: str) -> str | None:
         return None
 
 
+_UNFINISHED = r"(?:TODO|FIXME|HACK|XXX)\b"
 _COMMENT_MARKERS = (
-    ("TODO/FIXME/HACK/XXX comment", re.compile(r"\b(?:TODO|FIXME|HACK|XXX)\b", re.IGNORECASE)),
+    ("TODO/FIXME/HACK/XXX comment", re.compile(
+        rf"^[ \t]*(?:\#+|//+|/\*+|\*+|--+|<!--)?[ \t]*{_UNFINISHED}"
+        rf"|(?<![\w/]){_UNFINISHED}[ \t]*(?=[:(])",
+        re.IGNORECASE | re.MULTILINE,
+    )),
     ("@ts-ignore / @ts-nocheck", re.compile(r"@ts-(?:ignore|nocheck)\b")),
     ("eslint-disable", re.compile(r"eslint-disable\b")),
     ("# type: ignore", re.compile(r"#\s*type:\s*ignore\b")),

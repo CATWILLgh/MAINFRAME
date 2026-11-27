@@ -267,6 +267,53 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
         self.assertIn("github_pat in .env:1", result.block_reason or "")
         self.assertNotIn(token, result.block_reason or "")
 
+    def test_stdin_message_preserves_staged_content_inspection(self) -> None:
+        token = _token()
+        (self.root / "staged.env").write_text(f"TOKEN={token}\n", encoding="utf-8")
+        self.git("add", "staged.env")
+        for command in (
+            "git commit -q -F -",
+            "git commit -qF-",
+            "git commit --file=-",
+            "printf 'fixture message' | git commit --file -",
+        ):
+            with self.subTest(command=command):
+                result = self.check(command)
+                self.assertIn("github_pat in staged.env:1", result.block_reason or "")
+                self.assertIsNone(result.advisory)
+                self.assertNotIn(token, result.block_reason or "")
+
+    def test_stdin_message_preserves_worktree_selection(self) -> None:
+        (self.root / "base.txt").write_text(f"TOKEN={_token()}\n", encoding="utf-8")
+        for command in (
+            "git commit -aF-",
+            "git commit --file - --only -- base.txt",
+            "git commit --include base.txt --file=-",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("github_pat in base.txt:1", self.check(command).block_reason or "")
+
+    def test_stdin_message_preserves_independent_metadata_inspection(self) -> None:
+        token = _token()
+        command = f"git commit --file=- --trailer='Review: {token}'"
+        for check in (self.check, DETECTOR.check_context_free_metadata):
+            with self.subTest(check=check.__name__):
+                result = check(command)
+                self.assertIn("github_pat in trailer", result.block_reason or "")
+                self.assertIsNone(result.advisory)
+                self.assertNotIn(token, result.block_reason or "")
+
+    def test_stdin_message_warns_only_where_precommit_coverage_is_incomplete(self) -> None:
+        (self.root / "base.txt").write_text(f"TOKEN={_token()}\n", encoding="utf-8")
+        result = self.check("printf 'fixture message' | git commit --file=-")
+        self.assertIsNone(result.block_reason)
+        self.assertIn("stdin_commit_metadata", result.advisory or "")
+        self.assertIn("commit message", result.advisory or "")
+        self.assertEqual(self.check("git commit --dry-run --file=-"), DETECTOR.CheckResult())
+        self.assertEqual(
+            DETECTOR.check_context_free_metadata("git commit --file=-"), DETECTOR.CheckResult()
+        )
+
     def test_existing_secret_and_unchanged_rename_do_not_create_a_new_finding(self) -> None:
         token = _token()
         source = self.root / "tracked.env"

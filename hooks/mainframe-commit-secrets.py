@@ -81,6 +81,7 @@ class CommitInvocation:
     pathspecs: tuple[str, ...] = ()
     inline_metadata: tuple[tuple[str, str], ...] = ()
     file_metadata: tuple[tuple[str, str], ...] = ()
+    stdin_message: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -299,6 +300,7 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
     pathspecs: list[str] = []
     inline_metadata: list[tuple[str, str]] = []
     file_metadata: list[tuple[str, str]] = []
+    stdin_message = False
     value_options = {
         "-m",
         "--message",
@@ -363,9 +365,9 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
                 label = "message" if option in {"-m", "--message"} else option.lstrip("-")
                 inline_metadata.append((label, value))
             elif option in {"-F", "--file"}:
-                if value == "-":
-                    raise InspectionUnavailable("stdin_commit_metadata")
-                file_metadata.append(("commit-message-file", value))
+                stdin_message = value == "-"
+                if not stdin_message:
+                    file_metadata.append(("commit-message-file", value))
             index += 1
             continue
         if token.startswith("-"):
@@ -394,6 +396,7 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
         pathspecs=tuple(pathspecs),
         inline_metadata=tuple(inline_metadata),
         file_metadata=tuple(file_metadata),
+        stdin_message=stdin_message,
     )
 
 
@@ -790,6 +793,12 @@ def _block_reason(findings: list[tuple[str, str, int | None]]) -> str:
 
 
 def _advisory(code: str) -> str:
+    if code == "stdin_commit_metadata":
+        return (
+            "MAINFRAME could not inspect the commit message from standard input for secrets "
+            "(stdin_commit_metadata). The commit was not blocked by this check. Verify the "
+            "commit message before continuing."
+        )
     return (
         "MAINFRAME could not inspect the prospective commit for secrets "
         f"({code}); the commit was not blocked by this check. Use a simpler explicit "
@@ -807,14 +816,18 @@ def check_command(command: str, cwd: str, *, budget_seconds: float | None = None
         return CheckResult()
     try:
         findings: list[tuple[str, str, int | None]] = []
+        stdin_message = False
         with (_inspection_budget(budget_seconds) if budget_seconds is not None else nullcontext()):
             for invocation in parse_commit_invocations(command, cwd):
                 findings.extend(_scan_invocation(invocation))
+                stdin_message |= invocation.stdin_message and invocation.mode != "dry-run"
     except Exception as exc:
         code = exc.code if isinstance(exc, InspectionUnavailable) else "detector_failure"
         return CheckResult(advisory=_advisory(code))
     if findings:
         return CheckResult(block_reason=_block_reason(findings))
+    if stdin_message:
+        return CheckResult(advisory=_advisory("stdin_commit_metadata"))
     return CheckResult()
 
 

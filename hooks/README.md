@@ -205,12 +205,11 @@ warning.
 
 ## Adapt `mainframe-rg-short-replace`
 
-Before registration, inspect the installed ripgrep help and confirm that short
-`-r` takes replacement text while recursion is already the default. If the
-installed executable has demonstrably different semantics, mark the component
-`unsupported`. If the executable or its semantics cannot yet be identified,
-leave it `pending` with the missing evidence rather than guessing from another
-search tool.
+During native verification, inspect the resolved ripgrep help and confirm that
+short `-r` takes replacement text and recursion is the default. Record
+`unsupported` for demonstrably different semantics. Leave behavioral
+verification pending when the native executable or semantics are unknown.
+Registration establishes the advisory binding.
 
 Call `advisory_message` immediately before a shell action with the exact
 command. A returned message is non-blocking context for the recipient
@@ -253,6 +252,9 @@ Partial staging remains isolated from unrelated dirty worktree content.
 Preserve option-value boundaries: `-mupdate` supplies a message, `-Fmessage.txt`
 supplies a metadata file, and `-amupdate` additionally selects auto-staging.
 Letters inside an attached value must never change the prospective commit scope.
+When the message comes from standard input, continue inspecting independently
+available paths and metadata. Emit unavailable-message context when the command
+contains no confirmed finding.
 
 The detector does not scan repository history, unrelated files, credential
 stores, commands outside the receiving agent, or generic password and entropy
@@ -382,13 +384,13 @@ output with any availability notice. The native
 context regression in `tests/test_hook_context.py` exercises six long-path
 findings through both maintained encoders, including Unicode wire limits.
 
-Preserve the high-signal detector set: TODO/FIXME/HACK/XXX comments, diagnostic
-suppressions, skipped or focused tests, explicit debugger residue, and comments
-that depend on temporary phase, plan, step, or discussion context. It must not
-warn merely because a normal comment, docstring, `print`, `console.log`, or
-structured log was added. Keep comment extraction string-aware and conservative;
-an unsupported syntax or unreadable boundary is unavailable protection, not a
-finding.
+Preserve high-signal findings for leading or punctuated TODO/FIXME/HACK/XXX
+markers, diagnostic suppressions, skipped or focused tests, explicit debugger
+residue, and temporary process comments. Treat ordinary domain prose and `/todo`
+command references as prose. Ordinary comments, docstrings, `print`,
+`console.log`, and structured logs need a specific finding. Keep comment
+extraction string-aware and conservative. Unsupported syntax or an unreadable
+boundary makes inspection unavailable and provides no finding.
 
 Keep `new-growth-pressure` inside this component because it consumes the same
 explicit path and before/after snapshot. Emit it immediately after the

@@ -83,6 +83,22 @@ class TodoLimitsTests(unittest.TestCase):
         self.note.write_text(NOTE + '\n## Решение\nОтказались из-за дублирования существующей функции.\n')
         self.assertIsNotNone(guard.check_write(str(self.root), str(self.note), NOTE))
 
+    def test_combined_patch_validates_note_against_updated_index(self):
+        old_index = self.index_text(group=3)
+        old_note = NOTE + '\n## Решение\nОбдумано и отложено.\n'
+        self.index.write_text(old_index)
+        self.note.write_text(old_note)
+        patch_text = ['*** Begin Patch']
+        for path, before, after in (
+            ('.docs/todo', old_index, self.index_text()),
+            ('.docs/todos/filters.md', old_note, NOTE),
+        ):
+            patch_text.extend((f'*** Update File: {path}', '@@'))
+            patch_text.extend('-' + line for line in before.splitlines())
+            patch_text.extend('+' + line for line in after.splitlines())
+        patch_text.append('*** End Patch')
+        self.assertIsNone(guard.check_patch(str(self.root), '\n'.join(patch_text) + '\n'))
+
     def test_large_complete_note_does_not_bypass_limit(self):
         self.assertIsNotNone(guard.check_write(str(self.root), str(self.note), NOTE + 'я' * 1_000_001))
 

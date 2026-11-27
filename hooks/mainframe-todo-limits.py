@@ -79,7 +79,8 @@ def _rows(text):
 def _check(root, path, relative, before, after, overlay):
     if str(relative) != '.docs/todo':
         problem = _note_problem(after)
-        index = _read(root / '.docs/todo')
+        index_path = root / '.docs/todo'
+        index = overlay[index_path] if index_path in overlay else _read(index_path)
         if not problem and index:
             for group, line, _ in _rows(index):
                 row = ROW.fullmatch(line)
