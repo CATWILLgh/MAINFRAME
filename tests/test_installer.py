@@ -27,6 +27,7 @@ from installer import core
 from installer import codex
 from installer.codex_native import summarize
 from installer.runtime import OPENSPEC_VERSION, runtime_bin
+from installer.zcode import ZCode
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -498,6 +499,31 @@ class InstallationTests(unittest.TestCase):
         changes, _ = self.adapter.plan(remove=True)
         transact(changes, self.adapter.journal, self.adapter.allowed)
         self.assertTrue(target.exists())
+
+    def test_uninstall_preserves_the_shared_helper_reused_by_zcode(self):
+        self.install()
+        helper = self.home / ".local/bin/mainframe-secret"
+        self.assertTrue(self.adapter.receipt()["files"][str(helper)]["owned"])
+        zcode = ZCode(self.source, self.home, version="3.11.2.6792")
+        self.addCleanup(zcode.clean_event_state)
+        changes, _ = zcode.plan(instructions_reviewed=True)
+        transact(changes, zcode.journal, zcode.allowed)
+        self.assertFalse(zcode.receipt()["files"][str(helper)]["owned"])
+        helper_before = observed(helper)
+        zcode_receipt = zcode.receipt_path.read_bytes()
+
+        result = subprocess.run(
+            [sys.executable, "-B", str(self.source / "install.py"), "codex", "uninstall",
+             "--home", str(self.home), "--executable", "/nonexistent/codex"],
+            cwd=self.source, capture_output=True, text=True, timeout=15,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.adapter.receipt_path.exists())
+        self.assertTrue(helper.is_file(), "ZCode still uses the shared helper")
+        self.assertEqual(observed(helper), helper_before)
+        self.assertEqual(zcode.receipt_path.read_bytes(), zcode_receipt)
+        self.assertEqual(zcode.plan()[1]["changes"], [])
 
     def test_missing_previously_reused_file_is_recreated_and_owned(self):
         target = self.adapter.skills / "mainframe-research/SKILL.md"

@@ -66,7 +66,8 @@ retire_legacy_command() {
         return
     fi
     if ! is_legacy_mainframe_command "$LEGACY_TARGET"; then
-        fail "the legacy path is not a recognized MAINFRAME helper: $LEGACY_TARGET"
+        log "preserved unrelated command: $LEGACY_TARGET"
+        return
     fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
         log "would remove legacy MAINFRAME command: $LEGACY_TARGET"
@@ -106,6 +107,7 @@ install_command_if_missing() {
     fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
         log "would install command: $TARGET"
+        retire_legacy_command
         return
     fi
     install_command_file

@@ -691,7 +691,12 @@ class Codex:
         marker_changes = [] if remove else migrate_disabled_markers(
             previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
         )
-        changes, records = reconcile_files(artifacts, previous.get("files", {}), self.allowed)
+        installed_files = previous.get("files", {})
+        if remove:
+            # Other products can reuse the shared helper independently of this receipt.
+            installed_files = dict(installed_files)
+            installed_files.pop(str(self.home / ".local/bin/mainframe-secret"), None)
+        changes, records = reconcile_files(artifacts, installed_files, self.allowed)
         changes.extend(marker_changes)
         if not remove:
             changes.extend(retire_recorded_legacy_file(
@@ -745,8 +750,8 @@ class Codex:
         report = {"target": str(self.codex), "runtime_version": self.version, "surface": self.surface,
                   "instruction_review": review_note, "permission_handoff": permission_note}
         if remove:
-            # Remove only the owned instruction/registrations/files. Credential
-            # descriptions and stores, native trust caches and sessions survive.
+            # Remove owned Codex adapter artifacts and preserve shared credential
+            # support, native trust caches, and sessions.
             changes.append(Change.from_snapshot(self.receipt_path, receipt_snapshot, None, component="ownership receipt"))
             for name, owned in previous.get("disabled_markers", {}).items():
                 if name not in {*HOOK_NAMES, *HOOK_RENAMES}:
@@ -764,7 +769,7 @@ class Codex:
                         unchanged=False,
                         pending={component: "Reinstall to restore the component."
                                  for component in component_keys(state_source)},
-                        next_actions=("Installer-owned artifacts were removed; cached callbacks remain neutral.",),
+                        next_actions=("Codex adapter artifacts were removed. Cached callbacks remain neutral.",),
                     )
                     changes.append(Change.from_snapshot(self.state_path, state_snapshot, encode_json(state), component="adaptation state"))
         else:

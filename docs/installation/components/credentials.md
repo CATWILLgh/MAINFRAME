@@ -25,12 +25,14 @@ index; a failed preflight must leave those targets unchanged. Resolve the curren
 `mainframe-secret` command identity without printing its body from a protected location.
 
 - Preserve an existing compatible command.
+- Leave the shared executable in place when removing either the Codex or ZCode
+  adapter. Another installed consumer may still use it.
 - Install the canonical helper only when absent or when the installer positively
   identifies a replaceable legacy MAINFRAME helper.
 - Never overwrite an unrelated command with the same name.
 - Never load a credential store through a shell startup file.
 
-The preferred human path registers clipboard content with
+The preferred human path registers native clipboard content with
 `mainframe-secret set NAME --clipboard`. Protected interactive `--prompt` input
 is the fallback. `mainframe-secret copy NAME` returns a requested value to the
 user's clipboard. Process-scoped or
