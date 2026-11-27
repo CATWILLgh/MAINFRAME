@@ -67,6 +67,9 @@ class ZCodeHookFixture(unittest.TestCase):
     def test_combined_pre_shell_transport_is_silent_and_preserves_mixed_results(self):
         neutral = self.invoke(zcode_hook.PRE_SHELL_TRANSPORT, self.payload("pwd", "combined-neutral"))
         self.assertEqual((neutral.returncode, neutral.stdout, neutral.stderr), (0, "", ""))
+        literal = self.invoke(zcode_hook.PRE_SHELL_TRANSPORT,
+                              self.payload("printf %s ';' rg -r example", "quoted-data"))
+        self.assertEqual((literal.returncode, literal.stdout, literal.stderr), (0, "", ""))
 
         (self.detectors / "mainframe-secret-access.py").write_text(
             "def decision_reason(command): return 'synthetic denial'\n"

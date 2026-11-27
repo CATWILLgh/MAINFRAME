@@ -14,6 +14,14 @@ SPEC.loader.exec_module(DETECTOR)
 
 
 class RgShortReplaceTests(unittest.TestCase):
+    def test_quoted_separators_do_not_create_commands_or_split_options(self) -> None:
+        for literal in ("';'", '";"', r"\;"):
+            with self.subTest(literal=literal):
+                self.assertIsNone(DETECTOR.advisory_message(f"printf %s {literal} rg -r help"))
+                self.assertEqual(
+                    DETECTOR.short_replace_options(f"rg -e {literal} -r replacement ."), ["-r"],
+                )
+
     def test_detects_actual_short_replace_options(self) -> None:
         for command in (
             "rg -r replacement needle .",

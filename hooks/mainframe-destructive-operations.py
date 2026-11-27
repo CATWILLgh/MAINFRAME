@@ -40,6 +40,7 @@ import shlex
 
 
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
+_SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|([;&|()]+)""")
 SHELL_COMMANDS = {"sh", "bash", "zsh", "dash", "ksh"}
 SIMPLE_WRAPPERS = {"command", "builtin", "exec", "nohup", "time"}
 RUNTIME_WRAPPERS = {"sudo", "doas", "env", "timeout", "nice", "stdbuf"}
@@ -91,23 +92,29 @@ def _newline_boundaries(command: str) -> str:
     return "".join(result)
 
 
-def tokenize(command: str) -> list[str] | None:
+def tokenize(command: str) -> list[tuple[str, bool]] | None:
     """Tokenize shell operators while preserving operators inside quotes."""
     try:
-        lexer = shlex.shlex(_newline_boundaries(command), posix=True, punctuation_chars=";&|()")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        return list(lexer)
+        text = _newline_boundaries(command)
+        tokens: list[tuple[str, bool]] = []
+        start = 0
+        for match in _SHELL_CONTROL.finditer(text):
+            if match.group(1) is not None:
+                tokens.extend((word, False) for word in shlex.split(text[start:match.start()]))
+                tokens.append((match.group(1), True))
+                start = match.end()
+        tokens.extend((word, False) for word in shlex.split(text[start:]))
+        return tokens
     except ValueError:
         return None
 
 
-def split_subcommands(tokens: list[str]) -> list[list[str]]:
+def split_subcommands(tokens: list[tuple[str, bool]]) -> list[list[str]]:
     """Return command segments in source order without executing them."""
     result: list[list[str]] = []
     current: list[str] = []
-    for token in tokens:
-        if token in OPERATORS:
+    for token, control in tokens:
+        if control and token in OPERATORS:
             if current:
                 result.append(current)
                 current = []

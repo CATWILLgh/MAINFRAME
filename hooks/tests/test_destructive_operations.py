@@ -51,6 +51,16 @@ class DestructiveOperationsTests(unittest.TestCase):
             self.decide("rm -rf ..", cwd=self.child) or "",
         )
 
+    def test_literal_separators_remain_arguments(self) -> None:
+        for literal in ("';'", '";"', r"\;"):
+            with self.subTest(literal=literal):
+                tokens = DETECTOR.tokenize(f"printf %s {literal} label; pwd")
+                self.assertIsNotNone(tokens)
+                self.assertEqual(
+                    DETECTOR.split_subcommands(tokens),
+                    [["printf", "%s", ";", "label"], ["pwd"]],
+                )
+
     def test_leaves_narrow_and_external_cleanup_to_native_permissions(self) -> None:
         for command in (
             "rm one-file.txt",

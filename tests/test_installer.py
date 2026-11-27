@@ -673,6 +673,8 @@ class InstallationTests(unittest.TestCase):
     def test_composite_pre_shell_is_silent_and_retains_each_safe_effect(self):
         self.install()
         self.assertEqual(self.invoke(PRE_SHELL_TRANSPORT, "printf clean").stdout, "")
+        literal = self.invoke(PRE_SHELL_TRANSPORT, "printf %s ';' rg -r example", operation="quoted-data")
+        self.assertEqual((literal.returncode, literal.stdout, literal.stderr), (0, "", ""))
 
         denied = json.loads(
             self.invoke(PRE_SHELL_TRANSPORT, "mainframe-secret get synthetic").stdout

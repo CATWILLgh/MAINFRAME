@@ -58,6 +58,9 @@ SECRET_PATTERNS = (
 
 PLACEHOLDER_KEYWORDS = (b"example", b"placeholder")
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
+_QUOTED_OR_ESCAPED = r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]"""
+_SHELL_CONTROL = re.compile(_QUOTED_OR_ESCAPED + r"|([;&|()]+)")
+_SHELL_REDIRECT = re.compile(_QUOTED_OR_ESCAPED + r"|([;&|()<>]+)")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval"}
 SIMPLE_WRAPPERS = {"command", "builtin", "exec"}
 DYNAMIC_TEXT_RE = re.compile(r"\$|`|<\(|>\(")
@@ -163,24 +166,35 @@ def _introduced(old: bytes, new: bytes) -> list[SecretOccurrence]:
     return introduced
 
 
+def _shell_tokens(text: str, controls: re.Pattern[str]) -> list[tuple[str, bool]]:
+    tokens: list[tuple[str, bool]] = []
+    start = 0
+    for match in controls.finditer(text):
+        if match.group(1) is not None:
+            tokens.extend((word, False) for word in shlex.split(text[start:match.start()]))
+            tokens.append((match.group(1), True))
+            start = match.end()
+    tokens.extend((word, False) for word in shlex.split(text[start:]))
+    return tokens
+
+
 def _line_heredocs(line: str) -> list[tuple[str, bool]]:
     try:
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        tokens = list(lexer)
+        tokens = _shell_tokens(line, _SHELL_REDIRECT)
     except ValueError as exc:
         raise InspectionUnavailable("shell_parse") from exc
     found: list[tuple[str, bool]] = []
     index = 0
     while index < len(tokens):
-        if tokens[index] != "<<":
+        if tokens[index] != ("<<", True):
             index += 1
             continue
         index += 1
         if index >= len(tokens):
             raise InspectionUnavailable("shell_parse")
-        delimiter = tokens[index]
+        delimiter, control = tokens[index]
+        if control:
+            raise InspectionUnavailable("shell_parse")
         strip_tabs = delimiter.startswith("-")
         if strip_tabs:
             delimiter = delimiter[1:]
@@ -225,26 +239,19 @@ def _strip_heredoc_bodies(command: str) -> str:
     return "".join(output)
 
 
-def _tokenize(command: str) -> list[str]:
+def _tokenize(command: str) -> list[tuple[str, bool]]:
     try:
-        lexer = shlex.shlex(
-            _strip_heredoc_bodies(command),
-            posix=True,
-            punctuation_chars=";&|()",
-        )
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        return list(lexer)
+        return _shell_tokens(_strip_heredoc_bodies(command), _SHELL_CONTROL)
     except ValueError as exc:
         raise InspectionUnavailable("shell_parse") from exc
 
 
-def _segments(tokens: list[str]) -> tuple[list[list[str]], list[str]]:
+def _segments(tokens: list[tuple[str, bool]]) -> tuple[list[list[str]], list[str]]:
     segments: list[list[str]] = []
     operators: list[str] = []
     current: list[str] = []
-    for token in tokens:
-        if token in OPERATORS:
+    for token, control in tokens:
+        if control and token in OPERATORS:
             if current:
                 segments.append(current)
                 current = []

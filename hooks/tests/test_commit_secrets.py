@@ -372,6 +372,16 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
             with self.subTest(command=command):
                 self.assertIsNotNone(self.check(command, parent).block_reason)
 
+    def test_quoted_control_text_is_commit_message_data(self) -> None:
+        for literal in ("';'", '";"', r"\;", "'<<'"):
+            with self.subTest(literal=literal):
+                invocations = DETECTOR.parse_commit_invocations(f"git commit -m {literal}", str(self.root))
+                self.assertEqual(len(invocations), 1)
+                self.assertEqual(self.check(f"git commit -m {literal}"), DETECTOR.CheckResult())
+        self.assertEqual(DETECTOR.parse_commit_invocations(
+            "printf %s ';' git commit -m example", str(self.root),
+        ), [])
+
     def test_unrelated_pipelines_do_not_make_a_literal_cd_uninspectable(self) -> None:
         token = _token()
         (self.root / ".env").write_text(f"TOKEN={token}\n", encoding="utf-8")
