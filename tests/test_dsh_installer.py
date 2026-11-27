@@ -48,7 +48,7 @@ class DSHTests(unittest.TestCase):
             root = Path(directory)
             source, package, _ = self.collaboration_fixture(root)
             home = root / 'never-created-profile'
-            bundle = DSH(root, home)._bundle('session-collaboration', source)
+            bundle, _, _ = DSH(root, home)._bundle('session-collaboration', source)
             self.assertEqual(bundle['package'], '@mainframe/session-collaboration')
             self.assertEqual(bundle['version'], '0.5.1')
             self.assertEqual(bundle['requirements'], [])
@@ -168,9 +168,10 @@ class DSHTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory).resolve() / 'packages'
             with patch('installer.dsh_package.build_packages', return_value={'mode': 'fixture'}) as build, \
-                    patch('subprocess.run') as spawn, patch('install.show'):
+                    patch('subprocess.run') as spawn, patch('install.show') as show:
                 self.assertEqual(entrypoint.main(['dsh', 'package', '--surface', 'desktop', '--output', str(output)]), 0)
                 build.assert_called_once_with(ROOT, output)
+                show.assert_called_once_with({'mode': 'fixture', 'surface': 'desktop'}, False)
                 spawn.assert_not_called()
                 self.assertIs(entrypoint.provision_runtime, shared_runtime)
             forbidden = ROOT / 'never-create-package-output'

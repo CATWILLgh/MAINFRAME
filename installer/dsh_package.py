@@ -17,8 +17,7 @@ import tarfile
 import tempfile
 
 from .core import Conflict, regular_bytes
-from .dsh import DSH
-from .shared import DSH_PLUGINS
+from .dsh import DSH, plugin_sources
 
 _VERSION = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$')
 
@@ -88,21 +87,23 @@ def build_packages(root, output):
     adapter = DSH(root, root / 'unused-profile-selection')
     bundles = {}
     payloads = {}
-    for name, source in DSH_PLUGINS.items():
-        checked = adapter._bundle(name, source)
+    try:
+        inventory = json.loads(regular_bytes(root / 'ADAPTATION.example.json'))
+    except (TypeError, ValueError) as error:
+        raise Conflict('Could not read the canonical DSH plugin inventory.') from error
+    for name, source in plugin_sources(inventory).items():
+        checked, manifest, runtime = adapter._bundle(name, source)
         directory = root / source
-        manifest = json.loads(regular_bytes(directory / 'package.json'))
         if not _VERSION.fullmatch(manifest['version']):
             raise Conflict('Package version must be a safe semantic version.')
         if manifest.get('scripts'):
             raise Conflict('Runtime packages must not execute installation scripts.')
         payload = {}
-        for pattern in manifest['files']:
-            for file in directory.glob(pattern):
-                if not file.is_file() or file.is_symlink():
-                    raise Conflict('Runtime manifest must select regular source files only.')
-                relative = file.relative_to(directory).as_posix()
-                payload[relative] = (file, 0o755 if file.stat().st_mode & 0o111 else 0o644)
+        for relative in runtime:
+            file = directory / relative
+            if not file.is_file() or file.is_symlink():
+                raise Conflict('Runtime manifest must select regular source files only.')
+            payload[relative] = (file, 0o755 if file.stat().st_mode & 0o111 else 0o644)
         payload['package.json'] = ((json.dumps(manifest, indent=2, ensure_ascii=False) + '\n').encode(), 0o644)
         payloads[name] = payload
         filename = f'mainframe-{name}-{checked["version"]}.tgz'

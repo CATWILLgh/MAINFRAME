@@ -22,6 +22,7 @@ class PackageTests(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.root = self.base / 'source'
         shutil.copytree(ROOT / 'plugins', self.root / 'plugins')
+        shutil.copy2(ROOT / 'ADAPTATION.example.json', self.root)
         self.output = self.base / 'packages'
 
     def build(self, output=None):
@@ -140,6 +141,36 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(Conflict, 'installation scripts'):
             self.build()
         self.assertFalse(self.output.exists())
+
+    def test_rejects_development_files_declared_as_runtime(self):
+        manifest_file = self.root / 'plugins/dsh/message-time/package.json'
+        manifest = json.loads(manifest_file.read_text())
+        manifest['files'].append('test.mjs')
+        manifest_file.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(Conflict, 'Unexpected DSH runtime payload'):
+            self.build()
+        self.assertFalse(self.output.exists())
+
+    def test_package_requires_the_exact_plugin_inventory(self):
+        path = self.root / 'ADAPTATION.example.json'
+        original = path.read_text()
+        for change in ('missing', 'redirected', 'wrong-state', 'bad-shape'):
+            with self.subTest(change=change):
+                document = json.loads(original)
+                plugins = document['components']['plugins']
+                if change == 'missing':
+                    del plugins['message-time']
+                elif change == 'redirected':
+                    plugins['message-time']['source'] = 'plugins/dsh/workspace-transfer-safe'
+                elif change == 'wrong-state':
+                    plugins['message-time']['delivery'] = 'installed'
+                else:
+                    document['components']['plugins'] = []
+                path.write_text(json.dumps(document))
+                output = self.base / change
+                with self.assertRaisesRegex(Conflict, 'DSH plugin inventory'):
+                    self.build(output)
+                self.assertFalse(output.exists())
 
 
 if __name__ == '__main__':

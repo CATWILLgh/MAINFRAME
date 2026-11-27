@@ -149,8 +149,9 @@ locally. Native dependency resolution and activation happen later through DSH.
 Replace or remove legacy private bundles that still supply a Vault `python`
 setting through native management.
 
-The [package builder](../../installer/dsh_package.py) stages declared runtime
-files and produces deterministic npm-compatible archives. Its JSON report
+The [package builder](../../installer/dsh_package.py) validates the exact
+canonical plugin inventory and stages only approved runtime files. It produces
+deterministic npm-compatible archives without running plugin code. Its JSON report
 includes each `mainframe-<plugin>-<version>.tgz` path, SHA-256, and native
 handoff. The report leaves `profile_verified`, `composition_verified`, and
 `runtime_verified` false. The Vault archive contains the standalone Node core.
@@ -204,10 +205,10 @@ native manager for profile installation, enable/disable, removal, and rollback.
 | Guarantee | Boundary / command | Acceptance |
 | --- | --- | --- |
 | Source boundary and planning | `python3 -B -m unittest tests.test_dsh_installer` | Synthetic homes; no native activation claim |
-| Packed payload and checkout independence | `python3 -B -m unittest tests.test_dsh_package` | Deterministic archives, exact core payload, no interpreter provisioning or subprocess |
+| Packed payload and checkout independence | `python3 -B -m unittest tests.test_dsh_package` | Deterministic archives, exact plugin inventory and runtime payload, no interpreter provisioning or subprocess |
 | Analytics behavior | Package-cwd `node --test *.test.mjs` | Synthetic SQLite data; not rendered/native acceptance |
 | Message Time behavior | Package-cwd `node --test test.mjs` | Synthetic events |
-| Session Collaboration waits and task metadata | Package-cwd `node --test *.test.js` | Synthetic services/storage only; no real session or native delivery claim |
+| Session Collaboration ordinary-session visibility, waits, and task metadata | Package-cwd `node --test *.test.js` | Synthetic passive directory and session services, no real session or native delivery claim |
 | Vault UI/tool contracts | Package-cwd `node --test clipboard.test.mjs ui-contract.test.mjs recovery-ui.test.mjs` | Source/synthetic boundary, no real credentials |
 | Private config-only generator | `python3 -B -m unittest tests.test_dsh_local_bundle` | No Python override, no profile file reads/writes |
 | Vault encrypted persistence and recovery | Package-cwd `node --test core/core.test.mjs backend.test.mjs recovery.test.mjs recovery-host.test.mjs host.test.mjs` | Isolated synthetic files only; legacy refusal, no real user data |

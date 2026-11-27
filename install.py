@@ -96,7 +96,9 @@ def main(argv=None):
             if not args.output:
                 parser.error("DSH package requires --output outside the checkout")
             from installer.dsh_package import build_packages
-            show(build_packages(root, args.output), args.details)
+            report = build_packages(root, args.output)
+            report["surface"] = args.surface
+            show(report, args.details)
             return 0
         _, report = DSH(root, args.home, surface=args.surface).plan()
         show(report, args.details)
