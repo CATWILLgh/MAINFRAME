@@ -42,6 +42,12 @@ def prose_without_fenced_code(text):
 
 
 class RepositoryContractTests(unittest.TestCase):
+    def test_skill_reminder_matrix_covers_the_delivered_skill_inventory(self):
+        matrix = (ROOT / "hooks/skill-reminder-routing.md").read_text(encoding="utf-8")
+        rows = matrix.split("## Per-skill candidates\n", 1)[1].split("\n## ", 1)[0]
+        self.assertCountEqual(re.findall(r"^\| `([^`]+)` \|", rows, re.M),
+                              load_manifest()["components"]["skills"])
+
     def test_retired_products_have_no_installation_entrypoint(self):
         for product in ("cline", "minimax"):
             with self.subTest(product=product):

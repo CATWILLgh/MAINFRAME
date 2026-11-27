@@ -8,6 +8,8 @@ runtime.
 
 Before a lifecycle command, establish:
 
+- the effective runtime endpoint selected by context, flags, environment, and
+  socket or transport configuration, and evidence that its daemon is local;
 - every Compose file and override in the intended order;
 - project directory and effective project name;
 - environment-file inputs without exposing secret values;
@@ -15,9 +17,11 @@ Before a lifecycle command, establish:
 - current target containers and ownership labels; inspect ports, health, networks,
   and volumes when needed to identify the target or assess the operation's effects.
 
-Run status inspection with the same resolved project arguments that the
-lifecycle command would use. Prefer Compose project labels and metadata for
-ownership. A host port is only separate conflict evidence and can belong to an
+Run status inspection with the same runtime endpoint and project arguments as
+the lifecycle command. A local socket or address can forward to a remote daemon.
+Route a confirmed remote target through `mainframe-infrastructure` with the
+applicable authority. Prefer Compose project labels and metadata for stack
+ownership. A host port is separate conflict evidence and can belong to an
 unrelated stack.
 
 Do not create a second stack by accidentally changing cwd, project name,

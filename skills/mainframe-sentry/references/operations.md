@@ -63,10 +63,12 @@ Derive service names and enabled components from the actual Compose deployment.
 Use bounded, timestamped logs for the relevant services and incident window;
 avoid collecting every service's entire history. Correlate observations by event
 ID, timestamp, project and data category, with sensitive payloads excluded.
-For example, preserve the existing Compose/env-file context while using
-`docker compose ps`, `docker compose config --services`, and
-`docker compose logs --since 15m --tail 200 --timestamps <actual-service>`.
-Inspect and redact log content locally before sharing it.
+Preserve the existing Compose and environment-file context while using
+`docker compose ps` and `docker compose config --services`. Prefer the
+configured structured log source. If collecting Compose logs, select the
+actual service, time window and line bound, and filter to authorized fields
+locally before tool output. Keep event payloads and credentials out of that
+output.
 
 `/_health/` is documented to return 200 when up or 500 with problems. This proves
 neither searchable event storage nor alert delivery. Test the intended

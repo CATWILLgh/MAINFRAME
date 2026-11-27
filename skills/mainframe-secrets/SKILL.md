@@ -63,8 +63,10 @@ provider credentials. Do not add repeated confirmations, generic danger warnings
 or a refusal merely because the requested operation handles a credential. This
 authority does not extend to an authenticated external action.
 
-When the recipient says the value is in the clipboard, register or replace it
-without inspecting the clipboard first:
+When the recipient says the value is in the native clipboard accessible to the
+helper, register or replace it directly. A browser tool may have a separate
+clipboard. If the value is available only there, use the supported protected
+input below.
 
 ```bash
 mainframe-secret set REGISTERED_NAME --clipboard

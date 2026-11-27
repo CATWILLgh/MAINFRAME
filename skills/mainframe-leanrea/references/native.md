@@ -10,7 +10,6 @@ lipo -info "$T"
 otool -L "$T" | head -100
 nm -gU "$T" | head -150
 nm -u "$T" | rg -v '^__Z|napi_' | head -150 | tr '\n' ' '
-strings -a -n 6 "$T" | rg -v '^[_$.]' | head -400
 otool -tV "$T" > "$D/dis.txt"
 rg '^[_a-zA-Z].*:$' "$D/dis.txt" | rg -v '^_?_?Z?N?St3' | head -150
 ```
@@ -27,9 +26,11 @@ Keep the scratch path for the targeted follow-up. Then read one function: `awk '
 | Flutter snapshot hash | In `libapp.so`, find magic `f5 f5 dc dc`; the 32 hex chars at +20 are the snapshot hash. Map it to a Dart version. |
 | WASM | `wasm-objdump -x`, `wasm2wat`, `wasm-decompile` (WABT). |
 
-On a small binary, try `nm -u`, exports and strings before disassembly. Find a
-string's address in the `otool -tV` literal-pool comments, then find the nearest
-enclosing function above the hit. C++ symbols such as `getpeereid` or
+On a small binary, try `nm -u` and exports before disassembly. For a targeted
+string search, project only the needed identifier or metadata and redact
+protected values before tool output. Find a string's address in the
+`otool -tV` literal-pool comments, then find the nearest enclosing function
+above the hit. C++ symbols such as `getpeereid` or
 `std::hash` often identify the protocol before you read the call sequence.
 See the official Go [linker flags](https://pkg.go.dev/cmd/link) and
 [toolchain selection](https://go.dev/doc/toolchain#select) contracts.

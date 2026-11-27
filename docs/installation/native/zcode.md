@@ -130,7 +130,7 @@ separate registrations because they consume different events and state.
 | `mainframe-subagent-selection` | Current Agent input has no per-call model or effort. Report unsupported without a strict runtime denial. Preserve native role model/thoughtLevel presets as configuration, without claiming preventive selection enforcement. |
 | `mainframe-todo-limits` | PreToolUse Write/Edit projects addressed content or replacements through the detector. An empty old string can create or fill a blank note. Fuzzy edits and shell writes are outside the preventive binding. |
 | `mainframe-commit-checkpoint` | PostToolUse Write/Edit provides bounded non-blocking advice. |
-| `mainframe-skill-reminder` | PreToolUse Bash and PostToolUse Bash/Read provide positive-only context, preserving deduplication and disable choices. |
+| `mainframe-skill-reminder` | PreToolUse Bash and PostToolUse Bash/Read provide deduplicated positive-only context and honor the hook's own disable setting. The callback lacks the effective native per-skill policy, including session overrides, and can suggest a skill disabled in the native catalog. |
 
 This is the smallest event set that preserves the canonical timing and effect:
 

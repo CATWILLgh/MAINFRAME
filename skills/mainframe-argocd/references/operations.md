@@ -10,15 +10,24 @@ the child and expecting it to persist. A generated child's auto-sync toggle
 normally does not change the ApplicationSet template. Disabling automatic
 sync alone does not fence all owners or cancel an already running operation.
 
-Check automation explicitly: `automated.enabled: false` disables automatic sync;
-an omitted/null enabled field within an automated policy is treated as enabled.
-Prune, self-heal and allow-empty are independent choices. Do not enable any just
-to clear OutOfSync. A source push/merge may deploy and prune without a manual
-sync. Emergency imperative changes need release authority, reconciliation control
-at the real owner, a bounded expiry and durable source repair.
+Before relying on `spec.syncPolicy.automated.enabled`, verify the actual server
+and controller builds and the installed Application CRD. On builds that implement
+the field, `false` disables autosync and omitted or null within an `automated`
+policy means enabled. On builds without the field, including v3.0.6, remove the
+whole `automated` policy at its declarative owner. Read the effective policy back
+through the same API after reconciliation and inspect active or retrying operations
+separately. Check version-specific retry defaults. In v3.0.6, an omitted retry
+policy gives automated operations five retries.
 
-Sources: [automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/),
-[ApplicationSet modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+Prune, self-heal and allow-empty are independent choices. Do not enable any just
+to clear OutOfSync. Surface what a source push or merge will deploy or prune.
+Emergency imperative changes need release authority, reconciliation control at
+the real owner, a bounded expiry and durable source repair.
+
+See [v3.1 automated sync](https://argo-cd.readthedocs.io/en/release-3.1/user-guide/auto_sync/),
+the v3.0.6 [policy type](https://github.com/argoproj/argo-cd/blob/v3.0.6/pkg/apis/application/v1alpha1/types.go#L1393-L1401)
+and [controller](https://github.com/argoproj/argo-cd/blob/v3.0.6/controller/appcontroller.go#L1956-L2019),
+and [ApplicationSet modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
 For multi-source apps use `spec.sources`, not the ignored singular `source`.
 Record each repository/chart/values revision and overrides. Duplicate resource
