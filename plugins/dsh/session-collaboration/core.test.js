@@ -41,6 +41,27 @@ test('state projects only bounded input kinds without exposing payloads',()=>{
 test('ordinary directory excludes children but retains ordinary forks',async()=>{
   const f=fixture();try{assert.deepEqual((await f.api.list({kind:'sessions'})).items.map(x=>x.sessionId),['fork','ordinary']);assert.equal(f.resolveCalls(),0);}finally{await f.api.dispose();}
 });
+test('read rejects child and unknown IDs before history or passive status, but accepts a cold fork', async () => {
+  const f = fixture();
+  const calls = [];
+  f.ctx.sessionController.events = async ({ address }) => {
+    calls.push(['events', address.sessionId]);
+    return { records: [], cursor: 0 };
+  };
+  f.ctx.sessionController.state = async ({ sessionId }) => {
+    calls.push(['state', sessionId]);
+    return { cursor: 0, active: false, running: false, queue: null };
+  };
+  try {
+    await assert.rejects(f.api.read({ sessionId: 'child', includeGoal: false }), { code: 'subagent-target' });
+    await assert.rejects(f.api.read({ sessionId: 'missing', includeGoal: false }), { code: 'session/not-found' });
+    assert.deepEqual(calls, []);
+    const fork = await f.api.read({ sessionId: 'fork', includeGoal: false });
+    assert.equal(fork.state.active, false);
+    assert.deepEqual(calls, [['events', 'fork'], ['state', 'fork']]);
+    assert.equal(f.resolveCalls(), 0);
+  } finally { await f.api.dispose(); }
+});
 test('native assistant envelope, append filtering and pagination',()=>{
   const event=(seq,surfaceOp)=>({event:{seq,type:'assistant/message',surfaceOp,data:{message:{id:'nested-id',content:[{type:'text',text:'abcd'}]}}}});
   const result=historyView([event(1,'append'),event(2,'replace'),event(3,undefined),event(4,'append')],{maxChars:3});

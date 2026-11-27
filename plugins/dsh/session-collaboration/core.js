@@ -13,6 +13,11 @@ export function identifier(value) {
   if (typeof value !== 'string' || !/^[\w-]{1,200}$/.test(value)) fail('invalid-input', 'A valid session or workspace ID is required.');
   return value;
 }
+export function requireOrdinaryTarget(items, sessionId) {
+  const row = items.find(item => item.sessionId === sessionId);
+  if (!row) fail('session/not-found', 'Session not found in the ordinary session directory.');
+  if (row.origin === 'subagent') fail('subagent-target', 'Use native subagent tools for child sessions.');
+}
 const clip = (text, limit = 1000) => typeof text === 'string' ? text.slice(0, limit) : undefined;
 export function stateView(state) {
   return { cursor: state.cursor, active: state.active, running: state.running,
@@ -115,6 +120,9 @@ export function createCollaboration(ctx, createUserMessage, options = {}) {
     const request={address:{kind:'session',sessionId},maxMessages};
     if(args.beforeSeq!==undefined) request.beforeSeq=integer(args.beforeSeq,0,0,Number.MAX_SAFE_INTEGER,'beforeSeq');
     if(args.throughSeq!==undefined) request.throughSeq=integer(args.throughSeq,-1,-1,Number.MAX_SAFE_INTEGER,'throughSeq');
+    const {items}=await abortable(()=>ctx.sessionController.list({},signal),signal);
+    signal.throwIfAborted();
+    requireOrdinaryTarget(items,sessionId);
     const page=await ctx.sessionController.events(request,signal);
     const history=historyView(page.records,{maxChars,includeTools:args.includeTools===true});
     const state=await ctx.sessionController.state({sessionId},signal);

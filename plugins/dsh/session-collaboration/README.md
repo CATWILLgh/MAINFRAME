@@ -21,6 +21,8 @@ For example: `{"action":"list_projects"}`, then `{"action":"list_sessions","work
 
 List → optionally read → send scoped requests with a common group → continue independent work. A session-window notice returns asynchronously. Use `notify:false` for replies/acknowledgments to avoid loops. Use send's `afterSeq` for manual waits; it is sampled before the durable pre-enqueue write, not an atomic inbox position. Tasks report observations, not delegated work success.
 
+Reads and public waits check the passive session directory before observing history or status. Ordinary forks remain eligible, including unloaded sessions. Unknown IDs and subagent sessions are rejected. Waits share one directory lookup within the observation deadline and return a per-target error for an ineligible session.
+
 ## Session lifecycle
 
 - Discover an existing project with `collaboration({action:"list_projects"})`, then call `collaboration` with `{action:"create", workspaceId}`. Empty projects work. A missing project or unavailable directory rejects before creation; directory status is a preflight, not a filesystem transaction. Only `{workspaceId}` reaches public `sessionController.create`: no session reuse, cwd override, ancestry/origin, title or preset option. Native creation mounts the deployment's configured default preset and returns its selection when present; this is not an inferred per-project preset. The new session is independent and idle; the plugin sends no prompt/message, starts no model turn and rearms no goal. Configured preset initialization remains native-owned.
