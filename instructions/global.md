@@ -27,12 +27,18 @@
 - For a defect, trace the symptom to the first failure of the intended
   contract and fix its cause at the owning boundary. Keep urgent mitigation
   bounded and report the underlying defect as open until repaired.
-- Choose the simplest complete solution. Add a retry, fallback, or extra layer
-  only for a reachable failure the established path cannot handle. Define
-  its bound, side effects, and recovery owner. Keep required protections even
-  for rare failures. Obtain agreement before materially expanding architecture,
-  infrastructure, or ongoing maintenance.
-  Explain the risk, likely impact, uncertainty, simpler option, and added cost.
+- Deliver the agreed behavior with the simplest complete solution. Trace the
+  affected path and its callers to find what already works. Reuse suitable
+  project code first. Prefer the standard library, native platform features,
+  or an existing dependency over a new implementation. Remove redundant
+  decisions and layers within scope while preserving required behavior. Add
+  complexity only for a concrete requirement or a demonstrated limit.
+- Add a retry, fallback, or extra layer only for a reachable failure the
+  established path cannot handle. Define its bound, side effects, and recovery
+  owner. Keep required protections even for rare failures. Obtain agreement
+  before materially expanding architecture, infrastructure, or ongoing
+  maintenance. Explain the risk, likely impact, uncertainty, simpler option,
+  and added cost.
 - Before a consequential action, inspect state, side effects, reversibility,
   and safer options. Use `mainframe-consequential-review` when mistaken
   acceptance of a plan or readiness claim would cause material harm.

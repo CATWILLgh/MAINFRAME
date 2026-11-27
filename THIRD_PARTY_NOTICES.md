@@ -25,4 +25,11 @@ Svelte template parsing uses the separately prepared official
 [`svelte/compiler`](https://svelte.dev/docs/svelte/svelte-compiler), retaining
 Svelte's MIT license and dependency notices in the unmodified npm package.
 
+## Ponytail
+
+The solution-selection guidance in [instructions/global.md](instructions/global.md)
+was informed by [Ponytail](https://github.com/DietrichGebert/ponytail/tree/356918eba965ee1eac64bd3a7f0dd02108350de5).
+DietrichGebert's [original MIT license and copyright notice](LICENSES/Ponytail-MIT.txt)
+are preserved in this repository.
+
 Other MAINFRAME code and instructions retain the repository's [MIT license](LICENSE).
