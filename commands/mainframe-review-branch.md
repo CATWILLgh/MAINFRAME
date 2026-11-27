@@ -3,9 +3,9 @@
 Run only on explicit invocation. Use the caller's message and context for the
 publication or deployment target, questions, and limits. Review the current
 branch and relevant uncommitted work before publication, integration, or
-release. Correct evidenced regressions and engineering defects in scope, verify
-them, and make local checkpoints. Follow any narrower assignment, including
-read-only review.
+release. Resolve evidenced regressions, defects, and avoidable complexity in
+scope, verify the result, and make local checkpoints. Follow any narrower
+assignment, including read-only review.
 This command supplies local repair and commit authority. A push, merge, release,
 or live provider action needs its own authority. Preserve the current branch,
 checkout, unrelated work, and partial staging.
@@ -87,25 +87,34 @@ Review these risks where the changed paths expose them.
 
 ## Repair what the evidence settles
 
-Fix technical defects and business-rule regressions whose intended result is
-unambiguous from the accepted contract and evidence. Consult current primary
-documentation for relevant external behavior. Other systems can inform a
-choice, but project policy and permission boundaries need their own evidence.
+Fix evidenced defects and regressions with a clear intended result as you
+review each batch. Simplify affected code by reusing established code and
+standard features or removing redundant decisions, layers, or dependencies.
+Make it easy for the next agent to find the owner and trace state changes,
+side effects, and failures from the code and tests. Verify that simplifications
+preserve the accepted business behavior, contracts, and protections.
+
+Consult current primary documentation for relevant external behavior. Ground
+project policy and permission boundaries in evidence from the project.
 Raise a consequential conflict before implementing a proposed approach or an
 alternative. Seek the caller's decision on materially changed product rules,
 access, external effects, or ongoing cost. In particular, keep partner and
 operator permissions within their established limits.
 
-Record unresolved decisions through the project's authorized ticket route.
-State the affected behavior, evidence, viable choices, consequences, and the
-acceptance condition. If recording is unavailable, return a ticket-ready
-handoff. Continue other authorized batches. Complete settled work here.
+Complete repairs that can be settled and verified in this review. Use
+`mainframe-record-project-problem` for evidenced work that needs a separate
+scope and can remain outside this result. State any unresolved decision or
+readiness blocker, its evidence, and what would resolve it. Continue unblocked
+repairs and checks.
+
+Keep working notes in the conversation. Correct stale guidance in the owning
+command, skill, or instruction when it is part of the reviewed scope.
 
 ## Verify cumulatively and checkpoint
 
-Use `mainframe-testing`. Reproduce the failure for an in-scope fix, verify
-the correction through the owning path, and test relevant neighboring
-behavior. Check that assertions can catch the failure they claim to cover.
+Use `mainframe-testing`. Reproduce failures for defect fixes. Verify repairs
+and simplifications through the owning path and relevant neighboring behavior.
+Check that assertions can catch the failure they claim to cover.
 After each batch, verify its result and reconsider earlier guarantees in the
 combined tree. Rerun affected checks from earlier batches and reuse prior
 evidence only where the new changes cannot invalidate it. Run a final check
