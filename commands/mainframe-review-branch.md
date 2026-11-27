@@ -109,14 +109,15 @@ viable choices, consequences, and acceptance condition. If recording is
 unavailable, include those details in the review. Keep readiness blockers
 visible and continue unblocked repairs and checks.
 
-Keep working notes in the conversation. Correct stale guidance in the owning
-command, skill, or instruction when it is part of the reviewed scope.
+Keep working notes in the conversation. Within the review scope, correct
+verified stale guidance in the owning file in the reviewed project.
 
 ## Verify cumulatively and checkpoint
 
-Use `mainframe-testing`. Reproduce failures for defect fixes. Verify repairs
-and simplifications through the owning path and relevant neighboring behavior.
-Check that assertions can catch the failure they claim to cover.
+Use `mainframe-testing`. Observe or reuse faithful failure evidence for defect
+fixes. Verify repairs and simplifications through the owning path and relevant
+neighboring behavior. Check that assertions can catch the failure they claim to
+cover.
 After each batch, verify its result and reconsider earlier guarantees in the
 combined tree. Rerun affected checks from earlier batches and reuse prior
 evidence only where the new changes cannot invalidate it. Run a final check

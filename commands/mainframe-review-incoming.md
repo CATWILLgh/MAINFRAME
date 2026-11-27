@@ -32,8 +32,8 @@ Finish every in-scope repair you can verify. Use `mainframe-record-project-probl
 for evidenced problems that need separate work and can remain outside this
 result. Raise genuine business decisions, access gaps, and operational blockers
 as they arise, keep them visible in readiness, and continue unblocked work.
-Keep working notes in the conversation. Correct stale guidance in the owning
-command, skill, or instruction when it is part of the reviewed scope.
+Keep working notes in the conversation. Within the review scope, correct
+verified stale guidance in the owning file in the reviewed project.
 
 Use `mainframe-testing` to verify the affected workflow and commit owned fixes.
 The full invocation authorizes an ordinary push of verified fixes to the chosen
