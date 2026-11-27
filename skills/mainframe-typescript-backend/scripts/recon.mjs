@@ -19,27 +19,45 @@ if (process.argv.length !== 3) {
   fail("usage: node recon.mjs <package-root>");
 }
 
-const packageRoot = path.resolve(process.argv[2]);
-
-let rootStat;
+let packageRoot;
 try {
-  rootStat = fs.statSync(packageRoot);
+  packageRoot = fs.realpathSync(process.argv[2]);
+  if (!fs.statSync(packageRoot).isDirectory()) fail("package root is not a directory");
 } catch {
   fail("package root is unavailable");
 }
-if (!rootStat.isDirectory()) {
-  fail("package root is not a directory");
-}
+
+const repositoryBoundary = (() => {
+  let current = packageRoot;
+  while (true) {
+    if (fs.existsSync(path.join(current, ".git"))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) return packageRoot;
+    current = parent;
+  }
+})();
 
 const packagePath = path.join(packageRoot, "package.json");
 const readText = (filePath, label) => {
   let descriptor;
   try {
-    // Non-blocking open lets fstat reject FIFOs without waiting for a writer.
-    descriptor = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-    const stat = fs.fstatSync(descriptor);
-    if (!stat.isFile()) return { present: true, error: `${label}: not a regular file` };
-    if (stat.size > MAX_FILE_BYTES) return { present: true, error: `${label}: size limit exceeded` };
+    if (!fs.lstatSync(filePath, { throwIfNoEntry: false })) return { present: false, error: null };
+    const target = fs.realpathSync(filePath);
+    const relative = path.relative(repositoryBoundary, target);
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      return { present: true, error: `${label}: resolves outside the project` };
+    }
+    const original = fs.lstatSync(target, { bigint: true });
+    if (!original.isFile()) return { present: true, error: `${label}: not a regular file` };
+    if (original.size > MAX_FILE_BYTES) return { present: true, error: `${label}: size limit exceeded` };
+    // Reject newly substituted symlinks and avoid blocking if the path becomes a FIFO.
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+    descriptor = fs.openSync(target, flags);
+    const opened = fs.fstatSync(descriptor, { bigint: true });
+    if (!opened.isFile() || opened.dev !== original.dev || opened.ino !== original.ino
+        || fs.realpathSync(target) !== target) {
+      return { present: true, error: `${label}: file changed during inspection` };
+    }
     const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -49,8 +67,7 @@ const readText = (filePath, label) => {
     }
     if (length > MAX_FILE_BYTES) return { present: true, error: `${label}: size limit exceeded` };
     return { present: true, text: buffer.toString("utf8", 0, length), error: null };
-  } catch (error) {
-    if (error.code === "ENOENT") return { present: false, error: null };
+  } catch {
     return { present: true, error: `${label}: read unavailable` };
   } finally {
     if (descriptor !== undefined) fs.closeSync(descriptor);
@@ -157,16 +174,6 @@ if (!isObject(packageResult.value)) {
   fail(packageResult.error || "package.json does not contain an object");
 }
 const pkg = packageResult.value;
-
-const repositoryBoundary = (() => {
-  let current = packageRoot;
-  while (true) {
-    if (fs.existsSync(path.join(current, ".git"))) return current;
-    const parent = path.dirname(current);
-    if (parent === current) return current;
-    current = parent;
-  }
-})();
 
 const lockfiles = [
   ["pnpm", "pnpm-lock.yaml"],

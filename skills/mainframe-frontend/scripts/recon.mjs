@@ -12,22 +12,68 @@ if (process.argv.length !== 3) {
   fail("usage: node recon.mjs <package-root>");
 }
 
-const packageRoot = path.resolve(process.argv[2]);
-let rootStat;
+const requestedRoot = path.resolve(process.argv[2]);
+let packageRoot;
 try {
-  rootStat = fs.statSync(packageRoot);
+  packageRoot = fs.realpathSync(requestedRoot);
+  if (!fs.statSync(packageRoot).isDirectory()) fail(`package root is not a directory: ${requestedRoot}`);
 } catch {
-  fail(`package root does not exist: ${packageRoot}`);
+  fail(`package root is unavailable: ${requestedRoot}`);
 }
-if (!rootStat.isDirectory()) fail(`package root is not a directory: ${packageRoot}`);
 
-const packagePath = path.join(packageRoot, "package.json");
-if (!fs.existsSync(packagePath)) fail(`package.json not found in: ${packageRoot}`);
-if (fs.statSync(packagePath).size > 5 * 1024 * 1024) fail("package.json exceeds the 5 MiB reconnaissance limit");
+const repositoryBoundary = (() => {
+  let current = packageRoot;
+  while (true) {
+    if (fs.existsSync(path.join(current, ".git"))) return current;
+    const parent = path.dirname(current);
+    if (parent === current) return packageRoot;
+    current = parent;
+  }
+})();
 
+const readConfig = (name, limitMiB) => {
+  const limit = limitMiB * 1024 * 1024;
+  const tooLarge = { error: `${name} exceeds the ${limitMiB} MiB reconnaissance limit` };
+  const filePath = path.join(packageRoot, name);
+  let descriptor;
+  try {
+    if (!fs.lstatSync(filePath, { throwIfNoEntry: false })) return {};
+    const target = fs.realpathSync(filePath);
+    const relative = path.relative(repositoryBoundary, target);
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      return { error: `${name} resolves outside the project` };
+    }
+    const original = fs.lstatSync(target, { bigint: true });
+    if (!original.isFile()) return { error: `${name} is not a regular file` };
+    if (original.size > limit) return tooLarge;
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+    descriptor = fs.openSync(target, flags);
+    const opened = fs.fstatSync(descriptor, { bigint: true });
+    if (!opened.isFile() || opened.dev !== original.dev || opened.ino !== original.ino
+        || fs.realpathSync(target) !== target) {
+      return { error: `${name} changed during inspection` };
+    }
+    const bytes = Buffer.alloc(limit + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = fs.readSync(descriptor, bytes, length, bytes.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    return length > limit ? tooLarge : { text: bytes.toString("utf8", 0, length) };
+  } catch {
+    return { error: `${name} could not be read` };
+  } finally {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+  }
+};
+
+const packageInput = readConfig("package.json", 5);
+if (packageInput.error) fail(packageInput.error);
+if (packageInput.text === undefined) fail(`package.json not found in: ${packageRoot}`);
 let pkg;
 try {
-  pkg = JSON.parse(fs.readFileSync(packagePath, "utf8"));
+  pkg = JSON.parse(packageInput.text);
 } catch (error) {
   process.stdout.write(`${JSON.stringify({
     status: "invalid",
@@ -44,16 +90,6 @@ const existsFile = (relative) => {
 const existsDirectory = (relative) => {
   try { return fs.statSync(path.join(packageRoot, relative)).isDirectory(); } catch { return false; }
 };
-
-const repositoryBoundary = (() => {
-  let current = packageRoot;
-  while (true) {
-    if (fs.existsSync(path.join(current, ".git"))) return current;
-    const parent = path.dirname(current);
-    if (parent === current) return current;
-    current = parent;
-  }
-})();
 
 const nearestLockfile = (() => {
   const candidates = [
@@ -134,14 +170,11 @@ const signals = {
 };
 
 const componentConfig = (() => {
-  const filename = "components.json";
-  if (!existsFile(filename)) return { present: false, valid_json: null };
-  const fullPath = path.join(packageRoot, filename);
-  if (fs.statSync(fullPath).size > 1024 * 1024) {
-    return { present: true, valid_json: false, limitation: "components.json exceeds the 1 MiB reconnaissance limit" };
-  }
+  const input = readConfig("components.json", 1);
+  if (input.error) return { present: true, valid_json: null, limitation: input.error };
+  if (input.text === undefined) return { present: false, valid_json: null };
   try {
-    const value = JSON.parse(fs.readFileSync(fullPath, "utf8"));
+    const value = JSON.parse(input.text);
     return { present: true, valid_json: Boolean(value && typeof value === "object" && !Array.isArray(value)) };
   } catch {
     return { present: true, valid_json: false, limitation: "components.json could not be parsed" };
