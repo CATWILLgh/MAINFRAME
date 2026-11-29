@@ -314,6 +314,47 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
             DETECTOR.check_context_free_metadata("git commit --file=-"), DETECTOR.CheckResult()
         )
 
+    def test_unreadable_message_file_advises_preparing_commit_separately(self) -> None:
+        staged_path = self.root / "staged.txt"
+        message_path = self.root / "pending-message.txt"
+        marker = b"staged fixture marker\n"
+        staged_path.write_bytes(marker)
+        self.git("add", "staged.txt")
+        staged_path.write_bytes(b"ready staged content\n")
+        standalone = "git commit -F pending-message.txt"
+        combined = (
+            "git add staged.txt && cat >pending-message.txt <<'MESSAGE'\n"
+            "ordinary fixture message\nMESSAGE\n" + standalone
+        )
+
+        def scan_fixture_marker(_old: bytes, new: bytes) -> list[DETECTOR.SecretOccurrence]:
+            if new == marker:
+                return [DETECTOR.SecretOccurrence("fixture marker", marker, 1)]
+            return []
+
+        with mock.patch.object(DETECTOR, "_introduced", side_effect=scan_fixture_marker):
+            pending = self.check(combined)
+            self.assertIsNone(pending.block_reason)
+            advice = pending.advisory or ""
+            self.assertIn("metadata_file_read_failed", advice)
+            self.assertIn("Make the commit message file readable and finish staging in an earlier tool call", advice)
+            self.assertIn("invoke the commit separately", advice)
+            self.assertNotIn(message_path.name, advice)
+            self.assertNotIn("ordinary fixture message", advice)
+            self.assertNotIn(marker.decode().strip(), advice)
+            self.assertFalse(message_path.exists())
+            self.assertEqual(self.git("show", ":staged.txt").stdout, marker)
+
+            self.git("add", "staged.txt")
+            message_path.write_text("ordinary fixture message\n", encoding="utf-8")
+            self.assertEqual(self.check(standalone), DETECTOR.CheckResult())
+
+            staged_path.write_bytes(marker)
+            self.git("add", "staged.txt")
+            finding = self.check(standalone)
+            self.assertIn("fixture marker in staged.txt:1", finding.block_reason or "")
+            self.assertIsNone(finding.advisory)
+
     def test_existing_secret_and_unchanged_rename_do_not_create_a_new_finding(self) -> None:
         token = _token()
         source = self.root / "tracked.env"

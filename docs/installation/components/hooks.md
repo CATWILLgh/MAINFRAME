@@ -223,6 +223,14 @@ Unicode wire budgets, and multi-channel consolidation. Native installed-build
 contract tests remain separate from disposable source fixtures and can reject
 an unreviewed application upgrade.
 
+For prospective commits, the canonical [regressions](../../../hooks/tests/test_commit_secrets.py)
+and the disposable [Codex](../../../tests/test_codex_current.py) and
+[ZCode](../../../tests/test_zcode_hook.py) bridge tests cover incomplete
+message input. An unreadable message file yields advice on the full binding.
+After preparation, a separate commit call checks the resulting file and
+selected content. A binding without a verified shell directory retains its
+metadata-only scope.
+
 For edit-dependent hooks, perform a real harmless native edit, observe the
 newly introduced finding, repair it, and prove the finding clears. For a
 completion guard, also prove the blocked completion and subsequent release.

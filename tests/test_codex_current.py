@@ -416,6 +416,16 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
                 self.assertEqual(json.loads(result)["hookSpecificOutput"]["permissionDecision"], "deny")
                 self.assertNotIn(secret, result)
 
+        command = "git commit -F pending-message.txt"
+        self.assertEqual(callback(command, child, False), "")
+        advice = json.loads(callback(command, child, True))["hookSpecificOutput"]
+        self.assertIn("metadata_file_read_failed", advice["additionalContext"])
+        self.assertNotIn("permissionDecision", advice)
+        (child / "pending-message.txt").write_text("ready\n")
+        decision = json.loads(callback(command, child, True))["hookSpecificOutput"]
+        self.assertEqual(decision.get("permissionDecision"), "deny")
+        self.assertNotIn(secret, json.dumps(decision))
+
     def test_exact_post_patch_diff_excludes_unrelated_changes_and_retains_no_source(self):
         target = self.workspace / "file.ts"
         target.write_text("unrelated user line\nconst newValue = 2;\nanchor\n")

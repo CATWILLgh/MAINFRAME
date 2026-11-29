@@ -437,6 +437,17 @@ class ZCodeHookFixture(unittest.TestCase):
         payload["cwd"] = str(clean)
         self.assertEqual(self.invoke("mainframe-commit-secrets", payload).stdout, "")
         self.assertFalse(self.state.exists())
+        pending = self.payload("git commit -F pending-message.txt", "pending-message")
+        pending["cwd"] = str(clean)
+        advice = json.loads(self.invoke("mainframe-commit-secrets", pending).stdout)["hookSpecificOutput"]
+        self.assertIn("metadata_file_read_failed", advice["additionalContext"])
+        self.assertNotIn("permissionDecision", advice)
+        (dirty / "pending-message.txt").write_text("ready\n")
+        prepared = self.payload("git commit -F pending-message.txt", "prepared-with-finding")
+        prepared["cwd"] = str(dirty)
+        decision = json.loads(self.invoke("mainframe-commit-secrets", prepared).stdout)["hookSpecificOutput"]
+        self.assertEqual(decision.get("permissionDecision"), "deny")
+        self.assertNotIn(synthetic, json.dumps(decision))
         for invalid in (None, "relative", str(clean / "missing")):
             payload["cwd"] = invalid
             self.assertEqual(self.invoke("mainframe-commit-secrets", payload).stdout, "")

@@ -147,6 +147,8 @@
   If ownership cannot be isolated, leave that part uncommitted and explain why.
 - This default covers local commits. Push, publication, destructive history
   changes, and deployment need caller authority.
+- When a pre-action hook inspects a commit, finish staging and prepare any
+  message file in an earlier tool call so the hook sees the intended inputs.
 
 # Language
 
