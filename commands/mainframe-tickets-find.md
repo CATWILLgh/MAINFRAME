@@ -37,7 +37,17 @@ Record only a problem supported by current evidence: an affected project locatio
 
 An optimization qualifies when evidence establishes a meaningful avoidable cost or constraint violation. Do not create tickets for stylistic preferences, speculative mechanisms, newer technology alone, or guessed business requirements. Full root cause, complete blast radius, priority, and implementation design belong to later stages when not yet established.
 
-Before every ticket write, search relevant open records for the same behavior, mechanism, and affected boundary, following moved code. Keywords or an old path alone do not prove identity. Create an observation if unmatched; consolidate substantial new evidence into a matching record's owning sections, correcting stale conclusions while preserving identity, useful history, lifecycle, and execution marker. Do not append repeated investigation diaries. Leave matches with no substantial new evidence unchanged.
+Before every ticket write, search across the open queues using distinctive
+evidence such as an affected workflow, identifier, consumer or diagnostic. Read candidate
+records even when their titles differ. Compare the trigger, failure mechanism
+and affected behavior, following moved code. Shared terminology or a shared
+file alone does not establish a match.
+
+Create an observation if unmatched. Consolidate substantial new evidence into
+a matching record's owning sections, correcting stale conclusions while
+preserving identity, useful history, lifecycle, and execution marker. Do not
+append repeated investigation diaries. Leave matches with no substantial new
+evidence unchanged.
 
 Preserve enough sources, conditions, observed and expected behavior, and uncertainty for another session. Save and confirm each update before selecting another point. If writing is unavailable, retain ticket-ready evidence in permitted campaign state and report the missing action; pending writes prevent successful completion.
 
