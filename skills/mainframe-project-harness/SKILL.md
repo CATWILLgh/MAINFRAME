@@ -27,6 +27,11 @@ and inspect the relevant bodies, including:
 
 Reconstruct the actual chain from the global baseline through the project root to relevant subtrees. Distinguish always-loaded instructions from components loaded only when selected or invoked. Identify which source wins, where each rule applies, and which material is not discoverable.
 
+When an instruction names a missing tool, compare the instruction the session
+received with the tools it can discover or invoke under its active grants.
+Trace each to its owner. An empty lookup alone cannot identify a disabled
+setting or justify asking the user to change permissions.
+
 Treat archives, backups, Trash, fixtures, caches, dependencies, and vendor trees as inactive unless documented discovery rules actually include them.
 
 ## Diagnose an affected hook event

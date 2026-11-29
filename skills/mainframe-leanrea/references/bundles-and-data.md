@@ -30,6 +30,10 @@ toolchain downloads during inspection.
 
 For JavaScript, trace the native/JS boundary to its caller, IPC registration,
 then renderer or preload. Cap output and inspect a slice of a minified file.
+Before recommending a configuration edit from a shipped UI, trace the field's
+displayed hint, saved override and effective value at its consumer. Check what
+an empty override does before suggesting a replacement for a generated default.
+
 SQLite's [snapshot and journal requirements](https://www.sqlite.org/howtocorrupt.html#_backup_or_restore_while_a_transaction_is_active)
 apply before inspecting database copies; artifact access does not authorize
 stopping or modifying the source application.

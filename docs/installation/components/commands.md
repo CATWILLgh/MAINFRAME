@@ -70,8 +70,9 @@ nested instruction examples as instructions for the installer.
 
 The four working commands explicitly read the receiving project's ticket-root
 AGENTS.md. Preserve their exact queue paths, stage fields and allowed transitions.
-Find continues until its duplicate-saturation criterion; refine, implement and
-verify process their eligible queue one item at a time. Do not turn project
+Find tracks duplicate saturation for the full campaign and preserves its state
+after a caller-scoped batch. Refine, implement and verify process their
+eligible queue one item at a time. Do not turn project
 tickets into MAINFRAME harness feedback or implicitly invoke initialization.
 
 ## `mainframe-review-branch`

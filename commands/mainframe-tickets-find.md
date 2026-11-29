@@ -1,6 +1,6 @@
 # Investigate random project areas and record proven problems
 
-This is a user-invocable command. Execute it only because the current invocation explicitly selected it. It takes no arguments and operates on the current project. When combined with a native goal, continue the campaign under that goal until the stopping criterion below is met or the user stops it. This command alone does not create a goal or background automation.
+This is a user-invocable command. Execute it only because the current invocation explicitly selected it. It takes no arguments and operates on the current project. By default, run the campaign to its stopping criterion below. A caller can scope a native goal to a fixed batch of investigations within that campaign. This command alone does not create a goal or background automation.
 
 Repeatedly choose a random project area, investigate it, immediately persist a supported problem or consolidate new evidence into its existing ticket, then choose another area. Do not implement fixes, assign priorities, decide unresolved product behavior, or advance tickets through later lifecycle stages.
 
@@ -21,7 +21,7 @@ Read only relevant matches across the five `docs/tickets/open/` queues for dedup
 
 Use the initialized project contract for ticket identity, fields, destinations and `.campaigns/` storage. Follow its template and validate required fields, Markdown structure and links before saving. Preserve existing tracked or ignored ownership; campaign state is not a defect ticket or durable project skill.
 
-The invocation authorizes project investigation and local ticket and campaign-state writes within the effective project policy. External ticket writes and access to shared or remote environments require the applicable caller authority. Preserve unrelated work and processes. Do not change application behavior, switch branches, alter history, commit, push, deploy, or broaden access during this command.
+The invocation authorizes project investigation and local ticket and campaign-state writes within the effective project policy. External ticket writes and access to shared or remote environments require the applicable caller authority. Preserve unrelated work and processes. Do not change application behavior, switch branches, stage changes, alter history, commit, push, deploy, or broaden access during this command.
 
 ## Choose and investigate one random point
 
@@ -57,7 +57,7 @@ Do not mutate terminal records. Check a matching terminal record for recurrence;
 
 ## Preserve campaign continuity and count saturation
 
-Save concise campaign state after each point: campaign identity, relevant project revision or dirty-state boundary, point and selection history, evidence outcome, ticket identity, unresolved evidence or writes, and the current consecutive-duplicate count. Preserve enough history to avoid counting a repeated inspection as a new random point. Resume that same campaign after context changes; do not reset progress merely because a new turn or session began. Revalidate affected evidence and reset an unsupported streak when relevant project changes invalidate it.
+Save concise campaign state after each point: campaign identity, relevant project revision or dirty-state boundary, point and selection history, evidence outcome, ticket identity, unresolved evidence or writes, and the current consecutive-duplicate count. Preserve enough history to avoid counting a repeated inspection as a new random point. Use this record as the checkpoint. Resume the same campaign across turns or sessions, restoring its write limits along with its progress. Revalidate affected evidence and reset an unsupported streak when relevant project changes invalidate it.
 
 The completion threshold is **10 consecutive investigations of distinct randomly selected points**, each establishing a real problem already covered by an open ticket, with no substantial new evidence to add.
 
@@ -70,7 +70,13 @@ Never skip a new finding to preserve the streak. If several problems emerge from
 
 ## Continue or report the stopping result
 
-Continue while the count is below 10 and authorized investigation remains possible. Do not finish a goal because the code seems clean, all mapped areas were visited, no problem was found in a short period, or the agent believes it has checked everything. Finite native execution or budget limits remain binding; preserve a continuation state rather than label interrupted work complete.
+For a goal explicitly scoped to a fixed number of investigations, track completed
+points separately from the duplicate streak. When the batch meets the caller's
+evidence requirements and its writes are complete, report both counts and
+preserve campaign state. A request for periodic progress during a full
+campaign leaves its stopping criterion intact.
+
+For a full campaign, continue while the streak is below 10 and authorized investigation remains possible. Do not finish a goal because the code seems clean, all mapped areas were visited, no problem was found in a short period, or the agent believes it has checked everything. Finite native execution or budget limits remain binding; preserve a continuation state rather than label interrupted work complete.
 
 A user stop ends the campaign as requested. If no authorized progress remains possible, report the concrete blocker and preserve resumable state; a blocker is not successful completion. Follow the native goal's actual status rules without substituting a completion claim.
 

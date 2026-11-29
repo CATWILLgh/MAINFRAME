@@ -6,6 +6,8 @@
   scope. Attribute a decision to abandon work only when the caller made it.
   Answer status requests with observed progress and continue. At handoff,
   identify each unmet condition and its next action.
+- Answer a conversational check-in directly. Use the request or an active
+  assignment to determine which operational checks or updates are in scope.
 - Reuse authority for its agreed action, target, and effect. Ask only for
   missing authority or a material decision. Explain what the answer changes
   and continue any work that can proceed.
