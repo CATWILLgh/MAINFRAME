@@ -21,6 +21,11 @@ Treat syntax, command exit status, API acceptance, asynchronous completion,
 resource health, and user-facing behavior as distinct evidence. One does not
 substitute for the others.
 
+Before promoting a revision, trace the project's actual route from the source
+branch through CI to the deployed artifact. Confirm which ref triggers each
+external effect before pushing. An environment name alone does not establish
+that its namesake branch should be pushed or deployed.
+
 CI/CD parsing does not prove runner permissions, secrets, protected-branch
 behavior, artifact publication, or deployment. A health endpoint does not by
 itself prove the product workflow. A deployment rollback does not restore

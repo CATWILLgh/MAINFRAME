@@ -9,6 +9,7 @@
 ## Faithful tests
 
 - Use deterministic time, seeded randomness, controlled scheduling and isolated data. Synchronize concurrent work with barriers/events or observable conditions, not arbitrary sleeps.
+- For a stateful regression, seed the smallest reachable prior state. When timing can change the outcome, exercise the event order or resumption boundary that separates the inputs and check what the consumer sees.
 - Replace external collaborators at a stable boundary with explicit success, failure and ambiguous-outcome behavior. Do not mock the component whose semantics are being claimed.
 - Assert observable outcomes, including rejected side effects and cleanup. A call count can support an idempotency claim but cannot by itself prove durable business state.
 - A regression check must fail when the specific behavior or protected side effect it claims to test is broken or omitted. Strengthen or replace an insensitive check rather than treating its green result as proof or deleting needed coverage. Check sensitivity on a cheap isolated baseline when needed; this does not require mutation-testing infrastructure or reconstructed red history for every existing test. Judge observable effects, not whether a function returns a value.

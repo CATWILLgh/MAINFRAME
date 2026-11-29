@@ -19,7 +19,7 @@ For keyed queues or locks, hold one operation open. Check what must wait on
 the same key and what should finish on an independent key within the shared
 quota. When a later item requires its predecessor to succeed, exercise a
 rejected or unresolved predecessor. For resumable sweeps, defer one unit and
-check coverage after the next pass, including work beyond the deferred unit.
+check progress on other eligible units and the resulting coverage after resumption.
 
 Use representative data size and skew, cache state, concurrency, and resource
 limits. Match inputs, offered load, engine, and runner profile for baseline
@@ -121,7 +121,7 @@ I/O where relevant. Preserve ordering, pagination, authorization, and write
 semantics when replacing or batching queries.
 
 When repeated reads persist state, compare the first import, an unchanged
-replay, and a real update. Count statements and rows actually changed
+replay, and a real update. Count executed statements and rows affected by writes
 separately. Preserve required effects such as renewing a lease or recording
 a transition even when the displayed value is unchanged.
 

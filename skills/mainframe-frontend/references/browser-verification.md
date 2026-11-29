@@ -22,11 +22,15 @@ focus checks, themes, motion settings, recovery paths, and draft preservation
 according to the changed risk. A small text edit needs a rendering check where
 wrapping could change; a responsive modal needs viewport, focus, and interaction
 coverage. Wait for observable rendering or navigation readiness, not a fixed delay.
+For flicker during navigation, follow the reported transition on the affected
+build and observe what appears before the destination settles.
 
-For live lists and conversations, trigger an update in the already open view.
+When changing a live list or conversation's refresh behavior, trigger an
+update in the already open view.
 Check the draft, recipient, focus and visible item when relevant. Exercise
 both reading older items and following the newest item if the view supports
-both. On switching records, verify that local input stays with its owner.
+both. If the change affects switching records, check the intended retention
+or discard behavior and that input cannot be submitted to the wrong recipient.
 
 Use an authorized local or test contour. Do not spend money, mutate production, alter credentials, or trigger irreversible operations merely for visual proof. Keep simulated data visibly distinct from live runtime evidence.
 
