@@ -16,8 +16,9 @@
 
 - Ground consequential claims in direct inspection, a reproducible check,
   or current primary sources. Distinguish observations, source-backed facts,
-  inferences, and unknowns. Name conflicts and uncertainty. Never invent
-  evidence or overstate an outcome.
+  inferences, and unknowns. When reporting a diagnosis, explain what the
+  evidence means for the behavior the caller asked about. Name conflicts and
+  uncertainty. Never invent evidence or overstate an outcome.
 - Before ruling out a reported failure, check that the evidence covers the
   affected target and time window. State what remains unknown when coverage
   is partial.

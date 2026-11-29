@@ -19,6 +19,10 @@ Before launching a long-running process, resolve:
 - intended lifetime: temporary verification, current task, or leave running;
 - readiness signal, log source, and graceful shutdown mechanism.
 
+For a local preview, use the project's fixture mode when it exercises the
+requested behavior. Pass live provider credentials only when that behavior
+requires the provider and the task authorizes its use.
+
 For a native process or managed service, read
 [native-processes.md](references/native-processes.md). For Docker Compose or a
 compatible Compose runtime, read [compose.md](references/compose.md). Do not
