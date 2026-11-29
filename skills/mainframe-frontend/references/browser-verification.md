@@ -23,6 +23,11 @@ according to the changed risk. A small text edit needs a rendering check where
 wrapping could change; a responsive modal needs viewport, focus, and interaction
 coverage. Wait for observable rendering or navigation readiness, not a fixed delay.
 
+For live lists and conversations, trigger an update in the already open view.
+Check the draft, recipient, focus and visible item when relevant. Exercise
+both reading older items and following the newest item if the view supports
+both. On switching records, verify that local input stays with its owner.
+
 Use an authorized local or test contour. Do not spend money, mutate production, alter credentials, or trigger irreversible operations merely for visual proof. Keep simulated data visibly distinct from live runtime evidence.
 
 Capture screenshots when useful for appearance and pair them with interaction

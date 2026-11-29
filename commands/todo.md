@@ -4,6 +4,8 @@ Run only on explicit user invocation. Accept the user's text following the comma
 as the idea or requested update. If no text was supplied, ask what to record;
 do not convert unrelated conversation, operating instructions or the command's
 own setup into a task. Recording an idea does not authorize its implementation.
+When the idea is to investigate a symptom, record the question for later.
+Start diagnosis only when the user also requests it.
 
 ## Resolve and preserve the receiving project
 
