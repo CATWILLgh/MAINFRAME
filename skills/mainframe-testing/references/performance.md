@@ -15,6 +15,12 @@ provider work when they share capacity. Where relevant, assert admission,
 durable completion, progress on the next item, and behavior under a slow or
 failed dependency.
 
+For keyed queues or locks, hold one operation open. Check what must wait on
+the same key and what should finish on an independent key within the shared
+quota. When a later item requires its predecessor to succeed, exercise a
+rejected or unresolved predecessor. For resumable sweeps, defer one unit and
+check coverage after the next pass, including work beyond the deferred unit.
+
 Use representative data size and skew, cache state, concurrency, and resource
 limits. Match inputs, offered load, engine, and runner profile for baseline
 and candidate. Keep setup and warmup outside the timed interval. Define which
@@ -113,6 +119,11 @@ the waiter and holder before calling a timeout a lock or pool problem. Count
 work across realistic small and large inputs. Inspect plan rows, loops, and
 I/O where relevant. Preserve ordering, pagination, authorization, and write
 semantics when replacing or batching queries.
+
+When repeated reads persist state, compare the first import, an unchanged
+replay, and a real update. Count statements and rows actually changed
+separately. Preserve required effects such as renewing a lease or recording
+a transition even when the displayed value is unchanged.
 
 Use engine evidence for locks, isolation, plans, and migrations. Test blocking
 with distinct sessions and a barrier, then check progress, cancellation, and
