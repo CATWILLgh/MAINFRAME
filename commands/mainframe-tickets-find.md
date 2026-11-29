@@ -9,6 +9,8 @@ Repeatedly choose a random project area, investigate it, immediately persist a s
 Use only the current project's `docs/tickets/`. Before writing, read its
 `AGENTS.md` and check layout, record format, and lifecycle. If missing or
 conflicting, report the need for explicit `mainframe-tickets-init`.
+Resolve ticket and campaign-state destinations from that existing directory
+so a retyped workspace name cannot create a second project tree.
 Directories own state. Use no YAML `status` field. Preserve string IDs,
 required YAML, evidence, and links. Exclude `.campaigns/` and `.migration/`
 from scans.
