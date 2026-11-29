@@ -241,6 +241,32 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
         result = self.check("git commit --only base.txt -m update")
         self.assertEqual(result, DETECTOR.CheckResult())
 
+    def test_nested_commit_selects_paths_from_the_invocation_directory(self) -> None:
+        nested = self.root / "nested"
+        nested.mkdir()
+        for path in (self.root / "report.txt", nested / "report.txt"):
+            path.write_text("ordinary content\n", encoding="utf-8")
+        self.git("add", "report.txt", "nested/report.txt")
+        self.git("commit", "-qm", "add ordinary fixtures")
+        (self.root / "report.txt").write_text(_token() + "\n", encoding="utf-8")
+        (nested / "report.txt").write_text("ordinary change\n", encoding="utf-8")
+        self.git("config", "diff.relative", "true")
+
+        for flag in ("--only", "--include"):
+            with self.subTest(flag=flag):
+                self.assertEqual(self.check(f"git commit -m update {flag} -- report.txt", nested),
+                                 DETECTOR.CheckResult())
+        for selection in ("--only -- ../report.txt", "--all"):
+            with self.subTest(selection=selection):
+                result = self.check(f"git commit -m update {selection}", nested)
+                self.assertIn("in report.txt:1", result.block_reason or "")
+
+        (nested / "report.txt").write_text(_token() + "\n", encoding="utf-8")
+        self.git("add", "report.txt")
+        result = self.check("git commit -m update --include -- report.txt", nested)
+        self.assertIn("in nested/report.txt:1", result.block_reason or "")
+        self.assertIn("in report.txt:1", result.block_reason or "")
+
     def test_literal_metadata_is_checked(self) -> None:
         token = _token()
         result = self.check(f"git commit -m token-{token}")

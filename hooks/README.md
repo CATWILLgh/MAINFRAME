@@ -250,6 +250,8 @@ auto-staged or path-selected worktree content, literal commit metadata, and
 binary blobs. It compares prospective content with the base tree so removed
 values, pre-existing values, and unchanged renames do not create a finding.
 Partial staging remains isolated from unrelated dirty worktree content.
+Interpret selected paths in the commit's working directory and report findings
+using repository-relative names, including when invoked from a subdirectory.
 Preserve option-value boundaries: `-mupdate` supplies a message, `-Fmessage.txt`
 supplies a metadata file, and `-amupdate` additionally selects auto-staging.
 Letters inside an attached value must never change the prospective commit scope.

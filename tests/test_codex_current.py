@@ -407,7 +407,7 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
             }), text=True, capture_output=True, check=True, timeout=5)
             return result.stdout
 
-        for command in ("rm -rf ..", "git commit -m test"):
+        for command in ("rm -rf ..", "git commit -m test", "git commit -m test --only -- staged.txt"):
             with self.subTest(command=command):
                 self.assertEqual(callback(command, child, False), "")
                 self.assertEqual(callback(command, self.workspace, True), "")

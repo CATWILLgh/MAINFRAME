@@ -593,14 +593,15 @@ def _parse_name_status(raw: bytes) -> list[ChangedPath]:
     return changes
 
 
-def _changes(root: str, base: str, *, cached: bool, pathspecs: tuple[str, ...] = ()) -> list[ChangedPath]:
-    args = ["diff", "--name-status", "-z", "--find-renames"]
+def _changes(cwd: str, base: str, *, cached: bool, pathspecs: tuple[str, ...] = ()) -> list[ChangedPath]:
+    # Git resolves pathspecs from cwd. Blob and worktree readers need root-relative names.
+    args = ["diff", "--no-relative", "--name-status", "-z", "--find-renames"]
     if cached:
         args.append("--cached")
     args.append(base)
     if pathspecs:
         args.extend(["--", *pathspecs])
-    return _parse_name_status(_git(root, args))
+    return _parse_name_status(_git(cwd, args))
 
 
 def _blob(root: str, spec: str, *, missing_ok: bool = False) -> bytes:
@@ -754,14 +755,14 @@ def _scan_invocation(invocation: CommitInvocation) -> list[tuple[str, str, int |
                 planned[change.new_path] = (change, "index")
     elif invocation.mode in {"all", "only"}:
         pathspecs = invocation.pathspecs if invocation.mode == "only" else ()
-        for change in _changes(root, base, cached=False, pathspecs=pathspecs):
+        for change in _changes(invocation.cwd, base, cached=False, pathspecs=pathspecs):
             if change.new_path is not None:
                 planned[change.new_path] = (change, "worktree")
     elif invocation.mode == "include":
         for change in _changes(root, base, cached=True):
             if change.new_path is not None:
                 planned[change.new_path] = (change, "index")
-        for change in _changes(root, base, cached=False, pathspecs=invocation.pathspecs):
+        for change in _changes(invocation.cwd, base, cached=False, pathspecs=invocation.pathspecs):
             if change.new_path is not None:
                 planned[change.new_path] = (change, "worktree")
     else:
