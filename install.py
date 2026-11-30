@@ -265,7 +265,8 @@ def zcode_main(args, root, parser):
         FULL_MAPPING_RUNTIMES as ZCODE_FULL_MAPPING_RUNTIMES,
         CONTENT_UPDATE_RUNTIMES as ZCODE_CONTENT_UPDATE_RUNTIMES,
         SKILL_DELIVERY_RUNTIMES as ZCODE_SKILL_DELIVERY_RUNTIMES,
-        SINGLE_SKILL_RUNTIMES as ZCODE_SINGLE_SKILL_RUNTIMES,
+        PROJECT_HARNESS_SKILL_RUNTIME as ZCODE_PROJECT_HARNESS_SKILL_RUNTIME,
+        supports_single_skill as zcode_supports_single_skill,
         TODO_DELIVERY_RUNTIMES as ZCODE_TODO_DELIVERY_RUNTIMES,
         RETIRED_SKILL_REMINDER as ZCODE_RETIRED_SKILL_REMINDER,
         runtime_tools as zcode_runtime_tools,
@@ -275,32 +276,39 @@ def zcode_main(args, root, parser):
         parser.error("The maintained ZCode route targets Desktop only and never starts a CLI agent")
     if args.adopt_existing and args.action not in ("plan", "apply", "verify"):
         parser.error("--adopt-existing applies only to a ZCode delivery plan, apply, or verify")
+    target_home = args.home.resolve()
+    target_config = (args.zcode_home or target_home / ".zcode").resolve()
     version = None
     if args.action in ("plan", "apply", "verify"):
-        # Isolated fixtures may supply their explicitly simulated runtime.
+        # Simulate a build only for an isolated home and config with no selected app.
         version = args.runtime_version
-        if args.home.resolve() == Path.home().resolve() or not version:
+        local_home = Path.home().resolve()
+        if (args.zcode_app is not None or not version or target_home == local_home
+                or target_config == (local_home / ".zcode").resolve()):
             observed_version = zcode_version(args.zcode_app or Path("/Applications/ZCode.app"))
             if version and version != observed_version:
                 raise Conflict("Supplied ZCode build conflicts with the selected Desktop application")
             version = observed_version
         permitted = (ZCODE_TODO_DELIVERY_RUNTIMES if args.todo else
                      ZCODE_FULL_MAPPING_RUNTIMES | ZCODE_CONTENT_UPDATE_RUNTIMES | ZCODE_SKILL_DELIVERY_RUNTIMES)
-        if args.skill is not None:
-            permitted = ZCODE_SINGLE_SKILL_RUNTIMES
-        if version not in permitted:
+        supported = (zcode_supports_single_skill(version, args.skill)
+                     if args.skill is not None else version in permitted)
+        if not supported:
             raise Conflict("Revalidate the maintained ZCode mapping for this build; supported full mapping is " + ZCODE_RUNTIME)
     from installer.zcode import HOOK_NAMES as ZCODE_HOOK_NAMES
     disabling_legacy_reminder = args.action == "disable" and args.hook == ZCODE_RETIRED_SKILL_REMINDER
     if args.hook and args.hook not in ZCODE_HOOK_NAMES and not disabling_legacy_reminder:
         parser.error("Unknown maintained ZCode hook")
-    adapter = ZCode(root, args.home, args.zcode_home, version, args.surface, args.adopt_existing)
+    adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing)
     zcode_tools = zcode_runtime_tools(version, args.surface)
     if args.action == "enable" and any(
             row.get("component") == "hooks.mainframe-fallow-quality"
             for row in adapter.receipt().get("files", {}).values()):
         zcode_tools = tuple(dict.fromkeys((*zcode_tools, "fallow")))
     if args.todo or args.skill is not None:
+        if args.action == "apply" and version == ZCODE_PROJECT_HARNESS_SKILL_RUNTIME:
+            # Reject ineligible homes before the scoped transaction opens its lock.
+            adapter.plan_skill(args.skill)
         return scoped_delivery(args, adapter)
     package_tools = zcode_tools + OPENSPEC_TOOLS if version in ZCODE_FULL_MAPPING_RUNTIMES else zcode_tools
     if args.action in ("plan", "verify"):

@@ -1,6 +1,6 @@
 # ZCode Desktop adaptation
 
-Current Desktop delivery mapping is **3.18.2.10443**, reviewed 2026-11-17 against
+Current full Desktop delivery mapping is **3.18.2.10443**, reviewed 2026-11-17 against
 the shipped runtime and pinned extracted-function probes. The mappings for
 **3.18.0.10300** and **3.17.1.9553** remain available. See the
 [current evidence](zcode-evidence.md#desktop-318210443-hook-contract)
@@ -8,6 +8,9 @@ and [earlier delivery review](zcode-evidence.md#desktop-31719553-full-delivery).
 Installed build **3.17.2.9661** has
 [selected-skill reader evidence](zcode-evidence.md#desktop-31729661-private-skill-reader)
 and a [bounded hook source probe](zcode-evidence.md#desktop-31729661-hook-contract-probe).
+Desktop **4.0.0.10870** supports a [selected update of the project harness skill](../zcode-installer.md#deliver-one-skill).
+The [goal pause probe](zcode-evidence.md#desktop-40010870-goal-verification-and-pause)
+exercises interruption and resumption in this build.
 The historical mapping was reviewed 2026-09-08 against official documentation and the installed macOS
 application, version 3.11.2 (build 3.11.2.6792), with a bounded skill-update
 compatibility review on 2026-09-22 for 3.14.3.7762 and

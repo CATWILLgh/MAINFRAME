@@ -191,7 +191,8 @@ class RepositoryContractTests(unittest.TestCase):
             "Codex Desktop": (codex.CURRENT_DESKTOP_RUNTIME, codex.SKILL_DELIVERY_DESKTOP_RUNTIMES),
             "Codex CLI": (codex.KNOWN_RUNTIME, set()),
             "ZCode Desktop": (zcode.CURRENT_DESKTOP_RUNTIME,
-                              zcode.SINGLE_SKILL_RUNTIMES | zcode.SKILL_DELIVERY_RUNTIMES),
+                              zcode.SINGLE_SKILL_RUNTIMES | zcode.SKILL_DELIVERY_RUNTIMES
+                              | {zcode.PROJECT_HARNESS_SKILL_RUNTIME}),
         }
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         section = readme.partition("\n## Where MAINFRAME installs\n")[2].partition("\n## ")[0]

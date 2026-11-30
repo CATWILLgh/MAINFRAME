@@ -22,6 +22,8 @@ from installer.runtime import runtime_bin
 
 ROOT = Path(__file__).resolve().parents[1]
 CURRENT = "3.18.2.10443"
+ZCODE_400 = "4.0.0.10870"
+PROJECT_HARNESS = "mainframe-project-harness"
 FALLOW = "mainframe-fallow-quality"
 
 
@@ -85,6 +87,161 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), (self.root / "skills/mainframe-openspec/SKILL.md").read_bytes())
         self.assertEqual(self.adapter.config.read_bytes(), config)
         self.assertEqual(self.adapter.plan_skill("mainframe-openspec")[1]["changes"], [])
+
+    def run_zcode_400(self, action, *selectors):
+        return subprocess.run(
+            [sys.executable, "-B", str(self.root / "install.py"), "zcode", action,
+             "--surface", "desktop", "--home", str(self.home), "--runtime-version",
+             ZCODE_400, "--details", *selectors],
+            cwd=self.root, capture_output=True, text=True, timeout=10,
+        )
+
+    def test_zcode_400_cli_updates_only_the_project_harness_skill(self):
+        source = self.root / "skills" / PROJECT_HARNESS
+        entry = source / "SKILL.md"
+        reference = source / "references/zcode-goals.md"
+        current_entry, current_reference = entry.read_bytes(), reference.read_bytes()
+        entry.write_text("---\nname: mainframe-project-harness\ndescription: Existing skill\n---\nOld body\n")
+        reference.unlink()
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        entry.write_bytes(current_entry)
+        reference.write_bytes(current_reference)
+        for path in ("commands/mainframe-review-branch.md", "instructions/global.md",
+                     "skills/mainframe-testing/SKILL.md", "hooks/mainframe-code-quality.py"):
+            file = self.root / path
+            file.write_bytes(file.read_bytes() + b"\nUnrelated source edit.\n")
+
+        state = json.loads(self.adapter.state_path.read_bytes())
+        state["components"]["skills"][PROJECT_HARNESS]["verification"] = "passed"
+        self.adapter.state_path.write_bytes(encode_json(state))
+        before = self.adapter.receipt()
+        other_files = {
+            path: (Path(path).read_bytes(), Path(path).stat().st_mode)
+            for path, row in before["files"].items()
+            if row["component"] != "skills." + PROJECT_HARNESS
+        }
+        target = self.adapter.skills / PROJECT_HARNESS
+        selected = ("--skill", PROJECT_HARNESS)
+        plan = self.run_zcode_400("plan", *selected)
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        self.assertEqual({(row["action"], row["path"]) for row in json.loads(plan.stdout)["changes"]},
+                         {("update", str(target / "SKILL.md")),
+                          ("create", str(target / "references/zcode-goals.md")),
+                          ("update", str(self.adapter.state_path)),
+                          ("update", str(self.adapter.receipt_path))})
+        self.assertEqual(self.run_zcode_400("verify", *selected).returncode, 1)
+        applied = self.run_zcode_400("apply", *selected)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual((target / "SKILL.md").read_bytes(), current_entry)
+        self.assertEqual((target / "references/zcode-goals.md").read_bytes(), current_reference)
+        self.assertEqual((target / "references/zcode-goals.md").stat().st_mode & 0o777, 0o644)
+        after = self.adapter.receipt()
+        for path, (data, mode) in other_files.items():
+            self.assertEqual(after["files"][path], before["files"][path], path)
+            self.assertEqual((Path(path).read_bytes(), Path(path).stat().st_mode), (data, mode), path)
+        self.assertEqual(after["hook_groups"], before["hook_groups"])
+        updated_state = json.loads(self.adapter.state_path.read_bytes())
+        self.assertEqual(updated_state["components"]["skills"][PROJECT_HARNESS]["verification"], "pending")
+        for snapshot in (state, updated_state):
+            del snapshot["components"]["skills"][PROJECT_HARNESS]
+        self.assertEqual(updated_state, state)
+        verified = self.run_zcode_400("verify", *selected)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertTrue(json.loads(verified.stdout)["scoped_update_matches"])
+        self.assertEqual(json.loads(verified.stdout)["changes"], [])
+
+    def test_zcode_400_cli_keeps_existing_installation_and_version_boundaries(self):
+        selected = ("--skill", PROJECT_HARNESS)
+        new_home = self.run_zcode_400("apply", *selected)
+        self.assertEqual(new_home.returncode, 2)
+        self.assertIn("existing same-source installation", new_home.stderr)
+        self.assertFalse(self.adapter.zcode.exists())
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+
+        for flags in ((), ("--todo",), ("--skill", "mainframe-testing"),
+                      ("--skill", "mainframe-openspec"), (*selected, "--runtime-version", "4.0.0.10871")):
+            with self.subTest(flags=flags):
+                rejected = self.run_zcode_400("apply", *flags)
+                self.assertEqual(rejected.returncode, 2)
+                self.assertIn("Revalidate the maintained ZCode mapping", rejected.stderr)
+        receipt = self.adapter.receipt()
+        receipt["source"] = str(self.root.parent / "foreign")
+        self.adapter.receipt_path.write_bytes(encode_json(receipt))
+        foreign = self.run_zcode_400("apply", *selected)
+        self.assertEqual(foreign.returncode, 2)
+        self.assertIn("existing same-source installation", foreign.stderr)
+        receipt["source"] = str(self.root)
+        self.adapter.receipt_path.write_bytes(encode_json(receipt))
+        self.adapter.state_path.unlink()
+        missing_state = self.run_zcode_400("apply", *selected)
+        self.assertEqual(missing_state.returncode, 2)
+        self.assertIn("matching existing adaptation state", missing_state.stderr)
+        self.assertFalse(self.adapter.lock_path.exists())
+
+    def test_zcode_400_cli_checks_the_explicit_app_even_for_an_isolated_home(self):
+        app = self.root.parent / "Synthetic ZCode.app"
+        plist = app / "Contents/Info.plist"
+        plist.parent.mkdir(parents=True)
+        info = {"CFBundleIdentifier": "dev.zcode.app", "CFBundleVersion": CURRENT}
+        plist.write_bytes(plistlib.dumps(info))
+        selectors = ("--skill", PROJECT_HARNESS, "--zcode-app", str(app))
+        mismatch = self.run_zcode_400("apply", *selectors)
+        self.assertEqual(mismatch.returncode, 2)
+        self.assertIn("Supplied ZCode build conflicts", mismatch.stderr)
+        self.assertFalse(self.adapter.zcode.exists())
+        info["CFBundleVersion"] = ZCODE_400
+        plist.write_bytes(plistlib.dumps(info))
+        matching = self.run_zcode_400("plan", *selectors)
+        self.assertEqual(matching.returncode, 2)
+        self.assertIn("existing same-source installation", matching.stderr)
+
+    def test_zcode_400_cli_checks_the_resolved_default_profile_and_keeps_fixture_overrides(self):
+        specification = importlib.util.spec_from_file_location("zcode_400_entrypoint", self.root / "install.py")
+        entrypoint = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(entrypoint)
+        local_home = self.root.parent / "synthetic-local-home"
+        local_profile = local_home / ".zcode"
+        local_profile.mkdir(parents=True)
+        profile_alias = self.root.parent / "profile-alias"
+        profile_alias.symlink_to(local_profile, target_is_directory=True)
+        options = ["zcode", "apply", "--surface", "desktop", "--home", str(self.home),
+                   "--runtime-version", ZCODE_400, "--skill", PROJECT_HARNESS]
+        with (patch.object(Path, "cwd", return_value=self.root),
+              patch.object(Path, "home", return_value=local_home),
+              patch("installer.zcode.desktop_version", return_value=CURRENT) as version):
+            with self.assertRaisesRegex(Conflict, "existing same-source installation"):
+                entrypoint.main(options)
+            version.assert_not_called()
+            with self.assertRaisesRegex(Conflict, "Supplied ZCode build conflicts"):
+                entrypoint.main([*options, "--zcode-home", str(profile_alias)])
+            version.assert_called_once_with(Path("/Applications/ZCode.app"))
+        self.assertEqual(list(local_profile.iterdir()), [])
+        self.assertFalse(self.adapter.zcode.exists())
+
+    def test_zcode_400_cli_rejects_executables_and_unowned_markdown(self):
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        source = self.root / "skills" / PROJECT_HARNESS / "references"
+        target = self.adapter.skills / PROJECT_HARNESS / "references"
+        for name, mode in (("fixture.py", 0o644), ("fixture.md", 0o755)):
+            with self.subTest(name=name):
+                resource = source / name
+                resource.write_text("Unexpected package content.\n")
+                resource.chmod(mode)
+                rejected = self.run_zcode_400("apply", "--skill", PROJECT_HARNESS)
+                self.assertEqual(rejected.returncode, 2)
+                self.assertIn("non-executable Markdown", rejected.stderr)
+                self.assertFalse((target / name).exists())
+                resource.unlink()
+        foreign = target / "fixture.md"
+        foreign.write_text("Preserve this user file.\n")
+        (source / foreign.name).write_text("Unexpected package content.\n")
+        rejected = self.run_zcode_400("apply", "--skill", PROJECT_HARNESS)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertIn("no installer ownership", rejected.stderr)
+        self.assertEqual(foreign.read_text(), "Preserve this user file.\n")
 
     def test_current_upgrade_preserves_role_settings_and_native_disables(self):
         self.adapter.version = "3.14.4.7912"

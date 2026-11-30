@@ -1,5 +1,57 @@
 # ZCode bundled runtime hook evidence
 
+## Desktop 4.0.0.10870 goal verification and pause
+
+The [goal pause probe](../../../tests/probes/zcode_goal_pause.cjs) checks the
+packaged `glm/zcode.cjs` and Desktop host `out/host/index.js` by SHA-256 before
+running selected functions with synthetic sessions, queued input, verifier
+replies and an in-memory SQLite database. Run it with Node supporting
+`node:sqlite` against the installed macOS application:
+
+```sh
+node tests/probes/zcode_goal_pause.cjs /Applications/ZCode.app/Contents/Resources
+```
+
+The host asks its verifier after a work turn. A negative verdict with a next
+action can schedule another turn even when the same prerequisite is missing.
+The verifier runs without model tools. A `PreToolUse` denial acts on tool
+calls, a `UserPromptSubmit` block can end a turn, and `Stop` can request more
+work inside that turn. None of these hook results persists a paused goal.
+An unanswered native question can also resolve empty under the host's policy.
+
+In the fixture, App session control stopped the current primary execution and
+persisted its active goal as paused before the next verifier call. Stale
+execution IDs were rejected. User resume continued the same target to a valid
+pass. The probe also exercises work still running in the background, input
+arriving between observation and stop, and a rejected pause write that left
+the goal active despite an applied interruption. These are bundled-code
+observations with simulated ports. Live IPC, approval prompts, provider usage
+and adoption by a model require separate evidence.
+
+The [delivered instructions](../../../skills/mainframe-project-harness/references/zcode-goals.md)
+give the authority and resumption boundaries. The [Desktop goal guide](https://zcode.z.ai/en/docs/goal)
+describes the goal card and user resume. This probe covers the goal mechanism
+independently of admission for installer changes.
+
+## Desktop 4.0.0.10870 project harness skill reader
+
+The [skill reader probe](../../../tests/probes/zcode_400_skill.cjs) pins the
+installed runtime by SHA-256 and exercises its private skill scanner and native
+Skill tool against the selected package in a simulated home. Run it with Node:
+
+```sh
+node tests/probes/zcode_400_skill.cjs
+```
+
+The scanner discovered the skill at user scope and respected a disabled path.
+The tool returned the full entrypoint and its base directory. Resolving the
+entrypoint's relative link there yielded the exact goal-control reference.
+The [installer tests](../../../tests/test_zcode_current.py) cover delivery
+to a disposable profile and rejection outside the selected build and package.
+The separate [full public-contract probe](../../../tests/probes/zcode_current_contract.cjs)
+still reports this build as unreviewed.
+Live discovery and selection by a model require separate observation.
+
 ## Desktop 3.18.2.10443 hook contract
 
 On 2026-11-17 the installed `dev.zcode.app` plist reported version `3.18.2`,

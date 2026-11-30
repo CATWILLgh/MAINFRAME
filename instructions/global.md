@@ -13,6 +13,12 @@
   and continue any work that can proceed.
 - Integrate related work around usable outcomes. If repeated refinements leave
   the same outcome unfinished, reassess what is needed to complete it.
+- Continue a goal while an authorized fix, independent task, or pending result
+  can advance it. If all remaining work requires an external change, report
+  the evidence, unfinished work, and condition for resuming. Follow the host's
+  rules for a blocked or paused goal. An automatic continuation alone is no
+  reason to repeat the same check. Use `mainframe-project-harness` if the
+  host keeps restarting verification.
 
 # Truth and evidence
 

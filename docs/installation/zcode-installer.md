@@ -19,15 +19,28 @@ modules. Unknown builds need a separately scoped compatibility check.
 
 ## Deliver one skill
 
-Use this route on the inspected full-mapping builds and Desktop **3.17.2.9661**
-with an existing same-source installation and matching receipt and adaptation
-state. The new build was inspected for the private skill reader only. See the
-[bundled reader evidence](native/zcode-evidence.md#desktop-31729661-private-skill-reader).
+Skill-only delivery requires an existing same-source installation with a
+matching receipt and adaptation state. The inspected full-mapping builds and
+Desktop **3.17.2.9661** admit individual approved skills. See the
+[3.17.2 reader evidence](native/zcode-evidence.md#desktop-31729661-private-skill-reader).
 
 ```sh
 python3 -B install.py zcode plan --surface desktop --skill mainframe-openspec
 python3 -B install.py zcode apply --surface desktop --skill mainframe-openspec
 python3 -B install.py zcode verify --surface desktop --skill mainframe-openspec
+```
+
+Desktop **4.0.0.10870** admits the project harness skill alone. Its blocked-goal
+guidance uses the existing skill reader and native session controls. Delivery
+adds or updates non-executable Markdown in that package and reconciles its
+receipt and adaptation records. A missing matching state stops delivery before
+any write.
+[4.0 reader evidence](native/zcode-evidence.md#desktop-40010870-project-harness-skill-reader)
+
+```sh
+python3 -B install.py zcode plan --surface desktop --skill mainframe-project-harness
+python3 -B install.py zcode apply --surface desktop --skill mainframe-project-harness
+python3 -B install.py zcode verify --surface desktop --skill mainframe-project-harness
 ```
 
 The route reconciles the selected package under `~/.zcode/skills/` and its
@@ -98,10 +111,10 @@ permission to merge compatible instructions. A conflicting user change requires
 its exact decision; it does not authorize broad cleanup.
 
 `--zcode-app` selects an explicitly located macOS application. `--zcode-home`
-selects the actual target configuration root. `--home` and an explicit
-`--runtime-version` support isolated development fixtures; fixture results never
-establish native loading. A supplied live runtime cannot override a contradictory
-application build. No option launches a CLI agent.
+selects the actual target configuration root. Isolated development fixtures
+can simulate a build with `--home` and `--runtime-version`. Selecting an app
+or targeting the user's default home or resolved ZCode profile requires the
+plist build to match. Fixture results establish simulated delivery.
 
 ## Existing manual GLM installation
 

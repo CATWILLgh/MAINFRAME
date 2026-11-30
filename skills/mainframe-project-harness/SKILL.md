@@ -1,6 +1,6 @@
 ---
 name: mainframe-project-harness
-description: Audit project agent configuration or repair broken skill discovery, conflicting instructions, hooks, permissions, or tool policies.
+description: Audit project agent configuration or repair broken skill discovery, conflicting instructions, hooks, permissions, or tool policies. Diagnose repeated goal verification.
 ---
 
 # Maintain the project harness
@@ -9,6 +9,10 @@ Start with the configuration implicated by the request or observed fault. Use
 current native tool contracts and established project evidence; consult official
 documentation when discovery, precedence, permissions, or reload behavior is
 uncertain or version-sensitive. Reuse current evidence already available.
+
+For a blocked goal in ZCode Desktop, use the
+[goal controls](references/zcode-goals.md) to distinguish a resumable pause
+from another verification attempt.
 
 ## Establish the effective harness
 

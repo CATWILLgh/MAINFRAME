@@ -27,6 +27,7 @@ FULL_MAPPING_RUNTIMES = {KNOWN_RUNTIME, "3.14.4.7912"} | EXTENDED_HOOK_RUNTIMES
 CONTENT_UPDATE_RUNTIMES = {"3.14.3.7762"}
 SKILL_DELIVERY_RUNTIMES = {"3.14.5.7961"}
 SINGLE_SKILL_RUNTIMES = FULL_MAPPING_RUNTIMES | {"3.17.2.9661"}
+PROJECT_HARNESS_SKILL_RUNTIME = "4.0.0.10870"
 TODO_DELIVERY_RUNTIMES = FULL_MAPPING_RUNTIMES
 TODO_HOOK = "mainframe-todo-limits"
 ROOT_START_MATCHER = "startup|clear|resume|fork"
@@ -74,6 +75,11 @@ REFRESH_SKILLS_ACTION = "In ZCode Settings, refresh Skills once, then open a new
 def runtime_tools(version: str | None, surface: str | None) -> tuple[str, ...]:
     return CODE_QUALITY_TOOLS + FALLOW_TOOLS if version in EXTENDED_HOOK_RUNTIMES and surface == "desktop" else RUNTIME_TOOLS
 
+
+def supports_single_skill(version: str | None, name: str) -> bool:
+    return version in SINGLE_SKILL_RUNTIMES or (
+        version == PROJECT_HARNESS_SKILL_RUNTIME and name == "mainframe-project-harness"
+    )
 
 
 def desktop_version(app: Path) -> str:
@@ -361,9 +367,20 @@ class ZCode:
         return render_skill_artifacts(self.root, self.skills, self.index, source)
 
     def plan_skill(self, name: str):
-        if self.surface != "desktop" or self.version not in SINGLE_SKILL_RUNTIMES:
+        if self.surface != "desktop" or not supports_single_skill(self.version, name):
             raise Conflict("Skill-only delivery is not validated for this ZCode build and surface.")
-        return plan_skill_delivery(self, name, "zcode", self.skills / name, self.skill_artifacts)
+        destination = self.skills / name
+        changes, report = plan_skill_delivery(self, name, "zcode", destination, self.skill_artifacts)
+        if self.version == PROJECT_HARNESS_SKILL_RUNTIME:
+            for change in changes:
+                if not change.needed or change.path in (self.state_path, self.receipt_path):
+                    continue
+                if (not change.path.is_relative_to(destination) or change.path.suffix != ".md"
+                        or change.after is None or change.mode != 0o644
+                        or change.before_mode not in (None, change.mode)):
+                    raise Conflict("This ZCode build supports additions and updates of non-executable Markdown only: "
+                                   + str(change.path))
+        return changes, report
 
     def artifacts(self, source):
         result = self.skill_artifacts(source)
