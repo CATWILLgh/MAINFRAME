@@ -34,6 +34,11 @@ Transactions can isolate ordinary tests, but an automatic rollback fixture may h
 
 ## When local evidence is insufficient
 
+If a shared-environment check lacks a safe fixture or account, run any
+already-authorized local scenario that exercises the affected behavior.
+Report what it demonstrated and the specific observation still needed on
+the shared target.
+
 Identify the actual behavior that requires another environment, the owning CI job/test and its trigger. Keep cheap local tests for what they can faithfully observe; never substitute SQLite/PostgreSQL for a different engine and claim compatibility. If the necessary CI job does not exist and changing CI is in scope, add it. If authority or infrastructure is unavailable, report that specific evidence gap; do not call the affected behavior verified.
 
 Use `mainframe-infrastructure` for substantial runner/service provisioning and `mainframe-secrets` for credential delivery. Neither extends the task's authority. Browser acceptance and live operations remain distinct from test configuration or an unrun CI test.
