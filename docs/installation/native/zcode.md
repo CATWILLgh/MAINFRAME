@@ -9,6 +9,8 @@ Installed build **3.17.2.9661** has
 [selected-skill reader evidence](zcode-evidence.md#desktop-31729661-private-skill-reader)
 and a [bounded hook source probe](zcode-evidence.md#desktop-31729661-hook-contract-probe).
 Desktop **4.0.0.10870** supports a [selected update of the project harness skill](../zcode-installer.md#deliver-one-skill).
+Its [public-contract probe](zcode-evidence.md#desktop-40010870-public-contract)
+covers discovery, hooks and the child runtime.
 The [goal pause probe](zcode-evidence.md#desktop-40010870-goal-verification-and-pause)
 exercises interruption and resumption in this build.
 The historical mapping was reviewed 2026-09-08 against official documentation and the installed macOS

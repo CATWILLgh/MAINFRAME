@@ -664,6 +664,21 @@ else:
 
 
 class CurrentZCodeBundleTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node is needed to run the source probe")
+    def test_probe_rejects_unknown_build_and_changed_bytes_before_extraction(self):
+        probe = Path(__file__).with_name("probes") / "zcode_current_contract.cjs"
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "zcode.cjs"
+            bundle.write_text("throw new Error('fixture must never run');")
+            for build, message in (("4.0.0.10871", "Unreviewed ZCode build"),
+                                   (ZCODE_400, "Different bundle for ZCode"),
+                                   (CURRENT, "Different bundle for ZCode")):
+                with self.subTest(build=build):
+                    result = subprocess.run(["node", str(probe), str(bundle), build],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"{message} {build}", result.stderr)
+
     def test_installed_public_contract_with_pure_extracted_functions(self):
         contents = Path("/Applications/ZCode.app/Contents")
         bundle = contents / "Resources/glm/zcode.cjs"

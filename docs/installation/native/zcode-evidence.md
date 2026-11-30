@@ -1,5 +1,37 @@
 # ZCode bundled runtime hook evidence
 
+## Desktop 4.0.0.10870 public contract
+
+On 2026-11-30 the installed macOS app reported build `4.0.0.10870`.
+The runtime SHA-256 matched its packaged resource record. The
+[public-contract probe](../../../tests/probes/zcode_current_contract.cjs)
+checks this digest before loading its build-specific assertions. Run against
+the shipped runtime with Node:
+
+```sh
+node tests/probes/zcode_current_contract.cjs /Applications/ZCode.app/Contents/Resources/glm/zcode.cjs 4.0.0.10870
+```
+
+The [hook checks](../../../tests/probes/zcode_400_contract.cjs) exercise the
+native registration, matcher, event payload, working-directory and Stop
+logic in isolation. The process-hook fixture observes the invoked arguments,
+working directory, input and temporary transcript cleanup. A returned native
+error or an interrupted Bash result can select `PostToolUseFailure` even when
+the handler returns normally. A successful edit reaches `PostToolUse` with
+the raw response. The ordinary child constructor omits the primary hook runner.
+
+The [discovery checks](../../../tests/probes/zcode_400_discovery.cjs) load
+user and project instructions, skills, slash commands and role profiles in a
+synthetic filesystem. They cover command arguments, disabled entries, saved
+role model and effort, and the child's effective tool list. The ordinary
+child receives `RespondToCoordinator`. Per-call Agent inputs still contain
+no model or effort selector.
+
+These checks exercise extracted code with simulated ports and inspect the
+call sites that connect it. Full installation remains governed by the
+[separate delivery mapping](../zcode-installer.md). Desktop activation and
+model decisions require their own evidence.
+
 ## Desktop 4.0.0.10870 goal verification and pause
 
 The [goal pause probe](../../../tests/probes/zcode_goal_pause.cjs) checks the
@@ -48,8 +80,8 @@ The tool returned the full entrypoint and its base directory. Resolving the
 entrypoint's relative link there yielded the exact goal-control reference.
 The [installer tests](../../../tests/test_zcode_current.py) cover delivery
 to a disposable profile and rejection outside the selected build and package.
-The separate [full public-contract probe](../../../tests/probes/zcode_current_contract.cjs)
-still reports this build as unreviewed.
+The [public-contract probe](#desktop-40010870-public-contract) covers the
+surrounding runtime.
 Live discovery and selection by a model require separate observation.
 
 ## Desktop 3.18.2.10443 hook contract

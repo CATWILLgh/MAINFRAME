@@ -11,6 +11,7 @@ const pins = new Map([
   ['3.17.2.9661', 'd9afd58d694f98a5279bf548cdc7646413c125762e86730605a6071f9e0346d6'],
   ['3.18.0.10300', '26785f28ab8fb9f8b0f3821f2bf71d294f4d0b8bf28108785292f86c7e14090d'],
   ['3.18.2.10443', '08726b5ef69e1e9072828baa4656713cb3aac93bb096938681278c5600312b2c'],
+  ['4.0.0.10870', '0de95ddd65d7712a3beeccc8ee6de53ea0ce96338eb427e52b2717ba2f3afe19'],
 ]);
 assert.ok(pins.has(build), `Unreviewed ZCode build ${build}: inspect the public contract before adding a pin`);
 const bytes = readFileSync(bundle);
@@ -179,8 +180,9 @@ async function verifyCurrentBuild() {
   ]);
 }
 
-if (build === '3.18.2.10443') {
-  require('./zcode_3182_contract.cjs')({ source, region, fn, includes }).then(reportSuccess, error => {
+if (build === '4.0.0.10870' || build === '3.18.2.10443') {
+  const verify = build === '4.0.0.10870' ? require('./zcode_400_contract.cjs') : require('./zcode_3182_contract.cjs');
+  verify({ source, region, fn, includes }).then(reportSuccess, error => {
     console.error(error);
     process.exitCode = 1;
   });
