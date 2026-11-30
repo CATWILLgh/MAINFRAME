@@ -33,6 +33,7 @@ Choose the group from the user's expressed intent:
 | `## Отложено` | Retained for later, with no current commitment to work on it |
 | `## Отказались` | The user decided against it; explain the actual reason in the note |
 
+Distinguish a date for doing the work from a date for reconsidering the idea.
 If the intended meaning or group cannot be inferred without guessing, ask the
 smallest useful clarification before writing that record. Missing implementation
 detail alone need not prevent capture: label consequential unknowns explicitly.

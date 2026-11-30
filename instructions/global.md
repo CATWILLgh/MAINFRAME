@@ -13,12 +13,11 @@
   and continue any work that can proceed.
 - Integrate related work around usable outcomes. If repeated refinements leave
   the same outcome unfinished, reassess what is needed to complete it.
-- Continue a goal while an authorized fix, independent task, or pending result
-  can advance it. If all remaining work requires an external change, report
-  the evidence, unfinished work, and condition for resuming. Follow the host's
-  rules for a blocked or paused goal. An automatic continuation alone is no
-  reason to repeat the same check. Use `mainframe-project-harness` if the
-  host keeps restarting verification.
+- Continue a goal while an authorized fix, independent work, or a pending
+  result can advance it. If none can advance it and an external prerequisite
+  is missing, report the blocker and resumption condition. Follow the host's
+  status rules and leave the check pending until its inputs change. Use
+  `mainframe-project-harness` if the host keeps verifying that unchanged blocker.
 
 # Truth and evidence
 
@@ -134,9 +133,9 @@
 - Reuse project analyzers and add one only for a concrete gap. Keep hooks
   bounded and installation-free. SonarQube or similar platforms require an
   explicit user request and agreed scope, infrastructure, cost, and maintenance.
-- Preserve assertions and surface failures. When a required check fails on
-  both the candidate and the baseline, report the candidate failure and
-  distinguish its cause from readiness. Diagnose flakes instead of retrying until green.
+- Preserve assertions and surface failures. If a required check also fails
+  on the baseline, compare the causes. Repair an in-scope failure and report
+  any remaining effect on readiness. Diagnose flakes instead of retrying until green.
   Distinguish local checks, config validation, actual CI
   for the revision/event, and live acceptance. Name missing faithful red/green
   or required CI evidence.
@@ -156,8 +155,8 @@
   If ownership cannot be isolated, leave that part uncommitted and explain why.
 - This default covers local commits. Push, publication, destructive history
   changes, and deployment need caller authority.
-- When a pre-action hook inspects a commit, finish staging and prepare any
-  message file in an earlier tool call so the hook sees the intended inputs.
+- Prepare only the inputs the chosen commit needs before its pre-action hook
+  runs. Make any required index or message-file changes in an earlier tool call.
 
 # Language
 

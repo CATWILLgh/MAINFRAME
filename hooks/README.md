@@ -258,7 +258,7 @@ Letters inside an attached value must never change the prospective commit scope.
 When the message comes from standard input, continue inspecting independently
 available paths and metadata. Emit unavailable-message context when the command
 contains no confirmed finding. If a literal message file cannot be read, advise
-finishing file and index preparation before a separate commit call. The full
+preparing the file and any required staging before a separate commit call. The full
 binding can then inspect the prepared inputs.
 
 The detector does not scan repository history, unrelated files, credential

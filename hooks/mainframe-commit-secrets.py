@@ -811,8 +811,8 @@ def _advisory(code: str) -> str:
         return (
             "MAINFRAME could not read the commit message file (metadata_file_read_failed). "
             "The commit was not blocked by this check. Make the commit message file readable "
-            "and finish staging in an earlier tool call. Then invoke the commit separately "
-            "so this check can inspect the prepared content."
+            "and finish any staging the chosen commit requires in an earlier tool call. "
+            "Then invoke the commit separately so this check can inspect the prepared content."
         )
     return (
         "MAINFRAME could not inspect the prospective commit for secrets "

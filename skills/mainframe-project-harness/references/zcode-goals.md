@@ -31,8 +31,9 @@ For goal-only authority, use the goal-card handoff.
   session, a current `executionId`, and `interruptSession` in `availableActions`.
 - Request `InterruptSession` once for **that session and that execution**,
   passing the observed ID as `expectedExecutionId`. Honor native approvals.
-  A changed execution can mean the caller has resumed work. On rejection,
-  uncertain outcome or missing capability, leave control with the caller.
+  If the execution ID changes, leave the new execution running. Never rebind
+  this stop to it. On rejection, uncertain outcome or missing capability,
+  leave control with the caller.
 
 Input can arrive between the summary and the stop. The execution check does
 not compare the goal ID or queue revision, and the summary does not establish

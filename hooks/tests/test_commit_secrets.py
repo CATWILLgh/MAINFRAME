@@ -363,8 +363,12 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
             self.assertIsNone(pending.block_reason)
             advice = pending.advisory or ""
             self.assertIn("metadata_file_read_failed", advice)
-            self.assertIn("Make the commit message file readable and finish staging in an earlier tool call", advice)
+            self.assertIn("Make the commit message file readable", advice)
+            self.assertIn("any staging the chosen commit requires", advice)
             self.assertIn("invoke the commit separately", advice)
+            path_only = self.check("git commit --only -F pending-message.txt -- staged.txt")
+            self.assertIsNone(path_only.block_reason)
+            self.assertEqual(path_only.advisory, advice)
             self.assertNotIn(message_path.name, advice)
             self.assertNotIn("ordinary fixture message", advice)
             self.assertNotIn(marker.decode().strip(), advice)
