@@ -9,6 +9,10 @@ assignment, including read-only review.
 This command supplies local repair and commit authority. A push, merge, release,
 or live provider action needs its own authority. Preserve the current branch,
 checkout, unrelated work, and partial staging.
+If the caller requested a single local branch, keep review checkpoints on
+that branch. If an applicable rule requires a separate branch or worktree,
+continue the read-only review and resolve the conflict with the caller before
+creating it.
 
 If the user already started a goal for this work, carry it through completion.
 Resume from the actual branch, verified batches, and outstanding decisions.
