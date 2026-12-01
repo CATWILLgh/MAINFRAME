@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -82,15 +83,19 @@ _RELEASE_PLATFORMS = (
 _MAX_NATIVE_BYTES = 64_000_000
 
 
-def _native_release(name: str) -> tuple[str, str, str, str | None, str]:
-    _, repo, version = TOOL_SPECS[name]
-    system = platform.system().lower()
+def _release_platform() -> tuple[str, str]:
     machine = platform.machine().lower()
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+    return platform.system().lower(), arch
+
+
+def _native_release(name: str) -> tuple[str, str, str, str | None, str]:
+    _, repo, version = TOOL_SPECS[name]
+    system, arch = _release_platform()
     try:
         index = _RELEASE_PLATFORMS.index((system, arch))
     except ValueError as error:
-        raise Conflict(f"No pinned {name} release for {system}/{machine}.") from error
+        raise Conflict(f"No pinned {name} release for {system}/{arch}.") from error
     if name == "shellcheck":
         archive_arch = "x86_64" if arch == "amd64" else "aarch64"
         asset = f"shellcheck-v{version}.{system}.{archive_arch}.tar.xz"
@@ -118,6 +123,44 @@ def _download_release(repo: str, tag: str, asset: str) -> bytes:
         }:
             raise ValueError("unexpected release host")
         return response.read(_MAX_NATIVE_BYTES + 1)
+
+
+def hook_release_pin(source: Path) -> tuple[str, str, str] | None:
+    raw = regular_bytes(source / "installer/native-hooks-release.json")
+    if raw is None:
+        return None
+    document = json.loads(raw)
+    if not isinstance(document, dict):
+        raise Conflict("Invalid MAINFRAME hook release pin.")
+    hashes = document.get("sha256")
+    version = document.get("version")
+    if (not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+            or not isinstance(hashes, dict) or set(hashes) != {"-".join(p) for p in _RELEASE_PLATFORMS}
+            or not all(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h) for h in hashes.values())):
+        raise Conflict("Invalid MAINFRAME hook release pin.")
+    target = "-".join(_release_platform())
+    return (version, target, hashes[target]) if target in hashes else None
+
+
+def download_hook_release(version: str, target: str, checksum: str) -> bytes | None:
+    try:
+        data = _download_release("CATWILLgh/MAINFRAME", f"mainframe-hooks-v{version}",
+                                 f"mainframe-hooks-{target}")
+    except (OSError, HTTPException):
+        return None  # The existing Python transport also handles every selection.
+    if not 0 < len(data) <= _MAX_NATIVE_BYTES or digest(data) != checksum:
+        raise Conflict("MAINFRAME hook release checksum did not match the repository pin.")
+    with tempfile.TemporaryDirectory(prefix="mainframe-hooks-probe-") as directory:
+        executable = Path(directory) / "mainframe-hooks"
+        atomic_write(executable, data, 0o700)
+        try:
+            result = subprocess.run([executable, "--version"], capture_output=True,
+                                    stdin=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise Conflict("Pinned MAINFRAME hook release could not run on this platform.") from error
+    if result.returncode or result.stdout.strip() != f"mainframe-hooks {version}".encode():
+        raise Conflict("Pinned MAINFRAME hook release failed its version probe.")
+    return data
 
 
 def _managed_release(root: Path, name: str) -> Path:

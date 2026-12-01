@@ -38,7 +38,8 @@ class InstallationTests(unittest.TestCase):
         cls.sources = tempfile.TemporaryDirectory(prefix="mainframe-installer-source-")
         cls.source = Path(cls.sources.name).resolve()
         for directory in ("instructions", "skills", "agents", "commands", "hooks", "plugins", "installer"):
-            shutil.copytree(ROOT / directory, cls.source / directory, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(ROOT / directory, cls.source / directory,
+                            ignore=shutil.ignore_patterns("__pycache__", "native-hooks-release.json"))
         for name in ("ADAPTATION.example.json", ".gitignore", "install.py"):
             shutil.copy2(ROOT / name, cls.source / name)
         (cls.source / "shared/credentials").mkdir(parents=True)

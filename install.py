@@ -20,7 +20,7 @@ if os.name != "posix":
     raise SystemExit(2)
 
 from installer.codex import (Codex, HOOK_NAMES, KNOWN_RUNTIME, CONTENT_UPDATE_RUNTIMES,
-                             INSPECTED_DESKTOP_RUNTIMES, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
+                             INSPECTED_DESKTOP_RUNTIMES, EXTENDED_DESKTOP_RUNTIMES, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
                              desktop_version, native_version, mapping_supported, runtime_tools)
 from installer.core import Conflict, installation_lock, restore, transact
 from installer.runtime import OPENSPEC_TOOLS, ensure as ensure_runtime, status as runtime_status, tools_for_hook
@@ -69,12 +69,18 @@ def main(argv=None):
     parser.add_argument("--executable", help="Codex executable for version and optional native discovery; never upgraded automatically")
     parser.add_argument("--native", action="store_true", help="Include read-only app-server discovery in verify; no model turns")
     parser.add_argument("--details", action="store_true", help="Include every changed path; default output groups files by component")
+    parser.add_argument("--native-selection", action="store_true",
+                        help="Allow a full Codex Desktop installation to promote its owned Python selection hook to the pinned release")
     parser.add_argument("--instructions-reviewed", action="store_true", help="The invoking agent has checked the existing and canonical instruction semantics")
     parser.add_argument("--hook", help="One maintained hook for enable/disable; default is all hooks for the selected product")
     parser.add_argument("--skill", help="Deliver only this exact canonical skill into an existing Desktop installation")
     parser.add_argument("--todo", action="store_true", help="Deliver only the project idea command and its addressed guard into an existing Codex or ZCode Desktop installation")
     parser.add_argument("--output", type=Path, help="DSH package output directory outside the checkout; must not exist")
     args = parser.parse_args(argv)
+    if args.native_selection and (args.product != "codex" or args.surface != "desktop"
+                                  or args.action not in ("plan", "apply", "verify")
+                                  or args.skill is not None or args.todo or args.hook):
+        parser.error("--native-selection requires a full Codex Desktop plan, apply or verify")
     if args.product != "dsh" and (args.action == "package" or args.output):
         parser.error("package/--output are DSH-only")
     if args.product == "dsh":
@@ -146,7 +152,10 @@ def main(argv=None):
         else:
             executable = args.executable or shutil.which("codex")
             version = native_version(executable) if executable else None
-    adapter = Codex(root, args.home, codex_home, version, surface=args.surface)
+    if args.native_selection and version not in EXTENDED_DESKTOP_RUNTIMES:
+        raise Conflict("--native-selection requires a fully mapped Codex Desktop selection runtime.")
+    adapter = Codex(root, args.home, codex_home, version, surface=args.surface,
+                    promote_selection=args.native_selection)
     codex_tools = runtime_tools(version, args.surface)
     if args.action == "enable" and any(
             row.get("component") == "hooks.mainframe-fallow-quality"
@@ -164,7 +173,8 @@ def main(argv=None):
         if args.action == "verify":
             if version in DETECTOR_UPDATE_RUNTIMES | SELECTION_UPDATE_RUNTIMES | TEXT_UPDATE_RUNTIMES:
                 report["scoped_update_matches"] = not report["changes"]
-            report["structure_matches"] = not report["changes"] and support["ready"]
+            report["structure_matches"] = (not report["changes"] and support["ready"]
+                                           and report.get("native_selection") != "pending download")
             if args.native:
                 if not executable:
                     raise Conflict("Specify the installed Codex executable for native discovery.")
@@ -204,6 +214,10 @@ def main(argv=None):
             changes, report = adapter.plan(args.instructions_reviewed, remove)
             if report.get("instruction_review"):
                 raise Conflict(report["instruction_review"])
+            if report.get("native_selection") == "pending download":
+                changes, report = adapter.plan(args.instructions_reviewed, prepare_native=True)
+                if report.get("instruction_review"):
+                    raise Conflict(report["instruction_review"])
             old_receipt = adapter.receipt()
             if not remove and version in CONTENT_UPDATE_RUNTIMES:
                 adapter.validate_content_update(changes, old_receipt)

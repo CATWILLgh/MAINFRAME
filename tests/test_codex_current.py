@@ -2,19 +2,22 @@
 
 from copy import deepcopy
 import io
+import os
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from installer import codex, codex_hook
-from installer.core import Conflict, encode_json, observed, transact
+from installer import codex, codex_hook, runtime
+from installer.core import Conflict, digest, encode_json, observed, transact
 from installer.shared import inventory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +54,347 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
         changes, report = self.adapter.plan(instructions_reviewed=True)
         transact(changes, self.adapter.journal, self.adapter.allowed)
         return report
+
+    def pin_selection(self, body, version="0.1.0"):
+        release = self.source / "installer/native-hooks-release.json"
+        release.parent.mkdir(exist_ok=True)
+        self.addCleanup(release.unlink, missing_ok=True)
+        checksum = digest(body)
+        release.write_bytes(encode_json({"version": version, "sha256": {
+            f"{os_name}-{arch}": checksum for os_name in ("darwin", "linux") for arch in ("amd64", "arm64")
+        }}))
+        return checksum
+
+    def selection_command(self):
+        groups = json.loads((self.adapter.codex / "hooks.json").read_bytes())["hooks"]["PreToolUse"]
+        return next(g for g in groups if g.get("matcher") == codex.SELECTION_MATCHER)["hooks"][0]["command"]
+
+    def invoke_selection(self, command, arguments=None):
+        event = {"hook_event_name": "PreToolUse", "tool_name": "collaborationspawn_agent", "tool_input": arguments or {}}
+        result = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(event), text=True,
+                                capture_output=True, timeout=5)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return result.stdout
+
+    def test_pinned_native_selection_through_installer(self):
+        specification = importlib.util.spec_from_file_location("mainframe_release_entrypoint", self.source / "install.py")
+        entrypoint = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(entrypoint)
+        body = (b'#!/bin/sh\nif [ "$1" = --version ]; then echo "mainframe-hooks 0.1.0"; exit; fi\n'
+                b'echo native-ran > "$3.observed"\nexec "$2" -B "$3" mainframe-subagent-selection "$4"\n')
+        native_artifact = os.environ.get("MAINFRAME_TEST_NATIVE_BINARY")
+        version = "0.1.0"
+        if native_artifact:
+            body = Path(native_artifact).read_bytes()
+            version = tomllib.loads((ROOT / "native/mainframe-hooks/Cargo.toml").read_text())["package"]["version"]
+        checksum = self.pin_selection(body, version)
+        target = self.adapter.selection_executable(checksum)
+        python_calls = self.home / "selection-python-calls"
+        python_calls.write_bytes(b"")
+        interpreter = self.home / "counting-python"
+        interpreter.write_text(f'#!/bin/sh\nif [ "$3" = mainframe-subagent-selection ]; then '
+                               f'printf x >> {shlex.quote(str(python_calls))}; fi\n'
+                               f'exec {shlex.quote(sys.executable)} "$@"\n')
+        interpreter.chmod(0o700)
+        options = ["--home", str(self.home), "--surface", "desktop", "--runtime-version", VERSION]
+        output = io.StringIO()
+
+        def run(action, *extra):
+            output.seek(0)
+            output.truncate()
+            self.assertEqual(entrypoint.main(["codex", action, *options, *extra]), 0)
+            return json.loads(output.getvalue())
+
+        with (patch.object(Path, "cwd", return_value=self.source),
+              patch.object(sys, "executable", str(interpreter)),
+              patch.object(entrypoint, "ensure_runtime", return_value={"ready": True}),
+              patch.object(entrypoint, "runtime_status", return_value={"ready": True}),
+              patch.object(runtime, "_download_release", return_value=body) as download,
+              patch("sys.stdout", output)):
+            plan = run("plan")
+            self.assertEqual(plan["native_selection"], "pending download")
+            self.assertEqual(plan["native_selection_asset"], {
+                "action": "create", "path": str(target), "version": version, "sha256": checksum,
+            })
+            self.assertEqual(self.adapter.plan()[0], [])
+            self.assertFalse(target.exists())
+            download.assert_not_called()
+            self.assertEqual(run("apply")["native_selection"], "pinned release")
+            download.assert_called_once()
+            self.assertEqual(target.read_bytes(), body)
+            self.assertEqual(run("verify")["file_change_count"], 0)
+            self.assertEqual(run("apply")["file_change_count"], 0)
+            download.assert_called_once()
+            hooks_file = self.adapter.codex / "hooks.json"
+            registration = hooks_file.read_bytes()
+            binary_record = self.adapter.receipt()["files"][str(target)]
+            for selector in (("--todo",), ("--skill", "mainframe-sentry")):
+                run("apply", *selector)
+                self.assertEqual(run("verify", *selector)["file_change_count"], 0)
+                self.assertEqual(target.read_bytes(), body)
+                self.assertEqual(hooks_file.read_bytes(), registration)
+                self.assertEqual(self.adapter.receipt()["files"][str(target)], binary_record)
+            download.assert_called_once()
+            command = self.selection_command()
+            self.assertIn(checksum, command)
+            canonical = self.invoke_selection(codex.hook_command(
+                self.adapter.hooks, "mainframe-subagent-selection", self.adapter.event_state))
+            self.assertIn('"permissionDecision":"deny"', canonical)
+            if native_artifact:
+                count = python_calls.stat().st_size
+                valid = {"model": "gpt-6-sol", "reasoning_effort": "high", "fork_turns": "none"}
+                self.assertEqual(self.invoke_selection(command, valid), "")
+                self.assertEqual(python_calls.stat().st_size, count)
+            self.assertEqual(self.invoke_selection(command), canonical)
+            count = python_calls.stat().st_size
+            self.assertEqual(self.invoke_selection(command, {"extra": [1]}), canonical)
+            self.assertEqual(python_calls.stat().st_size, count + 1)
+            if not native_artifact:
+                self.assertEqual((self.adapter.hooks / "bridge.py.observed").read_text(), "native-ran\n")
+            transact(self.adapter.control(False, "mainframe-subagent-selection"), self.adapter.journal, self.adapter.allowed)
+            self.assertEqual(self.invoke_selection(command), "")
+            transact(self.adapter.control(True, "mainframe-subagent-selection"), self.adapter.journal, self.adapter.allowed)
+            count = python_calls.stat().st_size
+            target.write_bytes(b"#!/bin/sh\necho foreign-ran\n")
+            self.assertEqual(self.invoke_selection(command), canonical)
+            target.unlink()
+            self.assertEqual(self.invoke_selection(command), canonical)
+            self.assertEqual(python_calls.stat().st_size, count + 2)
+            repair = run("plan")
+            self.assertEqual(repair["native_selection_asset"]["action"], "repair")
+            self.assertEqual(run("apply")["native_selection"], "pinned release")
+            self.assertEqual(target.read_bytes(), body)
+            changes, _ = self.adapter.plan(remove=True)
+            transact(changes, self.adapter.journal, self.adapter.allowed)
+            self.assertFalse(target.exists())
+            self.assertEqual(self.invoke_selection(command), "")
+
+    def test_native_delivery_rolls_back_with_registration_and_preserves_old_trust(self):
+        from installer import core
+        body = b"#!/bin/sh\necho 'mainframe-hooks 0.1.0'\n"
+        self.pin_selection(body)
+        self.adapter.codex.mkdir()
+        path = self.adapter.codex / "hooks.json"
+        foreign = b'{"hooks":{"PreToolUse":[{"matcher":"Foreign","hooks":[{"command":"true"}]}]}}'
+        path.write_bytes(foreign)
+        trust = self.adapter.codex / "trust.fixture"
+        trust.write_bytes(b"native trust")
+        with patch.object(runtime, "_download_release", return_value=body):
+            changes, _ = self.adapter.plan(prepare_native=True)
+        executable = self.adapter.selection_executable(digest(body))
+        write = core.atomic_write
+
+        def fail_registration(target, data, mode=0o600):
+            if target == path:
+                self.assertEqual(executable.read_bytes(), body)
+                raise OSError("fixture registration failure")
+            write(target, data, mode)
+
+        with (patch.object(core, "atomic_write", side_effect=fail_registration),
+              self.assertRaisesRegex(OSError, "fixture registration failure")):
+            transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.assertFalse(executable.exists())
+        self.assertFalse(self.adapter.receipt_path.exists())
+        self.assertFalse(self.adapter.journal.exists())
+        self.assertEqual(path.read_bytes(), foreign)
+        self.assertEqual(trust.read_bytes(), b"native trust")
+
+    def test_native_pin_update_and_withdrawal_leave_cached_commands_callable(self):
+        marker = self.adapter.hooks / "bridge.py.observed"
+        path = self.adapter.codex / "hooks.json"
+        def install_pin(version):
+            body = (f'#!/bin/sh\nif [ "$1" = --version ]; then echo "mainframe-hooks {version}"; exit; fi\n'
+                    f'echo "{version}" > "$3.observed"\nexec "$2" -B "$3" mainframe-subagent-selection "$4"\n').encode()
+            self.pin_selection(body, version)
+            with patch.object(runtime, "_download_release", return_value=body):
+                changes, _ = self.adapter.plan(prepare_native=True)
+            transact(changes, self.adapter.journal, self.adapter.allowed)
+            target = self.adapter.selection_executable(digest(body))
+            self.assertEqual(target.read_bytes(), body)
+            return self.selection_command(), target
+
+        first, first_target = install_pin("0.1.0")
+        before = json.loads(path.read_bytes())
+        canonical = self.invoke_selection(codex.hook_command(
+            self.adapter.hooks, "mainframe-subagent-selection", self.adapter.event_state))
+        self.assertIn('"permissionDecision":"deny"', canonical)
+        first_snapshot = (first_target.read_bytes(), self.adapter.receipt_path.read_bytes(), path.read_bytes())
+        self.pin_selection(b"new release", "0.1.1")
+        with patch.object(runtime, "_download_release", side_effect=OSError("offline")):
+            changes, report = self.adapter.plan(prepare_native=True)
+            self.assertEqual(report["native_selection"], "previous pinned release (download unavailable)")
+            transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.assertEqual(first_snapshot, (first_target.read_bytes(), self.adapter.receipt_path.read_bytes(),
+                                         path.read_bytes()))
+        second, second_target = install_pin("0.1.1")
+        self.assertNotEqual(first_target, second_target)
+        self.assertFalse(first_target.exists())
+        self.assertTrue(second_target.exists())
+        self.assertNotEqual(first, second)
+        after = json.loads(path.read_bytes())
+        for group in after["hooks"]["PreToolUse"]:
+            if group.get("matcher") == codex.SELECTION_MATCHER:
+                group["hooks"][0]["command"] = first
+        self.assertEqual(after, before)
+        self.assertEqual(self.invoke_selection(first), canonical)
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.invoke_selection(second), canonical)
+        self.assertEqual(marker.read_text(), "0.1.1\n")
+        restored, restored_target = install_pin("0.1.0")
+        self.assertEqual(first_target, restored_target)
+        self.assertFalse(second_target.exists())
+        self.assertEqual(restored, first)
+        self.assertEqual(self.invoke_selection(restored), canonical)
+        self.assertEqual(marker.read_text(), "0.1.0\n")
+        (self.source / "installer/native-hooks-release.json").unlink()
+        self.apply()
+        self.assertFalse(restored_target.exists())
+        self.assertNotIn("codex-selection", self.selection_command())
+        for command in (first, second, self.selection_command()):
+            self.assertEqual(self.invoke_selection(command), canonical)
+
+    def test_native_missing_interpreter_preserves_stdin_and_canonical_denial(self):
+        interpreter = self.home / "interpreter"
+        interpreter.symlink_to("/bin/sh")
+        body = f"#!{interpreter}\necho 'mainframe-hooks 0.1.0'\n".encode()
+        self.pin_selection(body)
+        with patch.object(runtime, "_download_release", return_value=body):
+            changes, _ = self.adapter.plan(prepare_native=True)
+            transact(changes, self.adapter.journal, self.adapter.allowed)
+        command = self.selection_command()
+        canonical = self.invoke_selection(codex.hook_command(
+            self.adapter.hooks, "mainframe-subagent-selection", self.adapter.event_state))
+        self.assertIn('"permissionDecision":"deny"', canonical)
+        interpreter.unlink()
+        self.assertEqual(self.invoke_selection(command), canonical)
+
+    def test_native_pin_keeps_existing_python_trust_and_foreign_executable(self):
+        self.apply()
+        path = self.adapter.codex / "hooks.json"
+        registrations = path.read_bytes()
+        self.pin_selection(b"not used")
+        with patch.object(runtime, "_download_release") as download:
+            changes, report = self.adapter.plan(prepare_native=True)
+            self.assertEqual(report["native_selection"], "existing Python binding")
+            self.assertFalse(any(c.needed for c in changes))
+            # A matching Python group reused from an earlier/manual installation
+            # also remains byte-identical without an ownership receipt.
+            self.adapter.receipt_path.unlink()
+            self.assertEqual(self.adapter._selection_release({}, True)[2], "existing Python binding")
+            path.unlink()
+            foreign = self.adapter.selection_executable(digest(b"not used"))
+            foreign.write_bytes(b"not used")
+            self.assertEqual(self.adapter._selection_release({}, True)[2],
+                             "Python (preserved foreign executable)")
+            self.assertEqual(foreign.read_bytes(), b"not used")
+            download.assert_not_called()
+        self.assertNotIn(b"codex-selection", registrations)
+
+    def test_native_explicit_promotion_after_offline_install_preserves_disable_and_foreign_groups(self):
+        specification = importlib.util.spec_from_file_location("mainframe_promotion", self.source / "install.py")
+        entrypoint = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(entrypoint)
+        options = ["--home", str(self.home), "--surface", "desktop", "--runtime-version", VERSION]
+        output = io.StringIO()
+        body = (b'#!/bin/sh\nif [ "$1" = --version ]; then echo "mainframe-hooks 0.1.0"; exit; fi\n'
+                b'exec "$2" -B "$3" mainframe-subagent-selection "$4"\n')
+        self.pin_selection(body)
+        with (patch.object(Path, "cwd", return_value=self.source),
+              patch.object(entrypoint, "ensure_runtime", return_value={"ready": True}),
+              patch.object(entrypoint, "runtime_status", return_value={"ready": True}),
+              patch.object(runtime, "_download_release", side_effect=OSError("offline")) as download,
+              patch("sys.stdout", output)):
+            self.assertEqual(entrypoint.main(["codex", "apply", *options]), 0)
+            self.assertEqual(json.loads(output.getvalue())["native_selection"], "Python (release unavailable)")
+            command = self.selection_command()
+            self.assertNotIn("codex-selection", command)
+            self.assertIn('"permissionDecision":"deny"', self.invoke_selection(command))
+            transact(self.adapter.control(False, "mainframe-subagent-selection"),
+                     self.adapter.journal, self.adapter.allowed)
+            path = self.adapter.codex / "hooks.json"
+            hooks = json.loads(path.read_bytes())
+            hooks["hooks"]["PreToolUse"].insert(0, {"matcher": "Foreign", "hooks": [{"command": "true"}]})
+            path.write_bytes(encode_json(hooks))
+            before = path.read_bytes()
+            trust = self.adapter.codex / "trust.fixture"
+            trust.write_bytes(b"native trust")
+            with self.assertRaisesRegex(Conflict, "download unavailable"):
+                entrypoint.main(["codex", "apply", *options, "--native-selection"])
+            self.assertEqual(path.read_bytes(), before)
+            download.side_effect = None
+            download.return_value = body
+            self.assertEqual(entrypoint.main(["codex", "apply", *options]), 0)
+            self.assertEqual(self.selection_command(), command)
+            self.assertEqual(entrypoint.main(["codex", "plan", *options, "--native-selection"]), 0)
+            self.assertEqual(entrypoint.main(["codex", "verify", *options, "--native-selection"]), 1)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(download.call_count, 2)
+            self.assertEqual(entrypoint.main(["codex", "apply", *options, "--native-selection"]), 0)
+            self.assertEqual(download.call_count, 3)
+            self.assertEqual(entrypoint.main(["codex", "verify", *options, "--native-selection"]), 0)
+            promoted = self.selection_command()
+            self.assertIn("codex-selection", promoted)
+            self.assertEqual(self.invoke_selection(promoted), "")
+            self.assertEqual(self.invoke_selection(command), "")
+            self.assertEqual(trust.read_bytes(), b"native trust")
+            after = json.loads(path.read_bytes())
+            group = next(g for g in after["hooks"]["PreToolUse"] if g.get("matcher") == codex.SELECTION_MATCHER)
+            group["hooks"][0]["command"] = command
+            self.assertEqual(after, hooks)
+            transact(self.adapter.control(True, "mainframe-subagent-selection"),
+                     self.adapter.journal, self.adapter.allowed)
+            self.assertIn('"permissionDecision":"deny"', self.invoke_selection(promoted))
+            self.assertEqual(self.invoke_selection(promoted), self.invoke_selection(command))
+            with self.assertRaisesRegex(Conflict, "fully mapped"):
+                entrypoint.main(["codex", "apply", *options, "--native-selection",
+                                 "--runtime-version", next(iter(codex.SELECTION_UPDATE_RUNTIMES))])
+
+    def test_native_promotion_recognizes_valid_prior_interpreter_after_python_move(self):
+        old = self.home / "previous-python"
+        old.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        old.chmod(0o700)
+        with patch.object(sys, "executable", str(old)):
+            self.apply()
+        previous = self.selection_command()
+        self.assertIn(str(old), previous)
+        body = b'#!/bin/sh\nif [ "$1" = --version ]; then echo "mainframe-hooks 0.1.0"; exit; fi\nexec "$2" -B "$3" mainframe-subagent-selection "$4"\n'
+        self.pin_selection(body)
+        self.apply()
+        self.assertEqual(self.selection_command(), previous)
+        self.assertIn('"permissionDecision":"deny"', self.invoke_selection(previous))
+        self.adapter.promote_selection = True
+        with patch.object(runtime, "_download_release", return_value=body):
+            changes, report = self.adapter.plan(prepare_native=True)
+            self.assertIn("native_selection_activation", report)
+            transact(changes, self.adapter.journal, self.adapter.allowed)
+        current = self.selection_command()
+        self.assertNotIn(str(old), current)
+        self.assertIn(str(Path(sys.executable).resolve()), current)
+        self.assertEqual(self.invoke_selection(previous), self.invoke_selection(current))
+
+    def test_native_promotion_rejects_unpinned_foreign_and_edited_installations_before_download(self):
+        self.apply()
+        self.adapter.promote_selection = True
+        download = self.enterContext(patch.object(runtime, "_download_release"))
+        with self.assertRaisesRegex(Conflict, "No repository hook release pin"):
+            self.adapter.plan(prepare_native=True)
+        self.pin_selection(b"not used")
+        receipt = self.adapter.receipt()
+        path = self.adapter.codex / "hooks.json"
+        hooks = path.read_bytes()
+        group = self.adapter.selection_group()
+        receipt["hook_groups"]["PreToolUse"].remove(group)
+        self.adapter.receipt_path.write_bytes(encode_json(receipt))
+        with self.assertRaisesRegex(Conflict, "unchanged, installer-owned selection registration"):
+            self.adapter.plan(prepare_native=True)
+        receipt["hook_groups"]["PreToolUse"].append(group)
+        self.adapter.receipt_path.write_bytes(encode_json(receipt))
+        bridge = self.adapter.hooks / "bridge.py"
+        bridge.write_bytes(bridge.read_bytes() + b"\n# local edit\n")
+        with self.assertRaisesRegex(Conflict, "unchanged, installer-owned hook support"):
+            self.adapter.plan(prepare_native=True)
+        self.assertEqual(path.read_bytes(), hooks)
+        download.assert_not_called()
 
     def test_exact_current_desktop_mapping_keeps_other_surfaces_out(self):
         for version, neighbor in ((VERSION, "0.165.0-alpha.1.3"),
