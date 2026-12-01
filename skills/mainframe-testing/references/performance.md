@@ -10,8 +10,10 @@ the owning check, workload, and acceptance condition in the project's
 
 Define the measured interval from the normal entrypoint to useful completion.
 For asynchronous work distinguish acknowledgement, queue delay, processing, and
-durable completion. Test the existing journey alongside new background or
-provider work when they share capacity. Where relevant, assert admission,
+durable completion. Test the existing journey alongside new reports, background
+jobs or provider work when they share capacity. For example, while concurrent
+reports occupy the request pool, time an ordinary write and check that both
+the write and the reports finish. Where relevant, assert admission,
 durable completion, progress on the next item, and behavior under a slow or
 failed dependency.
 
