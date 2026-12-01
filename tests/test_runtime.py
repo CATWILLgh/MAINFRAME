@@ -69,6 +69,49 @@ class RuntimeSupportTests(unittest.TestCase):
             self.assertTrue(runtime.ensure(self.home, ("modern-web-guidance",))["ready"])
         self.assertIn("--mainframe-rules", shim.read_text())
 
+    def test_explicit_preparation_upgrades_owned_web_parser_and_preserves_it_offline(self):
+        name = "modern-web-guidance"
+        self.tool(name, "1.0.0")
+        self.tool("npm", "10.0.0")
+        path = mock.patch.dict(os.environ, {"PATH": str(self.external)})
+        path.start()
+        self.addCleanup(path.stop)
+        root = runtime.runtime_root(self.home)
+
+        def generation(with_css):
+            target = runtime._new_generation(root, "node")
+            package = target / "node_modules" / name
+            shutil.copytree(self.external, package)
+            if with_css:
+                css = target / "node_modules/cssomnom"
+                (css / "dist").mkdir(parents=True)
+                (css / "dist/index.js").write_text("export const parse = () => ({});\n")
+                (css / "package.json").write_text(json.dumps({"name": "cssomnom", "version": "0.1.11"}))
+            return {name: package / name}
+
+        legacy = generation(False)[name]
+        manifest = root / "installation.json"
+        row = runtime._tool_row(root, name, legacy, version="1.0.0", fresh=True)
+        manifest.write_text(json.dumps({"schema": 1, "tools": {name: row}}))
+        shim = runtime.runtime_bin(self.home) / name
+        shim.parent.mkdir()
+        shim.write_bytes(runtime._analyzer_shim(name, legacy))
+        shim.chmod(0o755)
+        original = manifest.read_bytes()
+        old_launcher = shim.read_bytes()
+        with mock.patch.object(runtime, "_managed_node", side_effect=Conflict("offline")) as prepare:
+            result = runtime.ensure(self.home, (name,))
+            self.assertTrue(result["ready"])
+            self.assertIn("original scanner", result["web_css"])
+            prepare.assert_called_once_with(root, [name], optional_refresh=True)
+            self.assertEqual(manifest.read_bytes(), original)
+            self.assertEqual(shim.read_bytes(), old_launcher)
+        with mock.patch.object(runtime, "_managed_node", return_value=generation(True)) as prepare:
+            self.assertTrue(runtime.ensure(self.home, (name,))["ready"])
+            self.assertTrue(runtime.ensure(self.home, (name,))["ready"])
+            prepare.assert_called_once()
+        self.assertNotEqual(manifest.read_bytes(), original)
+
     def test_reuses_compatible_tools_and_exposes_stable_shims(self):
         for name, (_, _, version) in runtime.TOOL_SPECS.items():
             self.tool(name, version)
@@ -627,12 +670,15 @@ esac
         self.tool("npm", "10.0.0")
         marker = root / "packages/node/user-note"
         marker.write_text("preserve")
+        previous = old
 
         def install(command, **options):
-            self.assertTrue(old.exists())
+            self.assertTrue(previous.exists())
             target = Path(command[command.index("--prefix") + 1]) / "node_modules/.bin"
             target.mkdir(parents=True)
-            for name in ("oxlint", "modern-web-guidance"):
+            for name in ("oxlint", "modern-web-guidance", "fallow"):
+                if f"{runtime.TOOL_SPECS[name][1]}@{runtime.TOOL_SPECS[name][2]}" not in command:
+                    continue
                 executable = target / name
                 executable.write_text(f"#!/bin/sh\nprintf '{name} {runtime.TOOL_SPECS[name][2]}\\n'\n")
                 executable.chmod(0o755)
@@ -642,15 +688,25 @@ esac
             compiler.write_text("exports.parse = () => ({});\n")
             (compiler.parent.parent / "package.json").write_text(json.dumps({"version": runtime.WEB_COMPILER_VERSION}))
             self.assertIn(f"svelte@{runtime.WEB_COMPILER_VERSION}", command)
+            self.assertNotIn(f"cssomnom@{runtime.WEB_CSS_PARSER_VERSION}", command)
+            manifest = json.loads((target.parent.parent / "package.json").read_text())
+            self.assertEqual(manifest["optionalDependencies"], {"cssomnom": runtime.WEB_CSS_PARSER_VERSION})
+            # npm can finish successfully when this optional package is unavailable.
 
-        with mock.patch.dict(os.environ, {"PATH": str(self.external)}), mock.patch.object(runtime, "_run", side_effect=install):
+        with mock.patch.dict(os.environ, {"PATH": str(self.external)}), mock.patch.object(runtime, "_run", side_effect=install) as npm:
             self.assertTrue(runtime.ensure(self.home, ("modern-web-guidance",))["ready"])
+            npm.assert_called_once()
         self.assertFalse(old.exists())
         self.assertEqual(marker.read_text(), "preserve")
         record = json.loads((root / "installation.json").read_text())["tools"]
         for name in ("oxlint", "modern-web-guidance"):
             self.assertTrue(Path(record[name]["executable"]).is_file())
         self.assertEqual(len(list((root / "packages/node").glob("mainframe-node-*"))), 1)
+        previous = Path(record["modern-web-guidance"]["executable"])
+        with mock.patch.dict(os.environ, {"PATH": str(self.external)}), mock.patch.object(runtime, "_run", side_effect=install) as npm:
+            self.assertTrue(runtime.ensure(self.home, ("fallow",))["ready"])
+            npm.assert_called_once()
+            self.assertTrue(runtime.status(self.home, ("fallow", "modern-web-guidance", "oxlint"))["ready"])
 
     def test_node_cleanup_preserves_unregistered_legacy_modules(self):
         root = runtime.runtime_root(self.home)

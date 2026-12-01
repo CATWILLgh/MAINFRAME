@@ -21,6 +21,10 @@ from the upstream rule definitions and remains under
 MAINFRAME modifications. The prepared upstream package supplies the same full
 license and its bundled dependency notices alongside the installed hook runtime.
 
+The standalone CSS path uses the separately installed Apache-2.0
+[`cssomnom` parser](https://github.com/GoogleChromeLabs/cssomnom).
+The managed package retains its original license.
+
 Svelte template parsing uses the separately prepared official
 [`svelte/compiler`](https://svelte.dev/docs/svelte/svelte-compiler), retaining
 Svelte's MIT license and dependency notices in the unmodified npm package.

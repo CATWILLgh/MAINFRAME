@@ -514,6 +514,14 @@ within the unchanged shared scan budget. Include upstream-supported tagged
 `css` templates in JS/TS files. Keep output in the ordinary combined advisory. A reached
 bound or unavailable scanner emits one deduplicated availability notice.
 An expired scan deadline is identified in that notice.
+For standalone CSS, the hook can load the same CSS parser directly
+and apply the existing matcher. Embedded styles, potentially excluded sources,
+and launchers without this capability use the full scanner. Exercise the
+content and attribution contract with [the web hook tests](tests/test_web_quality.py).
+To measure the deadline on a particular machine, put the prepared runtime bin
+directory on `PATH` and run `python3 -B tests/probes/web_css_budget.py --workers 12`.
+The [load probe](../tests/probes/web_css_budget.py) counts only edits that return
+the expected finding without a scanner issue.
 Preserve relevant exclusions for composition guards, modifier shortcuts,
 post-interaction styles, intentional support fallbacks, and mutable CDN URLs.
 Return only fixed rule labels and validated source locations. Keep these

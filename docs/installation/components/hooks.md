@@ -155,12 +155,19 @@ Compatibility probes keep child temporary files inside the parent's probe
 directory, which is removed after a process-group timeout as well as success.
 
 Modern Web Guidance uses the prepared CLI and requires Node.js 22 or later.
-The same managed Node.js generation includes the Svelte compiler. The ordinary
+The same managed Node.js generation includes the Svelte compiler and requests
+the optional `cssomnom` parser pinned to the version in the tested web scanner.
+The hook checks the scanner build and parser before using the shorter CSS path. The ordinary
 CLI still serves guide lookup and broad scans. Its maintained launcher also
 provides an internal mode for the hook's embedded rules using local parser
 modules. A legacy launcher or missing/incompatible compiler requires runtime
 preparation before activating new hook files. Compatible newer releases must
 pass the own-rule samples, including Svelte and multiple resource attribution.
+During explicit preparation, an older MAINFRAME-owned Node.js generation can
+gain the CSS parser through a staged replacement. If optional acquisition
+fails, the installer reports it and retains the working full scanner.
+Externally managed npm installations can supply `cssomnom@0.1.11` alongside
+`modern-web-guidance`. Ordinary edits and read-only verification install nothing.
 Prepare dependencies during delivery, before changing hook files or registrations.
 Keep the official package's license and third-party notices intact; see
 [provenance](../../../THIRD_PARTY_NOTICES.md).

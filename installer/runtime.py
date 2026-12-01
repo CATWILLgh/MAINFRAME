@@ -41,6 +41,7 @@ TOOL_SPECS = {
 CODE_QUALITY_TOOLS = ("ruff", "oxlint", "semgrep", "yamllint", "shellcheck", "actionlint", "kube-linter", "squawk", "modern-web-guidance")
 FALLOW_TOOLS = ("fallow",)
 WEB_COMPILER_VERSION = "5.57.3"
+WEB_CSS_PARSER_VERSION = "0.1.11"
 OPENSPEC_TOOLS = ("openspec",)
 OPENSPEC_PACKAGE = "@fission-ai/openspec"
 OPENSPEC_VERSION = "1.16.1"
@@ -378,7 +379,8 @@ def _run(command: list[str], *, timeout: int, env: dict[str, str] | None = None,
         raise Conflict("MAINFRAME runtime dependency installation failed; no hook files were changed.")
 
 
-def _npm_install(command: list[str], environment: dict[str, str], *, cwd: Path | None = None) -> None:
+def _npm_install(command: list[str], environment: dict[str, str], *, cwd: Path | None = None,
+                 timeout: int = 900) -> None:
     with tempfile.TemporaryDirectory(prefix="mainframe-npm-cache-") as directory:
         logs = str(Path(directory) / "_logs")
         scratch = Path(directory) / "tmp"
@@ -389,7 +391,7 @@ def _npm_install(command: list[str], environment: dict[str, str], *, cwd: Path |
             "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch),
         }
         _run([*command, "--cache", directory, "--logs-dir", logs],
-             timeout=900, env=environment, cwd=cwd)
+             timeout=timeout, env=environment, cwd=cwd)
 
 
 def _runtime_directory(path: Path, root: Path) -> None:
@@ -446,7 +448,26 @@ def _managed_python(root: Path, names: list[str]) -> dict[str, Path]:
         raise
 
 
-def _managed_node(root: Path, names: list[str]) -> dict[str, Path]:
+def _managed_web_css_ready(generation: Path) -> bool:
+    package = generation / "node_modules/cssomnom"
+    try:
+        manifest = json.loads((package / "package.json").read_text())
+        return (manifest["name"] == "cssomnom" and manifest["version"] == WEB_CSS_PARSER_VERSION
+                and (package / "dist/index.js").is_file())
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _needs_web_css_upgrade(root: Path, required: tuple[str, ...]) -> bool:
+    name = "modern-web-guidance"
+    if name not in required:
+        return False
+    row = _tool_rows(_manifest(root)).get(name)
+    generation = _owned_generation(root, name, row)
+    return bool(generation and row.get("version") == TOOL_SPECS[name][2] and not _managed_web_css_ready(generation))
+
+
+def _managed_node(root: Path, names: list[str], *, optional_refresh: bool = False) -> dict[str, Path]:
     npm = shutil.which("npm")
     if not npm:
         raise Conflict("npm is required to install active MAINFRAME Node.js analyzers.")
@@ -459,10 +480,15 @@ def _managed_node(root: Path, names: list[str]) -> dict[str, Path]:
     packages = [f"{TOOL_SPECS[name][1]}@{TOOL_SPECS[name][2]}" for name in names]
     if "modern-web-guidance" in names:
         packages.append(f"svelte@{WEB_COMPILER_VERSION}")
+    network_options = ["--fetch-retries=0"] if optional_refresh else []
     environment = {**os.environ, "NO_UPDATE_NOTIFIER": "1", "NPM_CONFIG_UPDATE_NOTIFIER": "false"}
     try:
+        if "modern-web-guidance" in names:
+            (target / "package.json").write_bytes(encode_json({
+                "private": True, "optionalDependencies": {"cssomnom": WEB_CSS_PARSER_VERSION},
+            }))
         _npm_install([npm, "install", "--prefix", str(target), "--no-audit", "--no-fund",
-                      "--save-exact", *packages], environment)
+                      "--save-exact", *network_options, *packages], environment, timeout=20 if optional_refresh else 900)
         executables = {name: (target / "node_modules/.bin" / name).resolve() for name in names}
         for name, executable in executables.items():
             if not executable.is_relative_to(target):
@@ -471,6 +497,8 @@ def _managed_node(root: Path, names: list[str]) -> dict[str, Path]:
                 raise Conflict(f"MAINFRAME runtime dependency {name} failed its version probe.")
             if name == "modern-web-guidance" and _web_parser_modules(executable)[2] != WEB_COMPILER_VERSION:
                 raise Conflict("The prepared Svelte parser failed its version probe.")
+        if optional_refresh and not _managed_web_css_ready(target):
+            raise Conflict("The optional CSS parser is unavailable in the new generation.")
         return executables
     except BaseException:
         _discard_generation(target, root)
@@ -825,15 +853,20 @@ def ensure(home: Path, required: tuple[str, ...]) -> dict:
                 after_restore=cleanup)
         _reconcile_retirements(root)
         current = status(home, required)
-        if current["ready"]:
-            return current
         if "openspec" in current["missing"]:
             _ensure_openspec(root, shim, journal, openspec_paths)
+        prepared_web = False
         if any(name in TOOL_SPECS for name in current["missing"]):
-            _ensure_analyzers(root, home, required)
+            prepared_web = _ensure_analyzers(root, home, required)
+        refresh_css = _needs_web_css_upgrade(root, required)
+        if current["ready"] and not refresh_css:
+            return current
+        optional_failure = refresh_css and (prepared_web or not _ensure_analyzers(root, home, required, refresh_web_css=True))
     result = status(home, required)
     if not result["ready"]:
         raise Conflict("MAINFRAME runtime dependencies did not converge; no hook files were changed.")
+    if optional_failure:
+        result["web_css"] = "Optional parser preparation unavailable; using the original scanner."
     return result
 
 
@@ -877,16 +910,22 @@ def _analyzer_snapshot(name: str, shim: Path, row: object):
     return snapshot
 
 
-def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...]) -> None:
+def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...], *, refresh_web_css: bool = False) -> bool:
+    """Reconcile the requested analyzers and return whether a new web generation was activated."""
     manifest_path = root / "installation.json"
     manifest_snapshot = observed(manifest_path)
     manifest = _manifest(root)
     existing = _tool_rows(manifest)
-    wanted = sorted(set(TOOL_SPECS).intersection(set(existing).union(required)))
+    wanted = ["modern-web-guidance"] if refresh_web_css else sorted(set(TOOL_SPECS).intersection(set(existing).union(required)))
     snapshots = {name: _analyzer_snapshot(name, runtime_bin(home) / name, existing.get(name))
                  for name in wanted}
-    candidates, missing = _candidates(root, home, wanted, existing)
+    if refresh_web_css:
+        candidates, missing = {}, {"node": wanted, "python": [], "release": []}
+    else:
+        candidates, missing = _candidates(root, home, wanted, existing)
     if missing["node"] and not shutil.which("npm"):
+        if refresh_web_css:
+            return False
         raise Conflict("npm is required to install active MAINFRAME Node.js analyzers; no hook files were changed.")
     staged = {}
     journal = root / ".analyzers-recovery.json"
@@ -896,7 +935,15 @@ def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...]) -> None
         if missing["python"]:
             staged.update(_managed_python(root, missing["python"]))
         if missing["node"]:
-            staged.update(_managed_node(root, missing["node"]))
+            if refresh_web_css:
+                # Only optional acquisition may fail back to the verified old
+                # generation. Activation and recovery errors still propagate.
+                try:
+                    staged.update(_managed_node(root, missing["node"], optional_refresh=True))
+                except Conflict:
+                    return False
+            else:
+                staged.update(_managed_node(root, missing["node"]))
         for name, executable in staged.items():
             version = _analyzer_release(name, executable)
             if version != TOOL_SPECS[name][2]:
@@ -924,3 +971,4 @@ def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...]) -> None
             _cleanup_stages(root, abandoned, _tool_rows(_manifest(root)))
         raise
     _reconcile_retirements(root)
+    return "modern-web-guidance" in staged

@@ -600,7 +600,43 @@ _WEB_LABELS = {
 _WEB_IGNORED_DIRS = {"node_modules", "vendor", "third_party", "dist", "build", "coverage", ".next", "generated"}
 
 # The adapted rule program is Apache-2.0; see LICENSES/Apache-2.0.txt.
-_WEB_RULES_PROGRAM = r"""
+_WEB_MATCHER_META = r"""const meta = (id, hash, matcher) => {
+  const guarded = {...matcher};
+  for (const method of ['matchFile','matchElement','matchRule']) {
+    const match = matcher[method];
+    if (typeof match !== 'function') continue;
+    guarded[method] = (...args) => {
+      try { return match.apply(matcher,args); }
+      catch (error) {
+        matcherUnavailable ??= error instanceof Error ? error : new Error('web matcher failed');
+        throw error;
+      }
+    };
+  }
+  return {id,guideId:id,guideHash:hash,summary:id,matcher:guarded,verifierRubric:{keepWhen:[],dropWhen:[]}};
+};
+"""
+
+_WEB_VALIDATION_CSS_RULE = r"""const visual = /^(?:border(?:-(?:color|top|right|bottom|left)(?:-color)?)?|background(?:-color|-image)?|color|(?:-(?:webkit|moz)-)?box-shadow|outline(?:-color)?)$/;
+const reset = /^(?:none|0(?:px)?|transparent|currentcolor|inherit|initial|unset|revert|normal|auto)$/;
+const css = meta('validate-input-after-interaction','039f2593da67',{kind:'css',fastTokens:[':'],matchRule(rule){
+  if (/@supports\s+not\s+selector\(\s*:user-invalid\s*\)/i.test(rule.parentAtRule ?? '')) return null;
+  const selectors = rule.selectorText.split(',');
+  const stateBase = s => s.replace(/:(?:valid|invalid)\b/gi,'').trim().replace(/\s+/g,' ');
+  const valid = new Set(selectors.filter(s => /:valid\b/i.test(s)).map(stateBase));
+  for (const raw of selectors) {
+    if (valid.has(stateBase(raw))) continue;
+    if (/:user-invalid\b|(?:::|:-)(?:webkit-input-|moz-|ms-input-)?placeholder\b|\.(?:was-validated|is-validated|validated|touched|is-touched|ng-touched|dirty|is-dirty|ng-dirty|interacted|submitted|submission-attempted)\b|\bform\.invalid\b|\[data-(?:touched|dirty|interacted|validated)\b/i.test(raw)) continue;
+    const s = raw.replace(/:not\([^)]*\)/gi,'');
+    if (!/(?:^|[\s>+~])(?:input|textarea)(?:[.#][\w-]+|\[[^\]]*\]|:[\w-]+)*:invalid\b/i.test(s)) continue;
+    if (!rule.declarations.some(d => (visual.test(d.property.toLowerCase()) || (/:invalid\b[^,]*[+~]/.test(s) && /^(?:display|visibility|opacity)$/.test(d.property))) && !reset.test(d.value.replace(/\s*!important\s*$/i,'').trim().toLowerCase()))) continue;
+    return {message:'Apply text-field error styling after interaction using :user-invalid or an explicit touched/validated gate.'};
+  }
+  return null;
+}});
+"""
+
+_WEB_RULES_PROGRAM = (r"""
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from GoogleChrome modern-web-guidance 1.0.0 analyzing/rules (Apache-2.0):
 // https://github.com/GoogleChrome/modern-web-guidance-src/tree/main/src/analyzing/rules
@@ -810,22 +846,7 @@ function jsIme(sf) {
   }
   return hits;
 }
-const meta = (id, hash, matcher) => {
-  const guarded = {...matcher};
-  for (const method of ['matchFile','matchElement','matchRule']) {
-    const match = matcher[method];
-    if (typeof match !== 'function') continue;
-    guarded[method] = (...args) => {
-      try { return match.apply(matcher,args); }
-      catch (error) {
-        matcherUnavailable ??= error instanceof Error ? error : new Error('web matcher failed');
-        throw error;
-      }
-    };
-  }
-  return {id,guideId:id,guideHash:hash,summary:id,matcher:guarded,verifierRubric:{keepWhen:[],dropWhen:[]}};
-};
-const scripts = [];
+""" + _WEB_MATCHER_META + r"""const scripts = [];
 let project, parsed = 0;
 // Markup callbacks are synchronous. Reuse upstream script ASTs, acquiring its parser
 // from one private seed only when a template has no script to supply a Project.
@@ -878,24 +899,7 @@ function secureResource(el) {
   return (el.tagName === 'script' ? /\.(?:js|mjs)$/i : /\.css$/i).test(url) ? {message:'Immutable public CDN resource needs Subresource Integrity and crossorigin.'} : null;
 }
 const sri = meta('secure-external-subresources','dfe6b556317c',{kind:'dom',selector:'script[src], link[rel="stylesheet"][href]',fastTokens:['<'],skipIfHasSpread:true,skipIfDynamicAttributes:['integrity','crossorigin','crossOrigin','src','href'],matchElement:(el,ctx) => /\.svelte$/i.test(ctx.filePath) ? null : secureResource(el)});
-const visual = /^(?:border(?:-(?:color|top|right|bottom|left)(?:-color)?)?|background(?:-color|-image)?|color|(?:-(?:webkit|moz)-)?box-shadow|outline(?:-color)?)$/;
-const reset = /^(?:none|0(?:px)?|transparent|currentcolor|inherit|initial|unset|revert|normal|auto)$/;
-const css = meta('validate-input-after-interaction','039f2593da67',{kind:'css',fastTokens:[':'],matchRule(rule){
-  if (/@supports\s+not\s+selector\(\s*:user-invalid\s*\)/i.test(rule.parentAtRule ?? '')) return null;
-  const selectors = rule.selectorText.split(',');
-  const stateBase = s => s.replace(/:(?:valid|invalid)\b/gi,'').trim().replace(/\s+/g,' ');
-  const valid = new Set(selectors.filter(s => /:valid\b/i.test(s)).map(stateBase));
-  for (const raw of selectors) {
-    if (valid.has(stateBase(raw))) continue;
-    if (/:user-invalid\b|(?:::|:-)(?:webkit-input-|moz-|ms-input-)?placeholder\b|\.(?:was-validated|is-validated|validated|touched|is-touched|ng-touched|dirty|is-dirty|ng-dirty|interacted|submitted|submission-attempted)\b|\bform\.invalid\b|\[data-(?:touched|dirty|interacted|validated)\b/i.test(raw)) continue;
-    const s = raw.replace(/:not\([^)]*\)/gi,'');
-    if (!/(?:^|[\s>+~])(?:input|textarea)(?:[.#][\w-]+|\[[^\]]*\]|:[\w-]+)*:invalid\b/i.test(s)) continue;
-    if (!rule.declarations.some(d => (visual.test(d.property.toLowerCase()) || (/:invalid\b[^,]*[+~]/.test(s) && /^(?:display|visibility|opacity)$/.test(d.property))) && !reset.test(d.value.replace(/\s*!important\s*$/i,'').trim().toLowerCase()))) continue;
-    return {message:'Apply text-field error styling after interaction using :user-invalid or an explicit touched/validated gate.'};
-  }
-  return null;
-}});
-const rules = [meta('ime-safe-enter-submit','99e3b42fb16a',{kind:'js',fastTokens:['keydown','onKeyDown'],matchFile:jsIme}),imeDom,sri,css];
+""" + _WEB_VALIDATION_CSS_RULE + r"""const rules = [meta('ime-safe-enter-submit','99e3b42fb16a',{kind:'js',fastTokens:['keydown','onKeyDown'],matchFile:jsIme}),imeDom,sri,css];
 const svelteHits = [];
 if (/\.svelte$/i.test(target ?? '') && ((allows('ime-safe-enter-submit') && /keydown/i.test(content)) || (allows('secure-external-subresources') && /<(?:script|link)\b/i.test(content)))) {
   const imported = await import(pathToFileURL(process.argv[3]).href);
@@ -959,7 +963,93 @@ if (result.data && svelteHits.length) {
 }
 process.stdout.write(result.output);
 process.exitCode = result.exitCode;
-"""
+""")
+
+_WEB_CSS_PROGRAM = (r"""
+// SPDX-License-Identifier: Apache-2.0
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+let matcherUnavailable;
+""" + _WEB_MATCHER_META + _WEB_VALIDATION_CSS_RULE + r"""const args = process.argv.slice(4);
+const target = args.find(a => !a.startsWith('-'));
+const content = target ? await readFile(target, 'utf8') : '';
+const scanner = pathToFileURL(process.argv[2]);
+async function prepareStandaloneCss() {
+  // source.css is the hook's private snapshot. Give the original dispatcher
+  // potentially minified or vendored content and markup-like line excerpts.
+  if (target !== 'source.css' || args.length !== 4 || args[1] !== '--json' ||
+      args[2] !== '--guide' || args[3] !== 'validate-input-after-interaction') return null;
+  const lines = content.split('\n');
+  if (lines.some(line => line.length > 1200 || line.trimStart().startsWith('<')) ||
+      (/^\s*(?:\/[/*]|<!--)/.test(content) &&
+       /\/\*!|@license|@preserve|@copyright|all rights reserved|licensed under/i.test(content.slice(0,2000)))) return null;
+  // Only the peer of the scanner in its prepared npm distribution is eligible.
+  // An old installation or another scanner build uses its own bundled parser.
+  if (!scanner.pathname.endsWith('/node_modules/modern-web-guidance/skills/modern-web-guidance/legacy-scan.mjs')) return null;
+  const cssPackage = new URL('../../../cssomnom/', scanner);
+  try {
+    const manifest = JSON.parse(await readFile(new URL('package.json', cssPackage), 'utf8'));
+    if (manifest.name !== 'cssomnom' || manifest.version !== '0.1.11') return null;
+    const {createHash} = await import('node:crypto');
+    const digest = createHash('sha256').update(await readFile(scanner)).digest('hex');
+    if (digest !== 'd752acf0c5a723a8d9cdf89b3187fdb594ab17947c60770a9f871b00119903df') return null;
+    const parser = await import(new URL('dist/index.js', cssPackage).href);
+    const required = ['parse', 'getRules', 'resolveSelector', 'getPropertyValues', 'CSSStyleRule',
+      'CSSNestedDeclarations', 'CSSKeyframeRule', 'CSSGroupingRule', 'CSSKeyframesRule', 'CSSAtRule'];
+    if (required.some(name => typeof parser[name] !== 'function')) return null;
+    return {parser, rules:parser.getRules(parser.parse(content)), lines};
+  } catch {
+    return null;
+  }
+}
+// Adapted from GoogleChrome/modern-web-guidance-src at 544c250575f7811d87fef8b1c064bc9571cbfb80,
+// src/analyzing/scanners/css-scanner.ts (Apache-2.0). Use only the normalized fields
+// our single CSS matcher consumes. Selector and value expansion belong to cssomnom.
+function scanStandaloneCss({parser, rules, lines}) {
+  const findings = [];
+  for (const rule of rules) {
+    if (!(rule instanceof parser.CSSStyleRule || rule instanceof parser.CSSNestedDeclarations ||
+          rule instanceof parser.CSSKeyframeRule)) continue;
+    const selectorText = parser.resolveSelector(rule);
+    if (selectorText === null) continue;
+    let parentAtRule = null;
+    for (let parent = rule.parentRule; parent; parent = parent.parentRule) {
+      if (parent instanceof parser.CSSStyleRule) continue;
+      if (parent instanceof parser.CSSGroupingRule || parent instanceof parser.CSSKeyframesRule ||
+          parent instanceof parser.CSSAtRule) {
+        const text = parent.cssText;
+        const brace = text.indexOf('{');
+        if (brace !== -1) { parentAtRule = text.slice(0, brace).trim(); break; }
+      }
+    }
+    const match = css.matcher.matchRule({
+      selectorText, parentAtRule,
+      get declarations() {
+        return Array.from(rule.style).flatMap(property => {
+          const values = parser.getPropertyValues(rule.style, property, {logical:false, shorthands:false});
+          return (values.length ? values : [rule.style.getPropertyValue(property)]).map(value => ({property, value}));
+        });
+      }
+    });
+    if (match) {
+      const line = rule.location?.line ?? 1;
+      findings.push({file:target, line, message:match.message, lineContent:(lines[line-1] ?? '').trim()});
+    }
+  }
+  findings.sort((a,b) => a.line-b.line);
+  const count = findings.length;
+  const rule = {ruleId:css.id, summary:css.summary, verifierRubric:css.verifierRubric, count, findings};
+  const guide = {guideId:css.guideId, retrieveCommand:`npx modern-web-guidance retrieve ${css.guideId}`, count, rules:[rule]};
+  const data = {targetDir:target, totalFindings:count, guides:count ? [guide] : [], activeRuleCount:1, activeGuideCount:1};
+  return {data, exitCode:0, output:JSON.stringify(data,null,2) + '\n'};
+}
+const standaloneCss = await prepareStandaloneCss();
+const result = standaloneCss ? scanStandaloneCss(standaloneCss) :
+  await (await import(scanner.href)).runAnalyzeCli(args, {rules:[css]});
+if (matcherUnavailable) throw matcherUnavailable;
+process.stdout.write(result.output);
+process.exitCode = result.exitCode;
+""")
 _CODE_MARKERS = (
     (
         "skipped/focused test (.skip/.only/xit/fit)",
@@ -1629,7 +1719,8 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
         environment["TMPDIR"] = str(root)
         source = root / ("source" + suffix)
         source.write_text(text, encoding="utf-8")
-        command = [executable, "--mainframe-rules", _WEB_RULES_PROGRAM, source.name, "--json"]
+        program = _WEB_CSS_PROGRAM if suffix == ".css" else _WEB_RULES_PROGRAM
+        command = [executable, "--mainframe-rules", program, source.name, "--json"]
         if len(guides) == 1:
             command.extend(["--guide", guides[0]])
         # The upstream dispatcher calls process.exit before piped stdout drains.
