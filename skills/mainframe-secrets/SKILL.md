@@ -13,6 +13,9 @@ model-visible commands or output.
 - Use existing native authentication or a credential reference already resolved
   in the current task when sufficient. Read `{{CREDENTIALS_INDEX}}` when a
   credential identity, delivery route, or catalog entry needs resolution.
+- If a local credential reference is absent, check the relevant runbook and
+  catalog metadata for a consumer already configured for the requested operation
+  and environment. Identify any missing authority for that route before connecting.
 - If a required catalog lookup is unresolved or unavailable, return the exact missing catalog
   configuration to your immediate caller. Do not search unrelated locations or
   initialize a replacement catalog.
