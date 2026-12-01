@@ -360,7 +360,7 @@ def _todo_dispatch(data: dict, event: str) -> dict | None:
     if tool not in {"Write", "Edit"} or not isinstance(inputs, dict) or cwd is None:
         return None
     paths = _edit_paths(data, cwd)
-    if not paths:
+    if not paths or ".docs" not in Path(paths[0]).parts:
         return None
     detector = _load_detector("mainframe-todo-limits")
     if detector is None:

@@ -143,6 +143,29 @@ class TodoCodexTests(unittest.TestCase):
                                                       io.BytesIO(json.dumps(data).encode())))
         self.assertFalse(self.adapter.event_state.exists())
 
+    def test_unrelated_patch_skips_git_and_detector_but_nested_note_is_checked(self):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "cwd": str(self.root),
+                   "tool_input": {"command": "*** Begin Patch\n*** Add File: a.md\n+bad note\n*** End Patch"}}
+        with patch.object(codex_hook, "_load_detector") as load, patch.object(codex_hook, "_workspace") as workspace:
+            load.return_value.check_patch.return_value = "bad note"
+            def dispatch():
+                return codex_hook.dispatch("mainframe-todo-limits", self.adapter.event_state,
+                                           io.BytesIO(json.dumps(payload).encode()))
+            self.assertIsNone(dispatch())
+            load.assert_not_called()
+            workspace.assert_not_called()
+            notes = self.root / ".docs/todos"
+            notes.mkdir(parents=True)
+            alias = self.root / "alias"
+            alias.symlink_to(notes, target_is_directory=True)
+            payload["cwd"] = str(alias)
+            self.assertEqual(dispatch()["hookSpecificOutput"]["permissionDecision"], "deny")
+            self.assertIn(str(notes / "a.md"), load.return_value.check_patch.call_args.args[1])
+            payload["cwd"] = str(self.root)
+            payload["tool_input"]["command"] = ("*** Begin Patch\n*** Add File: a.txt\n+ok\n"
+                                                "*** Add File: .docs/todos/b.md\n+bad\n*** End Patch")
+            self.assertEqual(dispatch()["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_missing_cwd_is_forwarded_for_safe_absolute_path_resolution(self):
         seen = []
         detector = SimpleNamespace(check_patch=lambda workspace, patch: seen.append((workspace, patch)))

@@ -85,6 +85,11 @@ supported native edit into `check_write(workspace, path, content)`,
 If native Edit uses an empty old string to create or fill a blank file, pass
 the verified native `blank_characters` set to `check_edit`.
 
+Codex and ZCode can skip Git workspace discovery and loading the detector
+when the resolved working directory and edit input rule out a `.docs` target.
+The adapter checks in `test_todo_codex` and `test_todo_zcode` cover that cost
+boundary and relative addresses from inside the notes directory.
+
 Validate only the root `.docs/todo` index's changed entries (including a group
 move) and changed `.docs/todos/<name>.md` notes. Inspect their direct link/index
 dependencies as needed; never walk all notes. Count Python/Unicode characters,
