@@ -242,6 +242,9 @@ async function verifySkill() {
   assert.equal(await fixtureFs.readFile(resolved, 'utf8'), reference);
 }
 
+// A pending promise alone does not keep Node alive.
+process.exitCode = 1;
 verifyGoal().then(verifySkill).then(() => {
   console.log(`ZCode ${build} source-only goal pause, verification, resume and Markdown skill checks passed.`);
+  process.exitCode = 0;
 }).catch(error => { console.error(error); process.exitCode = 1; });

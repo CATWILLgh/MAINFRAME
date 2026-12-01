@@ -1,5 +1,23 @@
 # ZCode bundled runtime hook evidence
 
+## Desktop 4.1.2.11125 public contract
+
+The [public-contract probe](../../../tests/probes/zcode_current_contract.cjs)
+runs the shared 4.x hook, discovery and subagent checks against the pinned
+runtime. [Build-specific bindings](../../../tests/probes/zcode_4_bindings.cjs)
+locate the reviewed functions and their call sites in each packaged build.
+
+```sh
+node tests/probes/zcode_current_contract.cjs /Applications/ZCode.app/Contents/Resources/glm/zcode.cjs 4.1.2.11125
+```
+
+On 4.1.2 an eligible built-in subagent under a coding-plan GLM-5.4 parent
+defaults to GLM-5.3-Flash when available. The same fixture on 4.0 inherits
+the parent selection. The checks also cover explicit role model and effort,
+parent inheritance and an unavailable Flash model. These cases concern model
+selection in the packaged code; the historical chats do not identify which
+role settings were active.
+
 ## Desktop 4.1.2.11125 goal verification and skill reader
 
 The [source probe](../../../tests/probes/zcode_412_goal_skill.cjs) checks the

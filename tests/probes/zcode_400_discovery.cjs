@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const nodePath = require('node:path').posix;
 const vm = require('node:vm');
 
-module.exports = async function verify400Discovery({ source, region, fn, includes }) {
+module.exports = async function verifyZCode4Discovery({ source, slice, names, fragments, includes, hasBuiltInModelDefault }) {
   const home = '/fixture/home';
   const project = '/fixture/project';
   const storage = `${home}/.zcode`;
@@ -64,96 +64,149 @@ module.exports = async function verify400Discovery({ source, region, fn, include
       }};
     const fixtureHome={homedir:()=>home};
 
-    const Yko=fixtureHome,a6=nodePath,s6={existsSync:path=>files.has(path)};
-    const ${region('Xko="config.json",Qko=', ';r(fp,')};
-    ${fn('fp', 'function Jwa(')}
-    ${fn('c6', 'function nxo(')}
+    const ${names.configHome}=fixtureHome,${names.configPath}=nodePath,${names.configFs}={existsSync:path=>files.has(path)};
+    const ${slice('configPaths')};
+    ${slice('readConfig')}
+    ${slice('configPath')}
 
-    const eae=fixtureFs,Qse=fixtureFs,Qve=fixtureHome,ny=nodePath,wC=nodePath,b7s=".git";
-    const q7s=["AGENTS.md"],W7s=100*1024,eqs=new Set(["ENOENT","EISDIR","ENOTDIR"]),Rdt="user_instructions_read_failed";
-    async ${fn('ibn', 'async function Tmt(')}
-    async ${fn('w7s', 'async function k7s(')}
-    ${fn('ebe', 'async function V7s(')}
-    ${region('async function V7s(', 'var eae,')}
-    const ${region('cbn=class{', ';r(ebe,')};
+    const ${names.instructionFs}=fixtureFs,${names.gitProbeFs}=fixtureFs,${names.instructionHome}=fixtureHome,${names.instructionPath}=nodePath,${names.gitProbePath}=nodePath,${names.gitDirectory}=".git";
+    const ${names.instructionNames}=["AGENTS.md"],${names.maxInstructions}=100*1024,${names.missingInstructionErrors}=new Set(["ENOENT","EISDIR","ENOTDIR"]),${names.instructionReadError}="user_instructions_read_failed";
+    async ${slice('findGitRoot')}
+    async ${slice('hasGitEntry')}
+    ${slice('createContextSource')}
+    ${slice('userInstructions')}
+    const ${slice('contextSourceClass')};
 
-    const zxo=fixtureFs,dAn=fixtureHome,Ex=nodePath;
-    const ${region('Gka=".git",Bxo=', ';r(Vvt,')};
-    ${region('async function Vvt(', 'var zxo,')}
-    const nke=fixtureFs,mAn=nodePath;
-    const ${region('Wye="SKILL.md",', ';r(m4e,')};
-    ${fn('m4e', 'var Wye,')}
-    ${region('async function _Y(', 'var nke,')}
-    const u6=fixtureFs,QE=nodePath;
-    ${fn('rke', 'var u6,')}
-    const ${region('txa=1024,nxa=', ';r(rke,')};
-    const ${region('Z8=class extends Error', '});function wpt(')};
-    ${fn('lpi', 'function nyc(')}
+    const ${names.skillRootFs}=fixtureFs,${names.skillRootHome}=fixtureHome,${names.skillRootPath}=nodePath;
+    const ${slice('skillRootConstants')};
+    ${slice('skillRoots')}
+    const ${names.skillWalkerFs}=fixtureFs,${names.skillWalkerPath}=nodePath;
+    const ${slice('skillWalkerConstants')};
+    ${slice('skillWalkerFilter')}
+    ${slice('skillFiles')}
+    const ${names.skillFs}=fixtureFs,${names.skillPath}=nodePath;
+    ${slice('createSkillAdapter')}
+    const ${slice('skillAdapterClass')};
+    const ${slice('skillNotFound')};
+    ${slice('catalogSkillPort')}
 
-    const Gxo=fixtureFs,Jxo=fixtureHome,Ax=nodePath;
-    const ${region('Vxo="commands",gxa=', ';r(Kxo,')};
-    ${region('async function Kxo(', 'var Gxo,')}
-    const d6=fixtureFs,mW=nodePath;
-    ${fn('nTo', 'var d6,')}
-    const ${region('eTo=".md",xxa=', ';r(nTo,')};
+    const ${names.commandRootFs}=fixtureFs,${names.commandRootHome}=fixtureHome,${names.commandRootPath}=nodePath;
+    const ${slice('commandRootConstants')};
+    ${slice('commandRoots')}
+    const ${names.commandFs}=fixtureFs,${names.commandPath}=nodePath;
+    ${slice('createCommandAdapter')}
+    const ${slice('commandAdapterClass')};
     // Config and plugin preparation are inert in this probe. Command lookup and expansion are native.
     let commandOverrides={};
-    const kOi=nodePath,eI=async()=>({config:{commandOverrides}}),w_=async()=>({commandRoots:[]});
-    ${fn('see', 'var mWe=')}
-    ${region('async function M4t(', 'var kOi,')}
-    const yj=[];
-    const ${region('D8c=["compress","plan"],M8c=', ';r(N8c,')};
-    ${fn('N8c', 'var IOi,')}
-    const ${region('L8c=/not found/i,F8c=', ';r(COi,')};
-    ${region('async function COi(', 'var L8c,')}
-    const ${region('$Bs=/\\$(\\d+)/g,N5r=', ';r(wpt,')};
-    ${fn('wpt', 'var $Bs,')}
+    const ${names.commandLookupPath}=nodePath,${names.loadCommandConfig}=async()=>({config:{commandOverrides}}),${names.prepareCommandPlugins}=async()=>({commandRoots:[]});
+    ${slice('disabledPaths')}
+    ${slice('commandLoad')}
+    const ${names.builtInSlashCommands}=[];
+    const ${slice('slashCommandNames')};
+    ${slice('slashCommandName')}
+    const ${slice('slashCommandPattern')};
+    ${slice('slashCommandResolver')}
+    const ${slice('commandExpansionConstants')};
+    ${slice('commandExpansion')}
 
-    const ${region('pLe="custom:"', ';r(xst,')};
-    ${fn('xst', 'var pLe,')}
-    ${fn('_E', 'var qc,')}
-    const ${region('Nks=new Set(', ';r(lie,')};
-    ${fn('lie', 'function UIr(')}
-    ${fn('m6r', 'var v6r=')}
-    const ${region('bFs=new Set(', ';r(ise,')};
-    ${fn('ise', 'var bFs,')}
-    ${fn('Kan', 'var Ist=')}
-    ${fn('Lpn', 'var Npn,')}
-    ${fn('Xpi', 'function P$n(')}
+    const ${slice('customModelPrefix')};
+    ${slice('customModelDecode')}
+    ${slice('modelPickerParse')}
+    const ${slice('legacyModels')};
+    ${slice('roleModelParse')}
+    ${slice('frontmatter')}
+    const ${slice('roleEnums')};
+    ${slice('roleParse')}
+    ${slice('roleStateId')}
+    ${slice('roleRuntimeProfiles')}
+    ${slice('runtimeRoleConfig')}
     // Record the two migration boundaries without exposing any filesystem writes.
-    const migrations=[],V2=nodePath,jWe=fixtureFs;
-    const ecn=async path=>{migrations.push(path);return{failures:[]};};
-    const Qan=async path=>{migrations.push(path);};
-    const _Le=()=>({}),qc={safeParse:()=>({success:false})};
-    ${region('async function NOi(', 'function LOi(')}
-    ${fn('J8c', 'function K8c(')}
-    ${region('async function Z8c(', 'var MOi,')}
+    const migrations=[],${names.rolePath}=nodePath,${names.roleFs}=fixtureFs;
+    const ${names.migrateRoles}=async path=>{migrations.push(path);return{failures:[]};};
+    const ${names.migrateRoleState}=async path=>{migrations.push(path);};
+    const ${names.parsePluginOverrides}=()=>({}),${names.modelSchema}={safeParse:()=>({success:false})};
+    ${slice('roleLoad')}
+    ${slice('isRoleStateRecord')}
+    ${slice('roleStateReader')}
 
-    const ZS="ToolSearch",KN="LocalToolSearch",p9="EnterPlanMode",a_="ExitPlanMode";
-    const ${region('Qic=[p9,a_]', ';r(p8n,')};
-    const RMn="Agent",Sxe="Task",${region('Wja=new Set([RMn,Sxe])', ',Vja=')};
-    const ${region('wj="RespondToCoordinator"', ',D8s=')},vV="Explore";
-    ${fn('Qze', 'var Xxe=')}
-    ${fn('p8n', 'var Qic,')}
-    ${fn('T7e', 'function EIe(')}
-    ${fn('y8n', 'async function ')}
-    ${fn('kP', 'function hze(')}
-    ${fn('Kfc', 'async function Xfc(')}
-    ${fn('kg', 'var n5=')}
-    ${fn('xsi', 'var Nfc,')}
+    const ${names.toolSearch}="ToolSearch",${names.localToolSearch}="LocalToolSearch",${names.enterPlanMode}="EnterPlanMode",${names.exitPlanMode}="ExitPlanMode";
+    const ${slice('childPlanTools')};
+    const ${names.agentTool}="Agent",${names.taskTool}="Task",${slice('childAgentTools')};
+    const ${slice('coordinatorTool')},${names.exploreRole}="Explore";
+    ${slice('toolNameAlias')}
+    ${slice('childToolDisallowRules')}
+    ${slice('isExploreRole')}
+    ${slice('roleAllowedTools')}
+    ${slice('isAgentTool')}
+    ${slice('childToolAllowlist')}
+    ${slice('cloneModel')}
+    ${slice('childModel')}
+    const createContextSource = ${names.createContextSource},
+      defaultConfigPath = ${names.defaultConfigPath},
+      loadFileConfig = ${names.loadFileConfig},
+      resolveSkillRoots = ${names.resolveSkillRoots},
+      resolveCommandRoots = ${names.resolveCommandRoots},
+      createSkillAdapter = ${names.createSkillAdapter},
+      createCatalogSkillPort = ${names.createCatalogSkillPort},
+      loadCustomCommand = ${names.loadCustomCommand},
+      resolveSlashCommand = ${names.resolveSlashCommand},
+      loadRoleProfiles = ${names.loadRoleProfiles},
+      resolveRoleTools = ${names.resolveRoleTools},
+      resolveChildTools = ${names.resolveChildTools},
+      resolveChildModel = ${names.resolveChildModel};
   `);
+  // Keep the native decision and constructor argument. The fixture constructor
+  // observes that argument without opening a session or running a model.
+  run(`
+    ${slice('turnModelSelection')}
+    const ${names.childRuntimeClass}=class {
+      constructor(_id, {modelSelection}) { this.modelSelection=modelSelection; }
+    };
+    function constructChildModel(n, o, e) {
+      const ${names.childExecutionState}={};
+      ${slice('childModelDecision')};
+      ${slice('childRuntimeModel')}});
+      return ${names.childRuntime}.modelSelection;
+    }
+  `);
+  if (hasBuiltInModelDefault) {
+    run(`
+      ${slice('parseBuiltInInherit')}
+      const ${slice('builtInRoleNames')};
+      ${slice('defaultFlashModel')}
+      ${slice('normalizeOfficialModel')}
+      const ${slice('officialModelNames')};
+      const ${slice('codingPlanAccounts')};
+      const ${slice('flashRuleConstants')};
+      const tqe="general-purpose", fUn=()=>"";
+      ${slice('builtInExploreProfile')}
+      ${slice('normalizeBuiltInProfiles')}
+      ${slice('initialProfileReader')}
+      ${slice('runtimeRoleOutcome')}
+      function readInitialProfiles(W, options) {
+        const e={${slice('startupModelArguments')}},o={runtimeConfig:{subagents:options}};
+        const j=o.runtimeConfig?.subagents?.builtInModelSelectionOverrides??{};
+        const subagents={${slice('initialRuntimeModelConfig')}};
+        return gri(W.profiles,subagents)().activeAgents;
+      }
+      function readRefreshedProfiles(loaded, options) {
+        const ml=H7n({kind:"ready",...loaded}),e={runtimeConfig:{subagents:options}},Iu=[];
+        ${slice('refreshedProfiles')}
+      }
+    `);
+  }
 
-  const instructions = await value(`ebe({env:{HOME:home}}).resolveContextSources({workingDirectory:project+"/sub",
+  const instructions = await value(`createContextSource({env:{HOME:home}}).resolveContextSources({workingDirectory:project+"/sub",
     userInstructions:{},envInfo:{},projectContext:{},currentDate:"2026-01-01"})`);
   assert.deepEqual(instructions.diagnostics, []);
   assert.equal(instructions.userInstructions.content, 'synthetic user instructions\n\nsynthetic workspace instructions');
   assert.deepEqual(instructions.userInstructions.sources.map(entry => [entry.scope, entry.filePath]), [
     ['user', `${storage}/AGENTS.md`], ['workspace', `${project}/AGENTS.md`],
   ]);
-  assert.equal(await value('c6()'), `${storage}/cli/config.json`);
-  assert.deepEqual(await value('Hwe()'), { config: {}, diagnostics: [], path: `${storage}/cli/config.json`, loaded: false });
+  assert.equal(await value('defaultConfigPath()'), `${storage}/cli/config.json`);
+  assert.deepEqual(await value('loadFileConfig()'), { config: {}, diagnostics: [], path: `${storage}/cli/config.json`, loaded: false });
 
-  for (const [component, resolver] of [['skills', 'Vvt'], ['commands', 'Kxo']]) {
+  for (const [component, resolver] of [['skills', 'resolveSkillRoots'], ['commands', 'resolveCommandRoots']]) {
     const roots = await value(`${resolver}(project,{homeDirectory:home})`);
     assert.deepEqual(roots.map(({ path, scope, source }) => [path, scope, source]), [
       [`${home}/.zcode/${component}`, 'user', 'zcode'], [`${home}/.agents/${component}`, 'user', 'agents'],
@@ -162,8 +215,8 @@ module.exports = async function verify400Discovery({ source, region, fn, include
   }
 
   const skill = await value(`(async()=>{
-    const snapshot=await rke({homeDirectory:home}).discoverSkills({workingDirectory:project});
-    const port=lpi({getSnapshot:()=>snapshot});
+    const snapshot=await createSkillAdapter({homeDirectory:home}).discoverSkills({workingDirectory:project});
+    const port=createCatalogSkillPort({getSnapshot:()=>snapshot});
     return port.loadSkill({workingDirectory:project,name:"mainframe-synthetic"});
   })()`);
   assert.equal(skill.content, skillBody);
@@ -171,18 +224,18 @@ module.exports = async function verify400Discovery({ source, region, fn, include
   assert.equal(skill.metadata.path, skillPath);
   assert.equal(skill.metadata.description, 'Synthetic method');
   assert.equal(skill.truncated, false);
-  const disabledSkills = await value('rke({homeDirectory:home,disabledPaths:[skillPath]}).discoverSkills({workingDirectory:project})');
+  const disabledSkills = await value('createSkillAdapter({homeDirectory:home,disabledPaths:[skillPath]}).discoverSkills({workingDirectory:project})');
   assert.deepEqual(disabledSkills.diagnostics, []);
   assert.deepEqual(disabledSkills.skills.map(entry => entry.path), [workspaceSkill]);
-  await assert.rejects(value('rke({homeDirectory:home,disabledPaths:[skillPath]}).loadSkill({workingDirectory:project,name:"mainframe-synthetic"})'), /Skill not found/);
+  await assert.rejects(value('createSkillAdapter({homeDirectory:home,disabledPaths:[skillPath]}).loadSkill({workingDirectory:project,name:"mainframe-synthetic"})'), /Skill not found/);
 
-  const command = await value('M4t({homeDirectory:home,workingDirectory:project,name:"mainframe-synthetic"})');
+  const command = await value('loadCustomCommand({homeDirectory:home,workingDirectory:project,name:"mainframe-synthetic"})');
   assert.equal(command.content, commandBody);
   assert.equal(command.metadata.path, commandPath);
   assert.equal(command.metadata.argumentHint, 'task');
   assert.deepEqual(command.metadata.skills, ['mainframe-synthetic']);
   const args = { homeDirectory: home, workingDirectory: project };
-  const resolveCommand = input => value(`COi(${JSON.stringify(input)},${JSON.stringify(args)})`);
+  const resolveCommand = input => value(`resolveSlashCommand(${JSON.stringify(input)},${JSON.stringify(args)})`);
   const expectedPrompt = [
     'Run custom command /mainframe-synthetic.', 'Command source: user/zcode.',
     'Required skills: `mainframe-synthetic`.', 'Before following the command body, call the Skill tool for `mainframe-synthetic`.',
@@ -197,16 +250,16 @@ module.exports = async function verify400Discovery({ source, region, fn, include
     'Run custom command /workspace-workflow.\nCommand source: project/agents.\n\nWorkspace command body');
 
   const role = await value(`(async()=>{
-    const outcome=await NOi({storageRoot:storage,workingDirectory:project});
+    const outcome=await loadRoleProfiles({storageRoot:storage,workingDirectory:project});
     const profile=outcome.profiles.find(p=>p.path===rolePath);
-    const allowedTools=y8n(profile,{});
+    const allowedTools=resolveRoleTools(profile,{});
     const config={toolDisallowlist:["Blocked"],toolAllowlist:["mcp__tools__get"]};
     const runtime={config,getTools:()=>["Read","Edit","Write","Skill","Agent","Task","Blocked","ExitPlanMode"].map(name=>({name}))};
-    const filters={explicit:Kfc.call(runtime,{allowedTools,disallowedTools:profile.disallowedTools},[]),
-      wildcard:Kfc.call(runtime,{allowedTools:["*"],disallowedTools:profile.disallowedTools},["mcp__tools__get","mcp__tools__other"])};
-    const selection=xsi({profileSelection:profile.modelSelection,parentSelection:{providerId:"parent",modelId:"parent"}});
+    const filters={explicit:resolveChildTools.call(runtime,{allowedTools,disallowedTools:profile.disallowedTools},[]),
+      wildcard:resolveChildTools.call(runtime,{allowedTools:["*"],disallowedTools:profile.disallowedTools},["mcp__tools__get","mcp__tools__other"])};
+    const selection=resolveChildModel({profileSelection:profile.modelSelection,parentSelection:{providerId:"parent",modelId:"parent"}});
     files.set(storage+"/v2/agents-state.json",JSON.stringify({disabledAgentIds:["user:user:synthetic-reader"]}));
-    const disabled=await NOi({storageRoot:storage,workingDirectory:project});
+    const disabled=await loadRoleProfiles({storageRoot:storage,workingDirectory:project});
     return {outcome,profile,allowedTools,filters,selection,migrations,disabled};
   })()`);
   assert.deepEqual(role.outcome.diagnostics, []);
@@ -224,17 +277,75 @@ module.exports = async function verify400Discovery({ source, region, fn, include
   assert.deepEqual(role.filters.explicit, ['Read', 'Skill', 'RespondToCoordinator']);
   assert.deepEqual(role.filters.wildcard, ['Read', 'Skill', 'mcp__tools__get', 'RespondToCoordinator']);
 
-  includes(region('function Axo(', 'async function eI('), ['Hwe(e.userConfigPath)']);
-  includes(fn('iyc', 'var api,'), ['c.skillOverrides??{}', 'R.enable===!1',
-    'k=await Vvt(e.workingDirectory,b)', 'new W3e(b).discoverSkills({workingDirectory:e.workingDirectory,roots:k})']);
-  includes(source, ['lpi(u)', 'contextSourcePort:e.contextSourcePort??ebe({env:e.env})',
-    'j=u.config.features.skill&&u.config.skills.enabled&&!e.skillPort?Zpi(',
-    'skillPort:u.config.features.skill&&u.config.skills.enabled?e.skillPort??ut:void 0',
-    'await COi(Xr,{additionalDirectories:e.additionalDirectories',
-    'await NOi({logger:h,storageRoot:L,workingDirectory:a', 'subagentProfiles:lt,storageRoot:L']);
-  includes(fn('jZo', 'function gsc('), ['allowedTools:y8n(n.profile,e)', 'disallowedTools:n.profile.disallowedTools', 'systemPrompt:n.profile.systemPrompt']);
-  const child = region('let c=T7e(n.profile),u=n.profile.injectAgentsMd', 'traceContext:n.traceContext});t.add(ut)');
-  includes(child, ['n.profile.injectAgentsMd!==!1?this.contextSourceSnapshot?.userInstructions:void 0',
-    'xsi({profileSelection:n.profile.modelSelection', 'Kfc.call(this,n,',
-    'modelSelection:kg(b)', 'subagentContext:{agentPrompt:$??"",...u?{userInstructions:u}:{}}', 'toolAllowlist:ie']);
+  await verifyChildModelSelection(value, hasBuiltInModelDefault, selection);
+  includes(slice('configSources'), fragments('configSources'));
+  includes(slice('skillCatalog'), fragments('skillCatalog'));
+  includes(source, fragments('discoveryStartup'));
+  includes(slice('runChild'), fragments('runChild'));
+  const child = slice('childProfile');
+  includes(child, fragments('childProfile'));
+  if (hasBuiltInModelDefault) {
+    includes(slice('childFactory'), fragments('builtInModelPolicy'));
+    includes(slice('appModelConfig'), fragments('appModelConfig'));
+    includes(slice('runtimeAgentDefinitions'), fragments('runtimeAgentDefinitions'));
+    includes(slice('dispatchProfileSource'), fragments('dispatchProfileSource'));
+  }
 };
+
+async function verifyChildModelSelection(value, hasBuiltInModelDefault, profileSelection) {
+  const parentSelection = { providerId: 'account:zai-individual-coding-plan', modelId: 'glm-5.4' };
+  const flash = { providerId: parentSelection.providerId, modelId: 'GLM-5.3-Flash' };
+  const defaultLookup = [{ selection: flash, options: { completeMissingReasoningLevel: true } }];
+  const parent = { result: parentSelection, calls: [] };
+  const activeTurn = { providerId: 'fixture-provider', modelId: 'active-turn', options: { reasoningLevel: 'low' } };
+  const resolve = (profileSource, roleName, options = {}) => value(`(async() => {
+    const calls=[], input=${JSON.stringify({ parentSelection, profileSource, roleName, ...options })};
+    let profile={name:input.roleName,source:"built-in",modelSelection:input.profileSelection};
+    if (input.profileSource !== "legacy") {
+      files.set(storage+"/v2/agents-state.json", JSON.stringify({
+        builtInModelInheritParent: input.inherit ? [input.roleName] : [],
+      }));
+      const loaded=await loadRoleProfiles({storageRoot:storage,workingDirectory:project});
+      const options={builtInModelSelectionOverrides:{[input.roleName]:input.profileSelection}};
+      const profiles=input.profileSource === "initial" ? readInitialProfiles(loaded, options) : readRefreshedProfiles(loaded, options).activeAgents;
+      profile=profiles.find(candidate=>candidate.name===input.roleName);
+    }
+    const result=constructChildModel.call({getSessionModelSelection:()=>input.parentSelection},
+      {sessionId:"fixture-child",profile}, {model:input.activeTurn}, {
+        resolveEffectiveModelSelection(selection, options) {
+          calls.push({selection,options});
+          return input.unavailable ? {selectionIssue:"model-not-found"} :
+            {effectiveSelection:input.providerSelection??selection};
+        },
+      });
+    return {result,calls};
+  })()`);
+  const flashWithEffort = { ...flash, options: { reasoningLevel: 'high' } };
+  const explicit = { result: profileSelection, calls: [{ selection: profileSelection }] };
+  const commonCases = [
+    ['explicit profile model', { profileSelection }, explicit],
+    ['parent inheritance', { inherit: true }, parent],
+    ['active turn model', { activeTurn }, { result: activeTurn, calls: [] }],
+  ];
+  const paths = hasBuiltInModelDefault ? {
+    profiles: [
+      ['initial', 'general-purpose'], ['initial', 'Explore'],
+      ['refreshed', 'general-purpose'], ['refreshed', 'Explore'],
+    ],
+    cases: [
+      ['default', {}, { result: flash, calls: defaultLookup }],
+      ['fallback when Flash is unavailable', { unavailable: true }, { ...parent, calls: defaultLookup }],
+      ['provider-selected configuration', { providerSelection: flashWithEffort }, { result: flashWithEffort, calls: defaultLookup }],
+      ['explicit override with inherited setting', { inherit: true, profileSelection }, explicit],
+      ...commonCases,
+    ],
+  } : {
+    profiles: [['legacy', 'general-purpose'], ['legacy', 'Explore']],
+    cases: [['default', {}, parent], ...commonCases],
+  };
+  for (const [source, role] of paths.profiles) {
+    for (const [label, options, expected] of paths.cases) {
+      assert.deepEqual(await resolve(source, role, options), expected, `${source} ${role} ${label}`);
+    }
+  }
+}

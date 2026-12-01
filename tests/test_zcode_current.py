@@ -672,7 +672,9 @@ class CurrentZCodeBundleTests(unittest.TestCase):
             bundle = Path(directory) / "zcode.cjs"
             bundle.write_text("throw new Error('fixture must never run');")
             for build, message in (("4.0.0.10871", "Unreviewed ZCode build"),
+                                   ("4.1.2.11126", "Unreviewed ZCode build"),
                                    (ZCODE_400, "Different bundle for ZCode"),
+                                   (ZCODE_412, "Different bundle for ZCode"),
                                    (CURRENT, "Different bundle for ZCode")):
                 with self.subTest(build=build):
                     result = subprocess.run(["node", str(probe), str(bundle), build],
@@ -692,6 +694,10 @@ class CurrentZCodeBundleTests(unittest.TestCase):
         result = subprocess.run([node, str(probe), str(bundle), build],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"ZCode {build} source-only hook, exact edit response, Stop cap, selection and child-boundary probes passed.",
+            result.stdout.splitlines(),
+        )
 
     @unittest.skipUnless(shutil.which("node"), "Node is needed to run the source probe")
     def test_goal_skill_probe_rejects_unknown_build_and_wrong_runtime(self):
@@ -722,6 +728,8 @@ class CurrentZCodeBundleTests(unittest.TestCase):
         result = subprocess.run([node, str(probe), str(resources), build],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(),
+                         f"ZCode {build} source-only goal pause, verification, resume and Markdown skill checks passed.")
 
 
 if __name__ == "__main__":

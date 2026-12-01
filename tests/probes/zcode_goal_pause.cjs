@@ -297,4 +297,5 @@ async function probe() {
   console.log('PASS  an applied stop can still leave the goal active after a storage failure');
 }
 
-probe().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => database.close());
+process.exitCode = 1;
+probe().finally(() => database.close()).then(() => { process.exitCode = 0; }).catch(error => console.error(error));

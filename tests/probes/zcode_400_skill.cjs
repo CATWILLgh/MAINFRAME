@@ -89,4 +89,5 @@ async function main() {
   console.log('ZCode Desktop 4.0.0.10870 discovered and loaded the skill fixture and resolved its relative Markdown reference.');
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+process.exitCode = 1;
+main().then(() => { process.exitCode = 0; }).catch(error => console.error(error));
