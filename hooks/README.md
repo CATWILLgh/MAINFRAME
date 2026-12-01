@@ -508,6 +508,7 @@ same source revision. All web subprocesses together have at most one second
 within the unchanged shared scan budget. Include upstream-supported tagged
 `css` templates in JS/TS files. Keep output in the ordinary combined advisory. A reached
 bound or unavailable scanner emits one deduplicated availability notice.
+An expired scan deadline is identified in that notice.
 Preserve relevant exclusions for composition guards, modifier shortcuts,
 post-interaction styles, intentional support fallbacks, and mutable CDN URLs.
 Return only fixed rule labels and validated source locations. Keep these

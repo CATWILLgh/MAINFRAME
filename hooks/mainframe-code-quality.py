@@ -97,6 +97,10 @@ class ScanIssue(NamedTuple):
     message: str
 
 
+class _ScanBudgetExpired(TimeoutError):
+    """The hook's own scan deadline expired."""
+
+
 class FunctionMetric(NamedTuple):
     name: str
     line: int
@@ -1348,7 +1352,7 @@ def _run_scanner(command, **options):
     if deadline is not None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise TimeoutError("code-quality scan budget exhausted")
+            raise _ScanBudgetExpired("code-quality scan budget exhausted")
         options["timeout"] = min(options["timeout"], remaining)
     return subprocess.run(command, **options)
 
@@ -2652,14 +2656,17 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float) ->
                 continue
             try:
                 if time.monotonic() >= web_deadline:
-                    raise TimeoutError("web review has no remaining edit budget")
+                    raise _ScanBudgetExpired("web review has no remaining edit budget")
                 source = _read_source(path, workspace)
                 if source is None or source.revision != scan.revision:
                     raise ValueError("web review snapshot changed after core scanning")
                 rows = _modern_web_findings(source.text, path, workspace)
                 scans[path] = scan._replace(rows=scan.rows + rows, channels=scan.channels | {_WEB_CHANNEL})
-            except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
-                issue = ScanIssue("scanner:modern-web", "Modern web review was unavailable for the edited file.")
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+                message = "Modern web review was unavailable for the edited file"
+                if isinstance(error, (_ScanBudgetExpired, subprocess.TimeoutExpired)):
+                    message += " because the scan time budget expired"
+                issue = ScanIssue("scanner:modern-web", message + ".")
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
     finally:
         _SCAN_DEADLINE.reset(token)

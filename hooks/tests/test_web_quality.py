@@ -295,7 +295,8 @@ class WebQualityTests(unittest.TestCase):
             mock.patch.object(QUALITY, "_modern_web_findings", side_effect=consume_web_budget),
             mock.patch.object(QUALITY, "_python_findings", side_effect=scan_python),
         ):
-            QUALITY.capture_before("web", self.workspace, "budget", paths, state_root=self.state)
+            before = QUALITY.capture_before("web", self.workspace, "budget", paths, state_root=self.state)
+            self.assertIn("the scan time budget expired", before.advisory or "")
             self.assertEqual(calls[0], "security")
             calls.clear()
             worker.write_text("eval(value)\n")
@@ -404,6 +405,33 @@ class WebQualityTests(unittest.TestCase):
             with self.subTest(raw=raw), mock.patch.object(QUALITY, "_run_scanner", side_effect=self.scanner_output(raw)):
                 with self.assertRaises(ValueError):
                     QUALITY._modern_web_findings(INVALID, self.workspace / "form.css", self.workspace)
+
+    def test_post_edit_explains_web_timeout_without_exposing_scanner_details(self):
+        cases = (
+            ("scanner-timeout", subprocess.TimeoutExpired("private scanner details", 1),
+             "Modern web review was unavailable for the edited file because the scan time budget expired."),
+            ("filesystem-timeout", TimeoutError("private scanner details"),
+             "Modern web review was unavailable for the edited file."),
+            ("scanner-error", RuntimeError("private scanner details"),
+             "Modern web review was unavailable for the edited file."),
+        )
+        for name, error, message in cases:
+            with self.subTest(name=name):
+                self.state = Path(self.temporary.name) / name
+                path = self.workspace / (name + ".css")
+                with (
+                    mock.patch.object(QUALITY.shutil, "which", return_value="/synthetic/modern-web-guidance"),
+                    mock.patch.object(QUALITY, "_run_scanner", side_effect=error),
+                ):
+                    self.assertEqual(self.capture(name, path), QUALITY.QualityResult())
+                    path.write_text(INVALID)
+                    result = self.after(name)
+                    self.assertIn(message, result.advisory or "")
+                    self.assertNotIn("private scanner details", result.advisory or "")
+                    self.assertIsNone(result.block_reason)
+                    self.assertEqual(self.after(name), QUALITY.QualityResult())
+                    self.assertEqual(self.capture("repeat", path), QUALITY.QualityResult())
+                    self.assertEqual(self.after("repeat"), QUALITY.QualityResult())
 
     def test_findings_must_belong_to_the_addressed_snapshot(self):
         finding = {"file": "source.css", "line": 1}
