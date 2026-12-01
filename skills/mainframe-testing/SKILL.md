@@ -39,7 +39,7 @@ Read only the reference for the current decision. Reuse guidance still in contex
 | Red/green/refactor, regression design, or an inherited implementation | [Behavior and TDD](references/tdd.md) |
 | Local scope, fixtures, a runaway check, PostgreSQL identity, or an unavailable dependency | [Local test boundary](references/local.md) |
 | Analyzer selection, installation, reuse, or hook execution | [Small tool profiles](references/tooling.md) |
-| Required CI checks, triggers, cost, caching, failures, or evidence ownership | [CI contract](references/ci.md) |
+| Decide whether to start, follow, or retry CI, or change its required checks, triggers, cost, or caching | [CI contract](references/ci.md) |
 | GitHub workflow authoring or troubleshooting | [GitHub Actions](references/github.md) |
 | GitLab pipeline authoring or troubleshooting | [GitLab CI](references/gitlab.md) |
 

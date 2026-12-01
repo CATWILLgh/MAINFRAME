@@ -126,10 +126,11 @@
   verification map. Reconcile relevant entries within scope. Delegates get the
   test boundary and report observed checks. The primary agent verifies the
   integrated result and required CI coverage.
-- Use the testing skill's GitHub Actions or GitLab CI guidance for pipeline
-  changes or diagnosis. Preserve required coverage while reducing duplicate
-  runs and setup. Use `mainframe-test-audit` for an assigned or evidenced
-  assessment of an existing test system, keeping an audit-only role read-only.
+- Use `mainframe-testing` for CI decisions and its platform guidance for
+  pipeline changes or diagnosis. Before triggering CI, check for a run covering
+  the required revision and event. Start only the work still needed.
+  Use `mainframe-test-audit` for an assigned or evidenced assessment of an
+  existing test system, keeping an audit-only role read-only.
 - Reuse project analyzers and add one only for a concrete gap. Keep hooks
   bounded and installation-free. SonarQube or similar platforms require an
   explicit user request and agreed scope, infrastructure, cost, and maintenance.
