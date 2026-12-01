@@ -1,5 +1,13 @@
 # Third-party material
 
+## Native selection executable
+
+The native hook release includes `native-hooks-licenses.zip` beside its four
+executables. It contains the MAINFRAME license, upstream notices from the exact
+locked Cargo packages, Rust standard library notices, and the Linux musl notice.
+Keep that archive with the binaries when redistributing them.
+[Release and verification guide](docs/installation/native-hook-releases.md)
+
 ## Modern Web Guidance
 
 The frontend method was informed by

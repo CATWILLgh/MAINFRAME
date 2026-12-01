@@ -810,6 +810,13 @@ repeat suppression, not universal relevance or every command/profile variant.
 
 ## Explicit subagent selection
 
+On the supported full Desktop mappings, a pinned MAINFRAME Release can
+accelerate selection through the native CLI. The ordinary update preserves
+existing Python command registrations. Use `--native-selection` with a
+Desktop `plan` to inspect an intentional migration and with `apply` to
+perform it. Recheck trust for the new command and verify the binding on the
+selected Desktop. See the [release and recovery guide](../native-hook-releases.md).
+
 On 2026-10-23, Desktop's live app-server reported **0.163.0-alpha.11**.
 The current thread's creation metadata still reported 0.159.0-alpha.12.1;
 that historical field is not authoritative after an app upgrade. A supplied

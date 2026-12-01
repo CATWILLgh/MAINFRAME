@@ -178,6 +178,10 @@ using disposable fixtures are authorized; inspect an unknown command's side
 effects before running it. Fix failures caused by the change and rerun affected checks without
 requesting approval at each step.
 
+For the Rust selection hook and its installer, compare the executable with
+the installed Python bridge and exercise the registered command in a disposable
+profile. Follow the [native release and verification guide](docs/installation/native-hook-releases.md).
+
 Validate changed skills with an appropriate skill validator. Review their
 triggers and realistic decision boundaries; use an independent behavioral probe
 only when complexity or risk justifies it. Run a harmless representative probe
