@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { DatabaseSync } = require('node:sqlite');
+const { readHostSource } = require('./zcode_desktop_source.cjs');
 
 const resources = process.argv[2] || '/Applications/ZCode.app/Contents/Resources';
 
@@ -14,26 +15,7 @@ function pinned(bytes, hash) {
   return bytes.toString('utf8');
 }
 
-function hostMember() {
-  const fd = fs.openSync(path.join(resources, 'app.asar'), 'r');
-  function read(position, size) {
-    const bytes = Buffer.alloc(size);
-    assert.equal(fs.readSync(fd, bytes, 0, size, position), size);
-    return bytes;
-  }
-  try {
-    const header = read(0, 16);
-    const size = header.readUInt32LE(12);
-    assert.ok(size < 16 * 1024 * 1024);
-    const entry = JSON.parse(read(16, size)).files.out.files.host.files['index.js'];
-    assert.ok(entry.size < 4 * 1024 * 1024);
-    return read(8 + header.readUInt32LE(4) + Number(entry.offset), entry.size);
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-const hostSource = pinned(hostMember(), '1786210866423edbedabd8a1961411b59dafd0a832d3cd2b7f9f934e0ea86c81');
+const hostSource = pinned(readHostSource(resources), '1786210866423edbedabd8a1961411b59dafd0a832d3cd2b7f9f934e0ea86c81');
 const runtimeSource = pinned(fs.readFileSync(path.join(resources, 'glm', 'zcode.cjs')),
   '0de95ddd65d7712a3beeccc8ee6de53ea0ce96338eb427e52b2717ba2f3afe19');
 

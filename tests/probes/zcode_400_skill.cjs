@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { assertSkillContent } = require('./zcode_desktop_source.cjs');
 
 const bundle = process.argv[2] || '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs';
 const packageDir = process.argv[3] || path.join(__dirname, '../../skills/mainframe-project-harness');
@@ -81,20 +82,10 @@ async function main() {
     const disabled=await rke({homeDirectory:home,disabledPaths:[entryPath]}).discoverSkills({workingDirectory:project});
     return JSON.stringify({discovery,visible,filesRead,resolved,body,disabled});
   })()`));
-  const { discovery, visible, filesRead, resolved, body, disabled } = result;
-  assert.deepEqual(discovery.diagnostics, []);
-  assert.equal(discovery.totalDiscovered, 1);
-  assert.equal(discovery.skills[0].name, skill);
-  assert.equal(discovery.skills[0].scope, 'user');
-  assert.equal(discovery.skills[0].path, entryPath);
-  assert.equal(discovery.skills[0].description, entry.match(/^description: (.+)$/m)[1]);
-  assert.ok(visible.includes(entry.split(/^---$/m)[2].trim()));
-  assert.ok(visible.includes('Base directory for this skill: ' + directory));
-  assert.ok(!visible.includes('[Skill content truncated]'));
-  assert.deepEqual([...new Set(filesRead)], [entryPath]);
+  const { filesRead, resolved, body } = result;
+  assertSkillContent(result, { entry, skill, directory, entryPath, filesRead });
   assert.equal(resolved, referencePath);
   assert.equal(body, reference);
-  assert.deepEqual(disabled.skills, []);
   console.log('ZCode Desktop 4.0.0.10870 discovered and loaded the skill fixture and resolved its relative Markdown reference.');
 }
 

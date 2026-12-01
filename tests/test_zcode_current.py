@@ -23,6 +23,7 @@ from installer.runtime import runtime_bin
 ROOT = Path(__file__).resolve().parents[1]
 CURRENT = "3.18.2.10443"
 ZCODE_400 = "4.0.0.10870"
+ZCODE_412 = "4.1.2.11125"
 PROJECT_HARNESS = "mainframe-project-harness"
 FALLOW = "mainframe-fallow-quality"
 
@@ -689,6 +690,36 @@ class CurrentZCodeBundleTests(unittest.TestCase):
             build = plistlib.load(plist)["CFBundleVersion"]
         probe = Path(__file__).with_name("probes") / "zcode_current_contract.cjs"
         result = subprocess.run([node, str(probe), str(bundle), build],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is needed to run the source probe")
+    def test_goal_skill_probe_rejects_unknown_build_and_wrong_runtime(self):
+        probe = Path(__file__).with_name("probes") / "zcode_412_goal_skill.cjs"
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "glm/zcode.cjs"
+            bundle.parent.mkdir()
+            bundle.write_text("throw new Error('fixture must never run');")
+            for build, message in (("4.1.2.11126", "Unreviewed goal and skill contract"),
+                                   (ZCODE_412, "Different ZCode 4.1.2.11125 runtime")):
+                with self.subTest(build=build):
+                    result = subprocess.run(["node", str(probe), directory, build],
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+
+    def test_installed_412_goal_and_skill_source_contract(self):
+        contents = Path("/Applications/ZCode.app/Contents")
+        resources = contents / "Resources"
+        node = shutil.which("node")
+        if not (resources / "glm/zcode.cjs").is_file() or not node:
+            self.skipTest("Current macOS ZCode bundle and Node are needed for this source-only probe")
+        with (contents / "Info.plist").open("rb") as plist:
+            build = plistlib.load(plist)["CFBundleVersion"]
+        if build != ZCODE_412:
+            self.skipTest(f"The separate goal and skill probe applies to ZCode {ZCODE_412}")
+        probe = Path(__file__).with_name("probes") / "zcode_412_goal_skill.cjs"
+        result = subprocess.run([node, str(probe), str(resources), build],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
 

@@ -1,5 +1,24 @@
 # ZCode bundled runtime hook evidence
 
+## Desktop 4.1.2.11125 goal verification and skill reader
+
+The [source probe](../../../tests/probes/zcode_412_goal_skill.cjs) checks the
+packaged runtime and Desktop host member against their reviewed hashes. With
+fixture ports it exercises repeated negative verdicts followed by success,
+deferral for ongoing background work, rejection of a stale execution ID,
+pause and resumption of the same goal. An accepted stop can still leave the
+goal active if the status write fails. The skill fixture discovers the
+project-harness Markdown, reads it, resolves its guidance link and honors its
+disabled path.
+
+```sh
+node tests/probes/zcode_412_goal_skill.cjs /Applications/ZCode.app/Contents/Resources 4.1.2.11125
+```
+
+The host authorization and transport in this check are simulated. Live
+permission, UI delivery and model choice require their own evidence. See the
+[installer mapping](../zcode-installer.md) for supported delivery routes.
+
 ## Desktop 4.0.0.10870 public contract
 
 On 2026-11-30 the installed macOS app reported build `4.0.0.10870`.
