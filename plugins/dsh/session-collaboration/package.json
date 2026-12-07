@@ -1,6 +1,6 @@
 {
   "name": "@mainframe/session-collaboration",
-  "version": "0.5.1",
+  "version": "0.5.3",
   "description": "Compact cross-project session coordination and native lifecycle management for DSH",
   "type": "module",
   "license": "MIT",

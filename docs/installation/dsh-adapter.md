@@ -214,6 +214,7 @@ native manager for profile installation, enable/disable, removal, and rollback.
 | Vault encrypted persistence and recovery | Package-cwd `node --test core/core.test.mjs backend.test.mjs recovery.test.mjs recovery-host.test.mjs host.test.mjs` | Isolated synthetic files only; legacy refusal, no real user data |
 | Native package activation and rendering | Current DSH profile/connected GUI | Observe separately; a registered slot is not a screenshot |
 
-The existing Python unittest CI discovers adapter/build contract tests. Native
+The GitHub `validate` job runs the adapter/build contracts and the Session
+Collaboration Node suite. Native
 DSH GUI acceptance and packed Node persistence/recovery execution require separate
 observed evidence; do not infer them from a successful archive build.

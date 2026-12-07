@@ -53,6 +53,10 @@ jobs:
       - name: Validate repository structure
         run: python3 -m unittest discover -s tests -p 'test_*.py'
 
+      - name: Verify ordinary DSH sessions and collaboration waits
+        working-directory: plugins/dsh/session-collaboration
+        run: node --test *.test.js
+
       - name: Test hooks
         run: |
           rustfmt --version

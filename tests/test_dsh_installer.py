@@ -29,7 +29,7 @@ class DSHTests(unittest.TestCase):
             path = package / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('{}' if relative.endswith('.json') else 'synthetic source')
-        manifest = {'name': '@mainframe/session-collaboration', 'version': '0.5.1',
+        manifest = {'name': '@mainframe/session-collaboration', 'version': '0.5.3',
                     'dsh': {'bundle': {'patch': './cordis.patch.yml'}}, 'files': runtime}
         (package / 'package.json').write_text(json.dumps(manifest))
         return source, package, manifest
@@ -50,7 +50,7 @@ class DSHTests(unittest.TestCase):
             home = root / 'never-created-profile'
             bundle, _, _ = DSH(root, home)._bundle('session-collaboration', source)
             self.assertEqual(bundle['package'], '@mainframe/session-collaboration')
-            self.assertEqual(bundle['version'], '0.5.1')
+            self.assertEqual(bundle['version'], '0.5.3')
             self.assertEqual(bundle['requirements'], [])
             self.assertIsNone(bundle['install_target'])
             self.assertIsNone(bundle['handoff']['target'])

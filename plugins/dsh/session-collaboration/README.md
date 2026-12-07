@@ -1,6 +1,6 @@
 # Session collaboration
 
-MAINFRAME plugin **0.5.1**, pinned to DSH **0.2.2-rc.1**. One parameterized native tool coordinates ordinary conversations across projects, creates independent sessions, selects session-local models, and archives/unarchives sessions. No subagent spawning, global model-default changes, goal activation, forced stop or permission bypass.
+MAINFRAME plugin **0.5.3**, pinned to DSH **0.2.2-rc.1**. One parameterized native tool coordinates ordinary conversations across projects, creates independent sessions, selects session-local models, and archives/unarchives sessions. No subagent spawning, global model-default changes, goal activation, forced stop or permission bypass.
 
 ## One tool, progressive actions
 
