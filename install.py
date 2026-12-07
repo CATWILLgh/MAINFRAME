@@ -75,12 +75,20 @@ def main(argv=None):
     parser.add_argument("--instructions-reviewed", action="store_true", help="The invoking agent has checked the existing and canonical instruction semantics")
     parser.add_argument("--hook", help="One maintained hook for enable/disable; default is all hooks for the selected product")
     parser.add_argument("--skill", help="Deliver only this exact canonical skill into an existing Desktop installation")
+    parser.add_argument("--rebind-credential-index", action="store_true",
+                        help="Repair a stale ZCode catalog reference using this checkout's existing ignored index only")
     parser.add_argument("--todo", action="store_true", help="Deliver only the project idea command and its addressed guard into an existing Codex or ZCode Desktop installation")
     parser.add_argument("--dev-servers", action="store_true", help="Deliver or uninstall only the local development server hook")
     parser.add_argument("--dev-servers-binary", type=Path, help="Absolute path to a trusted local mainframe-hooks build")
     parser.add_argument("--dev-servers-sha256", help="Expected SHA-256 of that local executable")
     parser.add_argument("--output", type=Path, help="DSH package output directory outside the checkout; must not exist")
     args = parser.parse_args(argv)
+    if args.rebind_credential_index and (
+        args.product != "zcode" or args.surface != "desktop" or args.action not in ("plan", "apply", "verify")
+        or args.skill is not None or args.todo or args.dev_servers or args.hook or args.instructions_reviewed
+        or args.adopt_existing or args.native or args.native_selection
+    ):
+        parser.error("--rebind-credential-index requires a standalone ZCode Desktop plan, apply or verify")
     if args.dev_servers:
         if (args.product not in ("codex", "zcode") or args.surface != "desktop"
                 or args.action not in ("plan", "apply", "verify", "uninstall")
@@ -286,6 +294,9 @@ def control_dev_servers(args, adapter):
 
 def scoped_delivery(args, adapter):
     def plan():
+        if args.rebind_credential_index:
+            from installer.zcode_catalog import plan_catalog_rebind
+            return plan_catalog_rebind(adapter)
         if args.dev_servers:
             from installer.dev_servers import plan_dev_servers
             return plan_dev_servers(adapter, args.product, args.dev_servers_binary, args.dev_servers_sha256,
@@ -347,7 +358,7 @@ def zcode_main(args, root, parser):
                      ZCODE_FULL_MAPPING_RUNTIMES | ZCODE_CONTENT_UPDATE_RUNTIMES | ZCODE_SKILL_DELIVERY_RUNTIMES)
         supported = (zcode_supports_single_skill(version, args.skill)
                      if args.skill is not None else version in permitted)
-        if not args.dev_servers and not supported:
+        if not args.dev_servers and not args.rebind_credential_index and not supported:
             raise Conflict(f"Revalidate the maintained ZCode mapping for this operation on build {version}. "
                            "Check the version-specific scoped routes in the ZCode installation guide.")
     from installer.zcode import HOOK_NAMES as ZCODE_HOOK_NAMES
@@ -355,8 +366,9 @@ def zcode_main(args, root, parser):
     if args.hook and args.hook not in (*ZCODE_HOOK_NAMES, DEV_SERVERS) and not disabling_legacy_reminder:
         parser.error("Unknown maintained ZCode hook")
     adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing,
-                    require_credential_index=not (args.dev_servers or args.hook == DEV_SERVERS))
-    if args.dev_servers:
+                    require_credential_index=not (args.rebind_credential_index or args.dev_servers
+                                                  or args.hook == DEV_SERVERS or args.action == "recover"))
+    if args.dev_servers or args.rebind_credential_index:
         return scoped_delivery(args, adapter)
     if args.hook == DEV_SERVERS:
         return control_dev_servers(args, adapter)

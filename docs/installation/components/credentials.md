@@ -52,6 +52,22 @@ directory broadly. Never migrate a suspected value. Remove only a positively
 identified obsolete index owned by this same product after the merged index and
 helper are verified.
 
+If ZCode already uses this checkout for code and its previously retained index
+is missing, the operator can explicitly bind it to this checkout’s existing
+ignored catalog. From the repository root run:
+
+```sh
+python3 -B install.py zcode plan --surface desktop --rebind-credential-index --details
+python3 -B install.py zcode apply --surface desktop --rebind-credential-index
+python3 -B install.py zcode verify --surface desktop --rebind-credential-index
+```
+
+The plan identifies the installed skill, ownership receipt and any existing
+adaptation state that needs a fresh skill check. The catalog stays in place.
+A still-present old catalog or a user edit to the installed skill requires
+reconciliation. Verification checks the file binding. Refresh Skills in ZCode
+Settings and open a fresh session to load it.
+
 ## Verify
 
 Run these credential lifecycle checks during adapter development or explicitly

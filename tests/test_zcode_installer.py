@@ -83,6 +83,67 @@ class ZCodeInstallationTests(unittest.TestCase):
         self.assertEqual(repeated.index, index)
         self.assertEqual(repeated.plan()[1]["changes"], [])
 
+    def test_explicit_rebind_recovers_missing_index_without_touching_catalog_or_other_content(self):
+        self.apply()
+        old = self.adapter.index
+        relocated = self.source.with_name("relocated")
+        shutil.copytree(self.source, relocated)
+        moved = ZCode(relocated, self.home, version="3.11.2.6792")
+        changes, _ = moved.plan(instructions_reviewed=True)
+        transact(changes, moved.journal, moved.allowed)
+        target = relocated / "shared/credentials/credentials-index.md"
+        target.write_text("# Existing local catalog\n")
+        command = [sys.executable, "-B", "install.py", "zcode"]
+        options = ["--surface", "desktop", "--runtime-version", "3.11.2.6792",
+                   "--home", str(self.home), "--rebind-credential-index", "--details"]
+
+        def invoke(action):
+            return subprocess.run(command + [action] + options, cwd=relocated,
+                                  text=True, capture_output=True, timeout=15)
+
+        self.assertIn("still exists", invoke("apply").stderr)
+        old.unlink()
+        before = moved.receipt_path.read_bytes()
+        skill = moved.skills / "mainframe-secrets/SKILL.md"
+        prior = skill.read_bytes()
+        skill.write_bytes(prior + b"\nuser edit\n")
+        self.assertIn("edited", invoke("apply").stderr)
+        self.assertEqual(moved.receipt_path.read_bytes(), before)
+        skill.write_bytes(prior)
+        target.unlink()
+        self.assertIn("existing catalog", invoke("apply").stderr)
+        target.write_text("# Existing local catalog\n")
+        result = invoke("plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        paths = {Path(c["path"]) for c in json.loads(result.stdout)["changes"]}
+        self.assertTrue({skill, moved.receipt_path} <= paths <= {skill, moved.receipt_path, moved.state_path})
+        self.assertEqual(moved.receipt_path.read_bytes(), before)
+        from installer import core
+        from installer.zcode_catalog import plan_catalog_rebind
+        atomic_write = core.atomic_write
+        def interrupt_after_skill(path, *args):
+            if path == moved.receipt_path:
+                raise KeyboardInterrupt
+            return atomic_write(path, *args)
+        changes, _ = plan_catalog_rebind(moved)
+        with patch.object(core, "atomic_write", side_effect=interrupt_after_skill), self.assertRaises(KeyboardInterrupt):
+            transact(changes, moved.journal, moved.allowed)
+        recovered = subprocess.run(command + ["recover", "--home", str(self.home)], cwd=relocated,
+                                   text=True, capture_output=True, timeout=15)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertEqual(skill.read_bytes(), prior)
+        result = invoke("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(skill.read_bytes(), prior.replace(str(old).encode(), str(target).encode()))
+        self.assertEqual(target.read_text(), "# Existing local catalog\n")
+        self.assertFalse(old.exists())
+        adapter = ZCode(relocated, self.home, version="3.11.2.6792")
+        self.assertEqual(adapter.index, target)
+        self.assertFalse(adapter.receipt()["files"][str(target)]["owned"])
+        self.assertNotIn(str(old), adapter.receipt()["files"])
+        self.assertTrue(json.loads(invoke("verify").stdout)["scoped_update_matches"])
+        self.assertEqual(json.loads(invoke("apply").stdout)["changes"], [])
+
     def test_uninstall_preserves_shared_helper_updated_by_another_consumer(self):
         self.apply()
         helper = self.home / ".local/bin/mainframe-secret"
