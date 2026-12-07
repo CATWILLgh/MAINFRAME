@@ -234,6 +234,22 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
         result = self.check("git commit --include base.txt -m update")
         self.assertIsNotNone(result.block_reason)
 
+    def test_include_replaces_staged_copy_when_worktree_matches_head(self) -> None:
+        nested = self.root / "package"
+        nested.mkdir()
+        selected = nested / "service.txt"
+        selected.write_text("original\n", encoding="utf-8")
+        self.git("add", "package/service.txt")
+        self.git("commit", "-qm", "base package")
+        selected.write_text(_token() + "\n", encoding="utf-8")
+        (self.root / "base.txt").write_text("ordinary staged update\n", encoding="utf-8")
+        self.git("add", "base.txt", "package/service.txt")
+        selected.write_text("original\n", encoding="utf-8")
+        result = self.check("git commit --include -m update -- service.txt", nested)
+        self.git("-C", "package", "commit", "--include", "-qm", "update", "--", "service.txt")
+        self.assertEqual(self.git("show", "HEAD:package/service.txt").stdout, b"original\n")
+        self.assertEqual(result, DETECTOR.CheckResult())
+
     def test_only_ignores_unrelated_staged_secret(self) -> None:
         (self.root / "staged.txt").write_text(f"TOKEN={_token()}\n", encoding="utf-8")
         self.git("add", "staged.txt")
@@ -308,6 +324,16 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
                 self.assertIn("github_pat in staged.env:1", result.block_reason or "")
                 self.assertIsNone(result.advisory)
                 self.assertNotIn(token, result.block_reason or "")
+
+    def test_final_file_option_selects_the_effective_message_source(self) -> None:
+        message = self.root / "second.txt"
+        message.write_text("selected message\n", encoding="utf-8")
+        self.assertEqual(self.check("git commit --allow-empty -F missing.txt -F second.txt"),
+                         DETECTOR.CheckResult())
+        self.git("commit", "--allow-empty", "-F", "missing.txt", "-F", "second.txt")
+        self.assertEqual(self.git("log", "-1", "--format=%s").stdout, b"selected message\n")
+        result = self.check("git commit --allow-empty -F missing.txt -F -")
+        self.assertIn("stdin_commit_metadata", result.advisory or "")
 
     def test_stdin_message_preserves_worktree_selection(self) -> None:
         (self.root / "base.txt").write_text(f"TOKEN={_token()}\n", encoding="utf-8")

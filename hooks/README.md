@@ -258,8 +258,11 @@ values, pre-existing values, and unchanged renames do not create a finding.
 Partial staging remains isolated from unrelated dirty worktree content.
 Interpret selected paths in the commit's working directory and report findings
 using repository-relative names, including when invoked from a subdirectory.
+With `--include`, selected working files replace their staged copies even when
+their content matches HEAD. Other staged paths retain their index content.
 Preserve option-value boundaries: `-mupdate` supplies a message, `-Fmessage.txt`
 supplies a metadata file, and `-amupdate` additionally selects auto-staging.
+When `-F` or `--file` is repeated, inspect the final message source.
 Letters inside an attached value must never change the prospective commit scope.
 When the message comes from standard input, continue inspecting independently
 available paths and metadata. Emit unavailable-message context when the command
@@ -281,6 +284,10 @@ and line when available. The adapter must allow the original action when Git is
 unavailable, a timeout occurs, input is malformed, or a supported boundary
 cannot be established; deliver the canonical advisory when the product has a
 documented non-blocking context channel.
+
+Run `python3 -B -m unittest discover -s hooks/tests -p test_commit_secrets.py`
+to check prospective findings against disposable Git repositories, including
+partial staging, nested pathspecs and repeated message options.
 
 ## Adapt `mainframe-code-quality`
 

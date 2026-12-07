@@ -306,8 +306,7 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
     dry_run = False
     pathspecs: list[str] = []
     inline_metadata: list[tuple[str, str]] = []
-    file_metadata: list[tuple[str, str]] = []
-    stdin_message = False
+    message_file: str | None = None
     value_options = {
         "-m",
         "--message",
@@ -372,9 +371,7 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
                 label = "message" if option in {"-m", "--message"} else option.lstrip("-")
                 inline_metadata.append((label, value))
             elif option in {"-F", "--file"}:
-                stdin_message = value == "-"
-                if not stdin_message:
-                    file_metadata.append(("commit-message-file", value))
+                message_file = value
             index += 1
             continue
         if token.startswith("-"):
@@ -402,8 +399,8 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
         mode=mode,
         pathspecs=tuple(pathspecs),
         inline_metadata=tuple(inline_metadata),
-        file_metadata=tuple(file_metadata),
-        stdin_message=stdin_message,
+        file_metadata=(("commit-message-file", message_file),) if message_file not in {None, "-"} else (),
+        stdin_message=message_file == "-",
     )
 
 
@@ -762,6 +759,11 @@ def _scan_invocation(invocation: CommitInvocation) -> list[tuple[str, str, int |
         for change in _changes(root, base, cached=True):
             if change.new_path is not None:
                 planned[change.new_path] = (change, "index")
+        # A selected path restored to HEAD is absent from the worktree diff.
+        # Its old staged version is superseded even in that case.
+        if planned:
+            for change in _changes(invocation.cwd, base, cached=True, pathspecs=invocation.pathspecs):
+                planned.pop(change.new_path, None)
         for change in _changes(invocation.cwd, base, cached=False, pathspecs=invocation.pathspecs):
             if change.new_path is not None:
                 planned[change.new_path] = (change, "worktree")
