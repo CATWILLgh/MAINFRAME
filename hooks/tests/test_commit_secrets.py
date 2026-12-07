@@ -234,12 +234,54 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
         result = self.check("git commit --include base.txt -m update")
         self.assertIsNotNone(result.block_reason)
 
+    def test_include_replaces_staged_copy_when_worktree_matches_head(self) -> None:
+        nested = self.root / "package"
+        nested.mkdir()
+        selected = nested / "service.txt"
+        selected.write_text("original\n", encoding="utf-8")
+        self.git("add", "package/service.txt")
+        self.git("commit", "-qm", "base package")
+        selected.write_text(_token() + "\n", encoding="utf-8")
+        (self.root / "base.txt").write_text("ordinary staged update\n", encoding="utf-8")
+        self.git("add", "base.txt", "package/service.txt")
+        selected.write_text("original\n", encoding="utf-8")
+        result = self.check("git commit --include -m update -- service.txt", nested)
+        self.git("-C", "package", "commit", "--include", "-qm", "update", "--", "service.txt")
+        self.assertEqual(self.git("show", "HEAD:package/service.txt").stdout, b"original\n")
+        self.assertEqual(result, DETECTOR.CheckResult())
+
     def test_only_ignores_unrelated_staged_secret(self) -> None:
         (self.root / "staged.txt").write_text(f"TOKEN={_token()}\n", encoding="utf-8")
         self.git("add", "staged.txt")
         (self.root / "base.txt").write_text("changed\n", encoding="utf-8")
         result = self.check("git commit --only base.txt -m update")
         self.assertEqual(result, DETECTOR.CheckResult())
+
+    def test_nested_commit_selects_paths_from_the_invocation_directory(self) -> None:
+        nested = self.root / "nested"
+        nested.mkdir()
+        for path in (self.root / "report.txt", nested / "report.txt"):
+            path.write_text("ordinary content\n", encoding="utf-8")
+        self.git("add", "report.txt", "nested/report.txt")
+        self.git("commit", "-qm", "add ordinary fixtures")
+        (self.root / "report.txt").write_text(_token() + "\n", encoding="utf-8")
+        (nested / "report.txt").write_text("ordinary change\n", encoding="utf-8")
+        self.git("config", "diff.relative", "true")
+
+        for flag in ("--only", "--include"):
+            with self.subTest(flag=flag):
+                self.assertEqual(self.check(f"git commit -m update {flag} -- report.txt", nested),
+                                 DETECTOR.CheckResult())
+        for selection in ("--only -- ../report.txt", "--all"):
+            with self.subTest(selection=selection):
+                result = self.check(f"git commit -m update {selection}", nested)
+                self.assertIn("in report.txt:1", result.block_reason or "")
+
+        (nested / "report.txt").write_text(_token() + "\n", encoding="utf-8")
+        self.git("add", "report.txt")
+        result = self.check("git commit -m update --include -- report.txt", nested)
+        self.assertIn("in nested/report.txt:1", result.block_reason or "")
+        self.assertIn("in report.txt:1", result.block_reason or "")
 
     def test_literal_metadata_is_checked(self) -> None:
         token = _token()
@@ -266,6 +308,108 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
         self.assertIsNone(result.advisory)
         self.assertIn("github_pat in .env:1", result.block_reason or "")
         self.assertNotIn(token, result.block_reason or "")
+
+    def test_stdin_message_preserves_staged_content_inspection(self) -> None:
+        token = _token()
+        (self.root / "staged.env").write_text(f"TOKEN={token}\n", encoding="utf-8")
+        self.git("add", "staged.env")
+        for command in (
+            "git commit -q -F -",
+            "git commit -qF-",
+            "git commit --file=-",
+            "printf 'fixture message' | git commit --file -",
+        ):
+            with self.subTest(command=command):
+                result = self.check(command)
+                self.assertIn("github_pat in staged.env:1", result.block_reason or "")
+                self.assertIsNone(result.advisory)
+                self.assertNotIn(token, result.block_reason or "")
+
+    def test_final_file_option_selects_the_effective_message_source(self) -> None:
+        message = self.root / "second.txt"
+        message.write_text("selected message\n", encoding="utf-8")
+        self.assertEqual(self.check("git commit --allow-empty -F missing.txt -F second.txt"),
+                         DETECTOR.CheckResult())
+        self.git("commit", "--allow-empty", "-F", "missing.txt", "-F", "second.txt")
+        self.assertEqual(self.git("log", "-1", "--format=%s").stdout, b"selected message\n")
+        result = self.check("git commit --allow-empty -F missing.txt -F -")
+        self.assertIn("stdin_commit_metadata", result.advisory or "")
+
+    def test_stdin_message_preserves_worktree_selection(self) -> None:
+        (self.root / "base.txt").write_text(f"TOKEN={_token()}\n", encoding="utf-8")
+        for command in (
+            "git commit -aF-",
+            "git commit --file - --only -- base.txt",
+            "git commit --include base.txt --file=-",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("github_pat in base.txt:1", self.check(command).block_reason or "")
+
+    def test_stdin_message_preserves_independent_metadata_inspection(self) -> None:
+        token = _token()
+        command = f"git commit --file=- --trailer='Review: {token}'"
+        for check in (self.check, DETECTOR.check_context_free_metadata):
+            with self.subTest(check=check.__name__):
+                result = check(command)
+                self.assertIn("github_pat in trailer", result.block_reason or "")
+                self.assertIsNone(result.advisory)
+                self.assertNotIn(token, result.block_reason or "")
+
+    def test_stdin_message_warns_only_where_precommit_coverage_is_incomplete(self) -> None:
+        (self.root / "base.txt").write_text(f"TOKEN={_token()}\n", encoding="utf-8")
+        result = self.check("printf 'fixture message' | git commit --file=-")
+        self.assertIsNone(result.block_reason)
+        self.assertIn("stdin_commit_metadata", result.advisory or "")
+        self.assertIn("commit message", result.advisory or "")
+        self.assertEqual(self.check("git commit --dry-run --file=-"), DETECTOR.CheckResult())
+        self.assertEqual(
+            DETECTOR.check_context_free_metadata("git commit --file=-"), DETECTOR.CheckResult()
+        )
+
+    def test_unreadable_message_file_advises_preparing_commit_separately(self) -> None:
+        staged_path = self.root / "staged.txt"
+        message_path = self.root / "pending-message.txt"
+        marker = b"staged fixture marker\n"
+        staged_path.write_bytes(marker)
+        self.git("add", "staged.txt")
+        staged_path.write_bytes(b"ready staged content\n")
+        standalone = "git commit -F pending-message.txt"
+        combined = (
+            "git add staged.txt && cat >pending-message.txt <<'MESSAGE'\n"
+            "ordinary fixture message\nMESSAGE\n" + standalone
+        )
+
+        def scan_fixture_marker(_old: bytes, new: bytes) -> list[DETECTOR.SecretOccurrence]:
+            if new == marker:
+                return [DETECTOR.SecretOccurrence("fixture marker", marker, 1)]
+            return []
+
+        with mock.patch.object(DETECTOR, "_introduced", side_effect=scan_fixture_marker):
+            pending = self.check(combined)
+            self.assertIsNone(pending.block_reason)
+            advice = pending.advisory or ""
+            self.assertIn("metadata_file_read_failed", advice)
+            self.assertIn("Make the commit message file readable", advice)
+            self.assertIn("any staging the chosen commit requires", advice)
+            self.assertIn("invoke the commit separately", advice)
+            path_only = self.check("git commit --only -F pending-message.txt -- staged.txt")
+            self.assertIsNone(path_only.block_reason)
+            self.assertEqual(path_only.advisory, advice)
+            self.assertNotIn(message_path.name, advice)
+            self.assertNotIn("ordinary fixture message", advice)
+            self.assertNotIn(marker.decode().strip(), advice)
+            self.assertFalse(message_path.exists())
+            self.assertEqual(self.git("show", ":staged.txt").stdout, marker)
+
+            self.git("add", "staged.txt")
+            message_path.write_text("ordinary fixture message\n", encoding="utf-8")
+            self.assertEqual(self.check(standalone), DETECTOR.CheckResult())
+
+            staged_path.write_bytes(marker)
+            self.git("add", "staged.txt")
+            finding = self.check(standalone)
+            self.assertIn("fixture marker in staged.txt:1", finding.block_reason or "")
+            self.assertIsNone(finding.advisory)
 
     def test_existing_secret_and_unchanged_rename_do_not_create_a_new_finding(self) -> None:
         token = _token()
@@ -324,6 +468,16 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
         for command in commands:
             with self.subTest(command=command):
                 self.assertIsNotNone(self.check(command, parent).block_reason)
+
+    def test_quoted_control_text_is_commit_message_data(self) -> None:
+        for literal in ("';'", '";"', r"\;", "'<<'"):
+            with self.subTest(literal=literal):
+                invocations = DETECTOR.parse_commit_invocations(f"git commit -m {literal}", str(self.root))
+                self.assertEqual(len(invocations), 1)
+                self.assertEqual(self.check(f"git commit -m {literal}"), DETECTOR.CheckResult())
+        self.assertEqual(DETECTOR.parse_commit_invocations(
+            "printf %s ';' git commit -m example", str(self.root),
+        ), [])
 
     def test_unrelated_pipelines_do_not_make_a_literal_cd_uninspectable(self) -> None:
         token = _token()

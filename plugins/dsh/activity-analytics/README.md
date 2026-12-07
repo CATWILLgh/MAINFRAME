@@ -1,8 +1,9 @@
-# Activity Analytics 1.3.5
+# Activity Analytics 1.3.7
 
-Compatibility is intentionally pinned to DSH `0.2.2-rc.1`, the runtime whose
-contracts were inspected. Source tests do not establish other-version or live
-installed compatibility.
+The package targets DSH `0.2.2-rc.1` and `0.2.3-alpha.2`. On the alpha
+Host, its private UI requires Electron Desktop authentication. The disposable
+Desktop Host verified bootstrap success and separate-owner rejection.
+[Desktop Host qualification](../../../docs/installation/dsh-adapter.md#desktop-host-qualification)
 
 Profile-wide DSH Analytics sidebar page for user-active time and summed agent
 working time. Local-only; no chat scan, input text, keystrokes, page names, or

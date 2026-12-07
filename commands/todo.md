@@ -4,6 +4,8 @@ Run only on explicit user invocation. Accept the user's text following the comma
 as the idea or requested update. If no text was supplied, ask what to record;
 do not convert unrelated conversation, operating instructions or the command's
 own setup into a task. Recording an idea does not authorize its implementation.
+When the idea is to investigate a symptom, record the question for later.
+Start diagnosis only when the user also requests it.
 
 ## Resolve and preserve the receiving project
 
@@ -31,6 +33,7 @@ Choose the group from the user's expressed intent:
 | `## Отложено` | Retained for later, with no current commitment to work on it |
 | `## Отказались` | The user decided against it; explain the actual reason in the note |
 
+Distinguish a date for doing the work from a date for reconsidering the idea.
 If the intended meaning or group cannot be inferred without guessing, ask the
 smallest useful clarification before writing that record. Missing implementation
 detail alone need not prevent capture: label consequential unknowns explicitly.

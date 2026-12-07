@@ -1,10 +1,16 @@
 # Install MAINFRAME into ZCode Desktop
 
+Full updates on **4.1.2.11125** preserve an installed dev-server advisory,
+including its native callback toggle and disable marker. To add it to an
+existing installation, follow the [native hook delivery procedure](native-hook-releases.md#dev-server-advisory).
+
 Use this maintained route when the installation request is running in ZCode
 Desktop from this MAINFRAME checkout. The original inspected mapping targets macOS
 ZCode build **3.11.2.6792**. Full Desktop delivery is also supported on
-**3.14.4.7912**, **3.17.1.9553**, **3.18.0.10300**, and **3.18.2.10443** after inspection of their
-shipped native contracts. The reviewed 3.17.1 and 3.18 mappings include immediate Fallow advice from exact native
+**3.14.4.7912**, **3.17.1.9553**, **3.18.0.10300**, **3.18.2.10443** and
+**4.1.2.11125**. The [4.1.2 evidence](native/zcode-evidence.md#desktop-41211125-public-contract)
+covers the shipped hook, discovery and subagent contracts. The reviewed 3.17.1,
+3.18 and 4.1.2 mappings include immediate Fallow advice from exact native
 Write/Edit responses. New conversation acceptance remains separate. The older **3.14.3.7762** route permits bounded
 skill updates and the exact validated pre-shell transport consolidation in an
 existing same-source installation; other native-hook changes, roles, commands,
@@ -19,15 +25,28 @@ modules. Unknown builds need a separately scoped compatibility check.
 
 ## Deliver one skill
 
-Use this route on the inspected full-mapping builds and Desktop **3.17.2.9661**
-with an existing same-source installation and matching receipt and adaptation
-state. The new build was inspected for the private skill reader only. See the
-[bundled reader evidence](native/zcode-evidence.md#desktop-31729661-private-skill-reader).
+Skill-only delivery requires an existing same-source installation with a
+matching receipt and adaptation state. The inspected full-mapping builds and
+Desktop **3.17.2.9661** admit individual approved skills. See the
+[3.17.2 reader evidence](native/zcode-evidence.md#desktop-31729661-private-skill-reader).
 
 ```sh
 python3 -B install.py zcode plan --surface desktop --skill mainframe-openspec
 python3 -B install.py zcode apply --surface desktop --skill mainframe-openspec
 python3 -B install.py zcode verify --surface desktop --skill mainframe-openspec
+```
+
+Desktop **4.0.0.10870** admits the project harness skill alone. Its blocked-goal
+guidance uses the existing skill reader and native session controls. Delivery
+adds or updates non-executable Markdown in that package and reconciles its
+receipt and adaptation records. A missing matching state stops delivery before
+any write.
+[4.0 reader evidence](native/zcode-evidence.md#desktop-40010870-project-harness-skill-reader)
+
+```sh
+python3 -B install.py zcode plan --surface desktop --skill mainframe-project-harness
+python3 -B install.py zcode apply --surface desktop --skill mainframe-project-harness
+python3 -B install.py zcode verify --surface desktop --skill mainframe-project-harness
 ```
 
 The route reconciles the selected package under `~/.zcode/skills/` and its
@@ -98,10 +117,10 @@ permission to merge compatible instructions. A conflicting user change requires
 its exact decision; it does not authorize broad cleanup.
 
 `--zcode-app` selects an explicitly located macOS application. `--zcode-home`
-selects the actual target configuration root. `--home` and an explicit
-`--runtime-version` support isolated development fixtures; fixture results never
-establish native loading. A supplied live runtime cannot override a contradictory
-application build. No option launches a CLI agent.
+selects the actual target configuration root. Isolated development fixtures
+can simulate a build with `--home` and `--runtime-version`. Selecting an app
+or targeting the user's default home or resolved ZCode profile requires the
+plist build to match. Fixture results establish simulated delivery.
 
 ## Existing manual GLM installation
 
@@ -173,7 +192,7 @@ continuation. The useful mainframe-code-quality core is installed and reported a
 retained partial binding, but it is not the full canonical contract. Do not
 silently change timing or force advice through a completion block.
 
-On **3.17.1.9553**, **3.18.0.10300** and **3.18.2.10443**, `mainframe-fallow-quality` has a retained partial
+On **3.17.1.9553**, **3.18.0.10300**, **3.18.2.10443** and **4.1.2.11125**, `mainframe-fallow-quality` has a retained partial
 binding: an immediate `PostToolUse` advisory for attributed TS/JS `Write|Edit`
 results. Native responses supply the original content and actual replacement;
 the bridge compares the addressed postimage and builds its diff in memory.
@@ -226,7 +245,7 @@ python3 -B install.py zcode uninstall
 python3 -B install.py zcode recover
 ```
 
-Use `--hook NAME` with an identity from the inventory's `hooks` group for an individual hook.
+Use `--hook NAME` with an individual hook identity supported by the adapter.
 Disable markers are checked by the cached inline launcher; they do not depend
 on a native configuration reload. Uninstall disables first and waits for the
 bounded maintained callbacks before retiring implementation. It preserves
@@ -238,12 +257,16 @@ No lifecycle command runs a native acceptance campaign.
 
 ## Skill reminders
 
-The installer delivers the shared positive-only reminder method and this
-product's [native binding](../../hooks/skill-reminder-routing.md#native-bindings).
-An already considered skill stays quiet; reminders neither block nor continue
-a model. Existing disable choices are preserved. Start a fresh Desktop
-conversation after updating registrations; file convergence does not establish
-native receipt or skill application.
+ZCode reports the automatic reminder as unsupported because callbacks lack
+the effective skill policy. Skills are still delivered for native discovery.
+Full delivery removes owned reminder registrations and files. The updated
+bridge keeps cached reminder callbacks silent and retains the Bash guards.
+
+Bounded delivery on `3.14.3.7762` and `3.14.5.7961` cannot retire registrations
+and support files. If those artifacts are still installed, full reconciliation
+requires a reviewed full-mapping build. The existing
+`install.py zcode disable --hook mainframe-skill-reminder` control can silence
+the older reminder on its own while keeping the Bash guards active.
 
 Native role settings (`color`, `model`, `thoughtLevel`, `injectAgentsMd`) remain
 per-installation choices. Receipts separately hash the managed role core, so a

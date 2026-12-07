@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -23,10 +24,19 @@ class CredentialInstallerTests(unittest.TestCase):
         self.home.mkdir()
         self.scratch = self.root / "scratch"
         self.scratch.mkdir()
+        git = shutil.which("git")
+        self.assertIsNotNone(git, "Git is required for installer tests")
+        if sys.platform == "darwin" and git == "/usr/bin/git":
+            git = subprocess.check_output(
+                ["/usr/bin/xcrun", "--find", "git"], text=True, timeout=10,
+            ).strip()
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "git").symlink_to(Path(git).resolve())
         self.environment = {
             "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.home / ".config"),
-            "PATH": "/usr/bin:/bin",
+            "PATH": os.pathsep.join((str(tools), "/usr/bin", "/bin")),
             "TMPDIR": str(self.scratch),
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
@@ -74,6 +84,23 @@ class CredentialInstallerTests(unittest.TestCase):
         self.assertFalse((self.repository / ".git").exists())
         self.assertEqual(list(self.scratch.iterdir()), [])
 
+    def test_fresh_install_preserves_unrelated_legacy_command(self):
+        (self.repository / ".gitignore").write_text(
+            "/shared/credentials/credentials-index.md\n", encoding="utf-8",
+        )
+        directory = self.home / ".local" / "bin"
+        directory.mkdir(parents=True)
+        legacy = directory / "secret"
+        legacy.write_text("unrelated command\n", encoding="utf-8")
+        helper = directory / "mainframe-secret"
+
+        for arguments in (("--dry-run",), ()):
+            with self.subTest(arguments=arguments):
+                result = self.install(*arguments)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(legacy.read_text(encoding="utf-8"), "unrelated command\n")
+                self.assertEqual(helper.is_file(), not arguments)
+
     def test_archive_preflight_ignores_user_git_template_exclusions(self):
         template = self.root / "git-template"
         (template / "info").mkdir(parents=True)
@@ -105,6 +132,39 @@ class CredentialInstallerTests(unittest.TestCase):
         self.assertFalse(legacy.exists())
         current = self.home / ".local/bin/mainframe-secret"
         self.assertEqual(current.read_bytes(), (SOURCE / "mainframe-secret").read_bytes())
+
+    def test_recognized_helper_at_current_path_is_replaced_on_or_off_path(self):
+        (self.repository / ".gitignore").write_text(
+            "/shared/credentials/credentials-index.md\n", encoding="utf-8",
+        )
+        current = self.home / ".local/bin/mainframe-secret"
+        current.parent.mkdir(parents=True)
+        legacy = current.with_name("secret")
+        previous = (
+            "#!/bin/sh\n"
+            "# Personal file-based secret command for macOS and Linux.\n"
+            'SECRETS_FILE="$SECRETS_DIR/secrets.env"\n'
+            "exit 2\n"
+        )
+        initial_path = self.environment["PATH"]
+        for on_path in (True, False):
+            with self.subTest(on_path=on_path):
+                current.write_text(previous, encoding="utf-8")
+                current.chmod(0o755)
+                legacy.write_text(previous, encoding="utf-8")
+                self.environment["PATH"] = os.pathsep.join((str(current.parent), initial_path)) if on_path else initial_path
+
+                dry_run = self.install("--dry-run")
+                self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
+                self.assertIn("would update legacy MAINFRAME command", dry_run.stdout)
+                self.assertIn("would remove legacy MAINFRAME command", dry_run.stdout)
+                self.assertEqual(current.read_text(), previous)
+                self.assertTrue(legacy.is_file())
+
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(current.read_bytes(), (SOURCE / "mainframe-secret").read_bytes())
+                self.assertFalse(legacy.exists())
 
 
 if __name__ == "__main__":

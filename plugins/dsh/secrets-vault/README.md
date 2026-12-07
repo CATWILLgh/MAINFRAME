@@ -14,13 +14,19 @@ One Host owns the store for its lifetime, including when locked. A canonical-pat
 
 The core is portable Node.js code, but POSIX permissions and directory fsync are currently tested on macOS. Windows filesystem durability/ACL behavior is not certified. Agent SSH operations still require local OpenSSH/Unix sockets; clipboard import still uses macOS `pbpaste`. Portable storage does not imply cross-platform support for every adapter operation.
 
-## Upgrade to 2.0.7
+## Upgrade to 2.0.9
+
+The package targets DSH `0.2.2-rc.1` and `0.2.3-alpha.2`. On the alpha
+Host the private UI requires Electron Desktop authentication. Both the UI
+and tool reported status on a disposable empty Vault. A separate owner peer
+received HTTP 403. The modal retains the window-drag exclusion shipped in
+2.0.8. [Desktop Host qualification](../../../docs/installation/dsh-adapter.md#desktop-host-qualification)
+
+### Changes introduced in 2.0.7
 
 Tool discovery now supports metadata-only `query`, `offset` and `limit` (1–100, default 100), returning `total` and `nextOffset` (`null` at the end). The catalog is bounded to 4096 records. Pages sort by updated descending, then id ascending; offsets describe the current catalog, not a snapshot. Changes may shift pages: restart at zero after a mutation. Per-record actions no longer clone the full catalog. One closed-schema tool retains eight actions; malformed or action-inapplicable fields now return static diagnostics instead of being silently ignored.
 
 Queued cancellations are checked at admission and dequeue; clipboard import checks again before reading and saving. An initiated durable save is always awaited. Preparation attribution comes only from the trusted executing agent. Disposed/stale UI generations cannot retain a late recovery key. Owned teardown retries one transient EIO/EINTR/EBUSY release failure inside the original disposer; persistent failures propagate without deleting another owner's markers.
-
-The DSH compatibility constraint is exactly `0.2.2-rc.1`, grounded in inspected runtime contracts and source/VM tests; neither older nor future runtime compatibility is claimed. This is not installed-profile or GUI acceptance.
 
 ### Historical 2.0.6 lifecycle repair
 

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from installer import zcode_hook
 from installer.core import Conflict, digest, encode_json, transact
 from installer.shared import inventory
 from installer.zcode import ZCode, command_body, hook_registration
@@ -78,6 +79,11 @@ class TodoZCodeTests(unittest.TestCase):
         return changes, report
 
     def test_narrow_delivery_preserves_unrelated_state_and_converges(self):
+        reminder = "mainframe-skill-reminder"
+        self.state["components"]["hooks"][reminder] = {
+            "source": "hooks/mainframe-skill-reminder.py", "delivery": "installed", "verification": "passed",
+        }
+        self.adapter.state_path.write_bytes(encode_json(self.state))
         changes, report = self.apply()
         destinations = {self.adapter.commands / "todo.md", self.adapter.hooks / "detectors/mainframe-todo-limits.py",
                         self.bridge, self.adapter.config, self.adapter.state_path, self.adapter.receipt_path}
@@ -98,6 +104,8 @@ class TodoZCodeTests(unittest.TestCase):
         self.assertEqual(state["user"], self.state["user"])
         self.assertEqual(state["components"]["hooks"]["old"], self.state["components"]["hooks"]["old"])
         self.assertEqual(state["components"]["hooks"][TODO]["verification"], "pending")
+        self.assertEqual(state["components"]["hooks"][reminder]["delivery"], "unsupported")
+        self.assertNotIn("verification", state["components"]["hooks"][reminder])
         self.assertEqual(self.plan()[0], [])
         self.assertIn("Primary", report["hook_scope"])
 
@@ -169,6 +177,21 @@ class TodoZCodeTests(unittest.TestCase):
         self.assertEqual(self.run_callback(payload).stdout, b"")
         self.bridge.unlink()
         self.assertEqual(self.run_callback(payload).stdout, b"")
+
+    def test_unrelated_write_skips_git_and_detector_but_nested_note_is_checked(self):
+        payload = {"tool_name": "Write", "cwd": str(self.home),
+                   "tool_input": {"file_path": "idea.md", "content": "bad note"}}
+        with patch.object(zcode_hook, "_load_detector") as load, patch.object(zcode_hook, "_project_root") as root:
+            load.return_value.check_write.return_value = "bad note"
+            self.assertIsNone(zcode_hook._todo_dispatch(payload, "PreToolUse"))
+            load.assert_not_called()
+            root.assert_not_called()
+            notes = self.home / ".docs/todos"
+            notes.mkdir(parents=True)
+            payload["cwd"] = str(notes)
+            result = zcode_hook._todo_dispatch(payload, "PreToolUse")
+            self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
+            self.assertEqual(load.return_value.check_write.call_args.args[1], str(notes / "idea.md"))
 
     def test_invalid_native_payload_stays_neutral(self):
         self.apply()

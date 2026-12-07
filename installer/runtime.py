@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -41,6 +42,7 @@ TOOL_SPECS = {
 CODE_QUALITY_TOOLS = ("ruff", "oxlint", "semgrep", "yamllint", "shellcheck", "actionlint", "kube-linter", "squawk", "modern-web-guidance")
 FALLOW_TOOLS = ("fallow",)
 WEB_COMPILER_VERSION = "5.57.3"
+WEB_CSS_PARSER_VERSION = "0.1.11"
 OPENSPEC_TOOLS = ("openspec",)
 OPENSPEC_PACKAGE = "@fission-ai/openspec"
 OPENSPEC_VERSION = "1.16.1"
@@ -81,15 +83,19 @@ _RELEASE_PLATFORMS = (
 _MAX_NATIVE_BYTES = 64_000_000
 
 
-def _native_release(name: str) -> tuple[str, str, str, str | None, str]:
-    _, repo, version = TOOL_SPECS[name]
-    system = platform.system().lower()
+def _release_platform() -> tuple[str, str]:
     machine = platform.machine().lower()
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+    return platform.system().lower(), arch
+
+
+def _native_release(name: str) -> tuple[str, str, str, str | None, str]:
+    _, repo, version = TOOL_SPECS[name]
+    system, arch = _release_platform()
     try:
         index = _RELEASE_PLATFORMS.index((system, arch))
     except ValueError as error:
-        raise Conflict(f"No pinned {name} release for {system}/{machine}.") from error
+        raise Conflict(f"No pinned {name} release for {system}/{arch}.") from error
     if name == "shellcheck":
         archive_arch = "x86_64" if arch == "amd64" else "aarch64"
         asset = f"shellcheck-v{version}.{system}.{archive_arch}.tar.xz"
@@ -117,6 +123,44 @@ def _download_release(repo: str, tag: str, asset: str) -> bytes:
         }:
             raise ValueError("unexpected release host")
         return response.read(_MAX_NATIVE_BYTES + 1)
+
+
+def hook_release_pin(source: Path) -> tuple[str, str, str] | None:
+    raw = regular_bytes(source / "installer/native-hooks-release.json")
+    if raw is None:
+        return None
+    document = json.loads(raw)
+    if not isinstance(document, dict):
+        raise Conflict("Invalid MAINFRAME hook release pin.")
+    hashes = document.get("sha256")
+    version = document.get("version")
+    if (not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+            or not isinstance(hashes, dict) or set(hashes) != {"-".join(p) for p in _RELEASE_PLATFORMS}
+            or not all(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h) for h in hashes.values())):
+        raise Conflict("Invalid MAINFRAME hook release pin.")
+    target = "-".join(_release_platform())
+    return (version, target, hashes[target]) if target in hashes else None
+
+
+def download_hook_release(version: str, target: str, checksum: str) -> bytes | None:
+    try:
+        data = _download_release("CATWILLgh/MAINFRAME", f"mainframe-hooks-v{version}",
+                                 f"mainframe-hooks-{target}")
+    except (OSError, HTTPException):
+        return None  # The existing Python transport also handles every selection.
+    if not 0 < len(data) <= _MAX_NATIVE_BYTES or digest(data) != checksum:
+        raise Conflict("MAINFRAME hook release checksum did not match the repository pin.")
+    with tempfile.TemporaryDirectory(prefix="mainframe-hooks-probe-") as directory:
+        executable = Path(directory) / "mainframe-hooks"
+        atomic_write(executable, data, 0o700)
+        try:
+            result = subprocess.run([executable, "--version"], capture_output=True,
+                                    stdin=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise Conflict("Pinned MAINFRAME hook release could not run on this platform.") from error
+    if result.returncode or result.stdout.strip() != f"mainframe-hooks {version}".encode():
+        raise Conflict("Pinned MAINFRAME hook release failed its version probe.")
+    return data
 
 
 def _managed_release(root: Path, name: str) -> Path:
@@ -378,7 +422,8 @@ def _run(command: list[str], *, timeout: int, env: dict[str, str] | None = None,
         raise Conflict("MAINFRAME runtime dependency installation failed; no hook files were changed.")
 
 
-def _npm_install(command: list[str], environment: dict[str, str], *, cwd: Path | None = None) -> None:
+def _npm_install(command: list[str], environment: dict[str, str], *, cwd: Path | None = None,
+                 timeout: int = 900) -> None:
     with tempfile.TemporaryDirectory(prefix="mainframe-npm-cache-") as directory:
         logs = str(Path(directory) / "_logs")
         scratch = Path(directory) / "tmp"
@@ -389,7 +434,7 @@ def _npm_install(command: list[str], environment: dict[str, str], *, cwd: Path |
             "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch),
         }
         _run([*command, "--cache", directory, "--logs-dir", logs],
-             timeout=900, env=environment, cwd=cwd)
+             timeout=timeout, env=environment, cwd=cwd)
 
 
 def _runtime_directory(path: Path, root: Path) -> None:
@@ -446,7 +491,26 @@ def _managed_python(root: Path, names: list[str]) -> dict[str, Path]:
         raise
 
 
-def _managed_node(root: Path, names: list[str]) -> dict[str, Path]:
+def _managed_web_css_ready(generation: Path) -> bool:
+    package = generation / "node_modules/cssomnom"
+    try:
+        manifest = json.loads((package / "package.json").read_text())
+        return (manifest["name"] == "cssomnom" and manifest["version"] == WEB_CSS_PARSER_VERSION
+                and (package / "dist/index.js").is_file())
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _needs_web_css_upgrade(root: Path, required: tuple[str, ...]) -> bool:
+    name = "modern-web-guidance"
+    if name not in required:
+        return False
+    row = _tool_rows(_manifest(root)).get(name)
+    generation = _owned_generation(root, name, row)
+    return bool(generation and row.get("version") == TOOL_SPECS[name][2] and not _managed_web_css_ready(generation))
+
+
+def _managed_node(root: Path, names: list[str], *, optional_refresh: bool = False) -> dict[str, Path]:
     npm = shutil.which("npm")
     if not npm:
         raise Conflict("npm is required to install active MAINFRAME Node.js analyzers.")
@@ -459,10 +523,15 @@ def _managed_node(root: Path, names: list[str]) -> dict[str, Path]:
     packages = [f"{TOOL_SPECS[name][1]}@{TOOL_SPECS[name][2]}" for name in names]
     if "modern-web-guidance" in names:
         packages.append(f"svelte@{WEB_COMPILER_VERSION}")
+    network_options = ["--fetch-retries=0"] if optional_refresh else []
     environment = {**os.environ, "NO_UPDATE_NOTIFIER": "1", "NPM_CONFIG_UPDATE_NOTIFIER": "false"}
     try:
+        if "modern-web-guidance" in names:
+            (target / "package.json").write_bytes(encode_json({
+                "private": True, "optionalDependencies": {"cssomnom": WEB_CSS_PARSER_VERSION},
+            }))
         _npm_install([npm, "install", "--prefix", str(target), "--no-audit", "--no-fund",
-                      "--save-exact", *packages], environment)
+                      "--save-exact", *network_options, *packages], environment, timeout=20 if optional_refresh else 900)
         executables = {name: (target / "node_modules/.bin" / name).resolve() for name in names}
         for name, executable in executables.items():
             if not executable.is_relative_to(target):
@@ -471,6 +540,8 @@ def _managed_node(root: Path, names: list[str]) -> dict[str, Path]:
                 raise Conflict(f"MAINFRAME runtime dependency {name} failed its version probe.")
             if name == "modern-web-guidance" and _web_parser_modules(executable)[2] != WEB_COMPILER_VERSION:
                 raise Conflict("The prepared Svelte parser failed its version probe.")
+        if optional_refresh and not _managed_web_css_ready(target):
+            raise Conflict("The optional CSS parser is unavailable in the new generation.")
         return executables
     except BaseException:
         _discard_generation(target, root)
@@ -825,15 +896,20 @@ def ensure(home: Path, required: tuple[str, ...]) -> dict:
                 after_restore=cleanup)
         _reconcile_retirements(root)
         current = status(home, required)
-        if current["ready"]:
-            return current
         if "openspec" in current["missing"]:
             _ensure_openspec(root, shim, journal, openspec_paths)
+        prepared_web = False
         if any(name in TOOL_SPECS for name in current["missing"]):
-            _ensure_analyzers(root, home, required)
+            prepared_web = _ensure_analyzers(root, home, required)
+        refresh_css = _needs_web_css_upgrade(root, required)
+        if current["ready"] and not refresh_css:
+            return current
+        optional_failure = refresh_css and (prepared_web or not _ensure_analyzers(root, home, required, refresh_web_css=True))
     result = status(home, required)
     if not result["ready"]:
         raise Conflict("MAINFRAME runtime dependencies did not converge; no hook files were changed.")
+    if optional_failure:
+        result["web_css"] = "Optional parser preparation unavailable; using the original scanner."
     return result
 
 
@@ -877,16 +953,22 @@ def _analyzer_snapshot(name: str, shim: Path, row: object):
     return snapshot
 
 
-def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...]) -> None:
+def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...], *, refresh_web_css: bool = False) -> bool:
+    """Reconcile the requested analyzers and return whether a new web generation was activated."""
     manifest_path = root / "installation.json"
     manifest_snapshot = observed(manifest_path)
     manifest = _manifest(root)
     existing = _tool_rows(manifest)
-    wanted = sorted(set(TOOL_SPECS).intersection(set(existing).union(required)))
+    wanted = ["modern-web-guidance"] if refresh_web_css else sorted(set(TOOL_SPECS).intersection(set(existing).union(required)))
     snapshots = {name: _analyzer_snapshot(name, runtime_bin(home) / name, existing.get(name))
                  for name in wanted}
-    candidates, missing = _candidates(root, home, wanted, existing)
+    if refresh_web_css:
+        candidates, missing = {}, {"node": wanted, "python": [], "release": []}
+    else:
+        candidates, missing = _candidates(root, home, wanted, existing)
     if missing["node"] and not shutil.which("npm"):
+        if refresh_web_css:
+            return False
         raise Conflict("npm is required to install active MAINFRAME Node.js analyzers; no hook files were changed.")
     staged = {}
     journal = root / ".analyzers-recovery.json"
@@ -896,7 +978,15 @@ def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...]) -> None
         if missing["python"]:
             staged.update(_managed_python(root, missing["python"]))
         if missing["node"]:
-            staged.update(_managed_node(root, missing["node"]))
+            if refresh_web_css:
+                # Only optional acquisition may fail back to the verified old
+                # generation. Activation and recovery errors still propagate.
+                try:
+                    staged.update(_managed_node(root, missing["node"], optional_refresh=True))
+                except Conflict:
+                    return False
+            else:
+                staged.update(_managed_node(root, missing["node"]))
         for name, executable in staged.items():
             version = _analyzer_release(name, executable)
             if version != TOOL_SPECS[name][2]:
@@ -924,3 +1014,4 @@ def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...]) -> None
             _cleanup_stages(root, abandoned, _tool_rows(_manifest(root)))
         raise
     _reconcile_retirements(root)
+    return "modern-web-guidance" in staged

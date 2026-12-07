@@ -1,6 +1,6 @@
 ---
 name: mainframe-project-harness
-description: Audit project agent configuration or repair broken skill discovery, conflicting instructions, hooks, permissions, or tool policies.
+description: Audit project agent configuration or repair broken skill discovery, conflicting instructions, hooks, permissions, or tool policies. Diagnose goal checks that repeat on an unchanged blocker.
 ---
 
 # Maintain the project harness
@@ -9,6 +9,10 @@ Start with the configuration implicated by the request or observed fault. Use
 current native tool contracts and established project evidence; consult official
 documentation when discovery, precedence, permissions, or reload behavior is
 uncertain or version-sensitive. Reuse current evidence already available.
+
+When ZCode Desktop keeps verifying the same blocked goal, use the
+[goal controls](references/zcode-goals.md) to distinguish a resumable pause
+from another verification attempt.
 
 ## Establish the effective harness
 
@@ -27,7 +31,29 @@ and inspect the relevant bodies, including:
 
 Reconstruct the actual chain from the global baseline through the project root to relevant subtrees. Distinguish always-loaded instructions from components loaded only when selected or invoked. Identify which source wins, where each rule applies, and which material is not discoverable.
 
+When an instruction names a missing tool, compare the instruction the session
+received with the tools it can discover or invoke under its active grants.
+Trace each to its owner. An empty lookup alone cannot identify a disabled
+setting or justify asking the user to change permissions.
+
 Treat archives, backups, Trash, fixtures, caches, dependencies, and vendor trees as inactive unless documented discovery rules actually include them.
+
+## Diagnose an affected hook event
+
+When a hook is missing, appears twice, or has an unexpected effect, identify
+the affected event, workspace, and product surface. Use the host's effective
+hook diagnostics when available. For each relevant callback, identify its
+source and owner, event, matcher, enabled and trust state, handler, and timeout.
+Check which declarations are loaded and how precedence, merging, or
+deduplication affects dispatch.
+
+Distinguish declarations, effective registrations, and observed executions for
+the same event occurrence. Where execution is observed, check the handler's
+result and which output or effect the host actually applied. If runtime evidence
+is missing, report the limits of static findings. Use a targeted, harmless probe
+only within existing authority and only when the callbacks it could trigger are
+known and safe to run. Route any authorized correction to the owning project
+configuration or the canonical source that generates it.
 
 ## Surface conflicts proactively
 

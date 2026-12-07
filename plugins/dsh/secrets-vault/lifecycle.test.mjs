@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
+import {hasAuthenticationService, isPrivateUiPeer} from './private-ui.js';
 import {ownedEffects} from './test-effects.mjs';
 
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
@@ -12,7 +13,7 @@ async function fixture({gate,fail,unlocked=false,disposeFailures=0}={}) {
   const source=original.slice(original.indexOf('export const inject')).replace(/export /g,'');
   const calls=[],owner=ownedEffects(),peer={};let tool,route;
   const ctx={...owner,connection:{browserPeer:peer,admit:()=>({peer}),fetch:{register:value=>{if(fail==='route')throw new Error('setup failed');route=value;return()=>calls.push('route-remove');}}},tools:{register:value=>{if(fail==='tool')throw new Error('setup failed');tool=value;return()=>calls.push('tool-remove');}},systemPrompt:{section:()=>{if(fail==='prompt')throw new Error('setup failed');return()=>{};}},agents:{get:()=>undefined}};
-  const apply=vm.runInNewContext(source+';apply',{path,process:{env:{}},Response,URL,importClipboard:async()=>{calls.push('clipboard');return {id:'synthetic'};},VaultStore:class {async status(){calls.push('status');await gate;return {exists:false,unlocked};}list(){calls.push('list');return [];}dispose(){calls.push('store-dispose');if(disposeFailures-->0)return Promise.reject(Object.assign(new Error('synthetic I/O'),{code:'EIO'}));}},RecoveryStore:class {constructor(){if(fail==='recovery')throw new Error('setup failed');}status(){return {};}}});
+  const apply=vm.runInNewContext(source+';apply',{hasAuthenticationService,isPrivateUiPeer,path,process:{env:{}},Response,URL,importClipboard:async()=>{calls.push('clipboard');return {id:'synthetic'};},VaultStore:class {async status(){calls.push('status');await gate;return {exists:false,unlocked};}list(){calls.push('list');return [];}dispose(){calls.push('store-dispose');if(disposeFailures-->0)return Promise.reject(Object.assign(new Error('synthetic I/O'),{code:'EIO'}));}},RecoveryStore:class {constructor(){if(fail==='recovery')throw new Error('setup failed');}status(){return {};}}});
   let failure;try{apply(ctx,{profileDirectory:'/synthetic-not-accessed'});}catch(error){failure=error;}
   return {owner,calls,tool,route,failure};
 }

@@ -24,22 +24,13 @@ import time
 from typing import BinaryIO
 
 
-try:
-    from . import native_skill_reminder as skill_advice
-except ImportError:
-    try:
-        import native_skill_reminder as skill_advice
-    except ImportError:
-        skill_advice = None
-
-
 ROOT = Path(__file__).resolve().parent
 PRE_SHELL_HOOKS = ("mainframe-secret-access", "mainframe-rg-short-replace", "mainframe-destructive-operations", "mainframe-commit-secrets")
 PRE_SHELL_TRANSPORT = "mainframe-pre-shell"
 PRE_EVENT_TRANSPORT = "mainframe-before-shell"
 POST_EDIT_TRANSPORT = "mainframe-post-edit"
 POST_EDIT_HOOKS = ("mainframe-code-quality", "mainframe-fallow-quality", "mainframe-commit-checkpoint")
-SUPPORTED_HOOKS = frozenset({*PRE_SHELL_HOOKS, PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT, POST_EDIT_TRANSPORT, "mainframe-code-quality", "mainframe-commit-checkpoint", "mainframe-skill-reminder", "mainframe-todo-limits", "mainframe-fallow-quality"})
+SUPPORTED_HOOKS = frozenset({*PRE_SHELL_HOOKS, PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT, POST_EDIT_TRANSPORT, "mainframe-code-quality", "mainframe-commit-checkpoint", "mainframe-todo-limits", "mainframe-fallow-quality"})
 MAX_INPUT_BYTES = 262_144
 MAX_POST_INPUT_BYTES = 4 * 1024 * 1024
 MAX_MESSAGE_CHARS = 1_600
@@ -369,7 +360,7 @@ def _todo_dispatch(data: dict, event: str) -> dict | None:
     if tool not in {"Write", "Edit"} or not isinstance(inputs, dict) or cwd is None:
         return None
     paths = _edit_paths(data, cwd)
-    if not paths:
+    if not paths or ".docs" not in Path(paths[0]).parts:
         return None
     detector = _load_detector("mainframe-todo-limits")
     if detector is None:
@@ -598,31 +589,10 @@ def _dispatch_data(name: str, state: Path, data: dict) -> dict | None:
         return _fallow_dispatch(data, state, event)
     if name == "mainframe-todo-limits":
         return _todo_dispatch(data, event)
-    if name == "mainframe-skill-reminder":
-        if skill_advice is None:
-            return None
-        if event not in {"PreToolUse", "PostToolUse"}:
-            return None
-        tool = _native_value(data, "tool_name", "toolName")
-        inputs = _native_value(data, "tool_input", "toolInput")
-        identity = _event_identity(data)
-        cwd = data.get("cwd")
-        if not identity or not isinstance(inputs, dict) or not isinstance(cwd, str):
-            return None
-        if event == "PostToolUse" and skill_advice.known_failed(_native_value(data, "tool_response", "toolResponse")):
-            return None
-        command = inputs.get("command") if tool == "Bash" else (
-            skill_advice.read_command(inputs, ("file_path", "filePath")) if tool == "Read" and event == "PostToolUse" else None)
-        if not isinstance(command, str):
-            return None
-        message = skill_advice.advise(ROOT, ROOT.parent.parent / "skills", state, cwd,
-                                      *identity, command, event)
-        return _native_output(event, "additionalContext", message) if message else None
+    if name == PRE_EVENT_TRANSPORT:
+        return _dispatch_data(PRE_SHELL_TRANSPORT, state, data)
     if name == PRE_SHELL_TRANSPORT:
         outputs = _dispatch_composite(PRE_SHELL_HOOKS, data, state)
-        return _combine_pre_shell(outputs, event) if isinstance(event, str) else None
-    if name == PRE_EVENT_TRANSPORT:
-        outputs = _dispatch_composite((PRE_SHELL_TRANSPORT, "mainframe-skill-reminder"), data, state)
         return _combine_pre_shell(outputs, event) if isinstance(event, str) else None
     if name == POST_EDIT_TRANSPORT:
         if event != "PostToolUse" or _native_value(data, "tool_name", "toolName") not in {"Write", "Edit"}:

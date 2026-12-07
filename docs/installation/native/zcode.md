@@ -1,13 +1,18 @@
 # ZCode Desktop adaptation
 
-Current Desktop delivery mapping is **3.18.2.10443**, reviewed 2026-11-17 against
-the shipped runtime and pinned extracted-function probes. The mappings for
-**3.18.0.10300** and **3.17.1.9553** remain available. See the
-[current evidence](zcode-evidence.md#desktop-318210443-hook-contract)
-and [earlier delivery review](zcode-evidence.md#desktop-31719553-full-delivery).
+The current full Desktop delivery mapping is **4.1.2.11125**. Its
+[shipped runtime checks](zcode-evidence.md#desktop-41211125-public-contract)
+cover hook dispatch, resource discovery and subagent settings. The earlier
+full mappings include [3.18.2.10443](zcode-evidence.md#desktop-318210443-hook-contract),
+3.18.0.10300 and [3.17.1.9553](zcode-evidence.md#desktop-31719553-full-delivery).
 Installed build **3.17.2.9661** has
 [selected-skill reader evidence](zcode-evidence.md#desktop-31729661-private-skill-reader)
 and a [bounded hook source probe](zcode-evidence.md#desktop-31729661-hook-contract-probe).
+Desktop **4.0.0.10870** supports a [selected update of the project harness skill](../zcode-installer.md#deliver-one-skill).
+Its [public-contract probe](zcode-evidence.md#desktop-40010870-public-contract)
+covers discovery, hooks and the child runtime.
+The [goal pause probe](zcode-evidence.md#desktop-40010870-goal-verification-and-pause)
+exercises interruption and resumption in this build.
 The historical mapping was reviewed 2026-09-08 against official documentation and the installed macOS
 application, version 3.11.2 (build 3.11.2.6792), with a bounded skill-update
 compatibility review on 2026-09-22 for 3.14.3.7762 and
@@ -110,7 +115,7 @@ must not invoke a missing executable.
 [Hook documentation](https://zcode.z.ai/en/docs/hooks)
 
 ZCode runs hooks from one source in array order. New and all-enabled mappings
-register the four Bash pre-action detectors and skill advice through one private
+register the four Bash pre-action detectors through one private
 `mainframe-before-shell` bridge. Successful-edit quality, Fallow, and checkpoint
 advice share `mainframe-post-edit`. Preserve existing split callbacks when native
 disable choices would be lost by merging them. The bridge isolates detector
@@ -126,11 +131,16 @@ separate registrations because they consume different events and state.
 | `mainframe-destructive-operations` | Capture initialized root at `SessionStart` startup, clear, resume, or fork. Combine it with the actual pre-Bash cwd. Without a root, retain context-free denials. |
 | `mainframe-commit-secrets` | Native pre-Bash cwd is the execution cwd; pass it to canonical staged-content inspection. |
 | `mainframe-code-quality` | Retain `PreToolUse` capture and matching `PostToolUse` or `PostToolUseFailure` attribution for native `Write|Edit`; use `Stop` only for a positive revalidating block. The full contract remains unsupported because advisory-only Stop output is discarded unless it requests another model turn. |
-| `mainframe-fallow-quality` | On 3.17.1.9553, 3.18.0.10300 and 3.18.2.10443, retain immediate PostToolUse advice for native Write/Edit TS/JS responses. Build an exact addressed diff in memory and verify the postimage. Full completion timing remains unsupported. |
+| `mainframe-fallow-quality` | On 3.17.1.9553, 3.18.0.10300, 3.18.2.10443 and 4.1.2.11125, retain immediate PostToolUse advice for native Write/Edit TS/JS responses. Build an exact addressed diff in memory and verify the postimage. Full completion timing remains unsupported. |
 | `mainframe-subagent-selection` | Current Agent input has no per-call model or effort. Report unsupported without a strict runtime denial. Preserve native role model/thoughtLevel presets as configuration, without claiming preventive selection enforcement. |
 | `mainframe-todo-limits` | PreToolUse Write/Edit projects addressed content or replacements through the detector. An empty old string can create or fill a blank note. Fuzzy edits and shell writes are outside the preventive binding. |
 | `mainframe-commit-checkpoint` | PostToolUse Write/Edit provides bounded non-blocking advice. |
-| `mainframe-skill-reminder` | PreToolUse Bash and PostToolUse Bash/Read provide positive-only context, preserving deduplication and disable choices. |
+| `mainframe-skill-reminder` | Unsupported. Bash and Read callbacks lack the effective skill policy, including session overrides. The maintained bridge keeps cached reminder callbacks silent. Native skill selection still follows the catalog. |
+
+Operation and read reminders both require an eligible skill. Native discovery
+resolves overrides and host-provided skill services inside the session. A hook's
+file roots or one configuration file cannot identify the effective catalog.
+[Pinned runtime evidence](zcode-evidence.md#desktop-318210443-hook-contract)
 
 This is the smallest event set that preserves the canonical timing and effect:
 
@@ -178,7 +188,7 @@ Those probes describe separately assigned adapter validation.
 
 The maintained mapping delivers four pre-shell hooks and retains the supported
 `mainframe-code-quality` edit and blocking lifecycle for the primary runtime.
-Both current mappings retain per-edit Fallow advice. The complete completion
+The current mapping also retains per-edit Fallow advice. The complete completion
 contracts and per-call subagent-selection guard remain unsupported. Ordinary
 Agent/Task children omit the hook runner, including custom Markdown roles.
 Workflow children can receive the configured runtime. Their hook delivery and

@@ -2,7 +2,7 @@
 
 ## Establish the verification contract
 
-Use the existing project verification map from [the shared strategy](strategy.md); reconcile its CI routes rather than creating a separate inventory. Map each material guarantee to an actual test/job, supported platform/version, trigger, runner and required result. Preserve existing project-required checks and their names unless an authorized migration also updates branch/ruleset protection. Repository YAML alone does not prove server-side merge requirements. Missing access to those settings is a reported verification gap, not permission to assume enforcement.
+Use the existing project verification map from [the shared strategy](strategy.md); reconcile its CI routes rather than creating a separate inventory. Map each material guarantee to an actual test/job, supported platform/version, trigger, runner and required result. Name new jobs for the behavior or artifact they verify. Preserve existing project-required checks and their names unless an authorized migration also updates branch/ruleset protection. Repository YAML alone does not prove server-side merge requirements. Missing access to those settings is a reported verification gap, not permission to assume enforcement.
 
 Separate fast validation, correct-engine integration, build/package checks, security/compatibility checks and deliberately scheduled expensive work where that improves feedback or cost. Required change risks must run before acceptance; do not move essential regression protection to an optional nightly job merely to make pull requests fast. Schedule exploratory performance, extended combinations or long-running resilience tests only when their acceptance role allows it. Do not introduce every possible scanner or platform without an actual supported guarantee.
 
@@ -14,6 +14,23 @@ A required check must not succeed merely because work was skipped, canceled, emp
 
 Check test collection and subprocess exit propagation. JUnit/coverage reports aid diagnosis; uploading them does not run tests or establish a passing suite. Do not hide failures behind `|| true`, unconditional success, allowed-failure flags, shell pipelines that lose exit codes, or success-only artifact upload.
 
+## Choose the next CI action
+
+After a push or merge request update, look for the run triggered for the tested
+revision, event and required checks. Follow it if queued or running. Reuse its
+completed results and valid artifacts for the checks they cover.
+
+Read the failed job's diagnostics before retrying. On the same revision, retry
+a diagnosed transient failure at the smallest supported scope, including any
+dependents that need its output. If publication or deployment may have partly
+succeeded, check the target state before repeating it.
+
+For a code or CI fix, exercise the affected check first and group related
+corrections before the next authorized push. Verify the new revision through
+its own run. If a required result is missing, choose the smallest available
+run that can supply it. Use a full run when the caller requests one, the project
+requires it, or narrower checks cannot cover the remaining risk.
+
 ## Speed without changing the guarantee
 
 Use a measured job graph. Parallelize independent jobs and shard long suites with isolated fixtures, disjoint test membership and bounded runner/database concurrency. Account for queue time, dependency setup and total compute, not only one job's duration. Use fail-fast deliberately: stopping siblings speeds routine feedback but may lose compatibility diagnostics.
@@ -22,8 +39,8 @@ When a required pipeline repeatedly exceeds its feedback or deployment budget,
 trace the critical path and runner cost from a real run. Measure runner wait,
 cache and setup, test execution, and deploy wait separately. Check duplicate
 work and serialized dependencies before adding capacity or extending a
-timeout. Batch related fixes, prove the affected checks first, then compare an
-authorized full run with the same required coverage and resource limits.
+timeout. Compare before and after under the same required coverage and resource
+limits.
 
 Cache reproducible dependencies keyed by relevant lockfiles, OS, architecture and toolchain. A cache is an optimization, not a required source of correctness; a miss must work, and a hit must not bypass validation. Partition trust boundaries and avoid secrets in caches. Use explicit artifacts for outputs consumed by downstream jobs, with producer identity, exact revision and relevant platform, expiry and failure-time diagnostics. Never treat a cache as release provenance.
 

@@ -1,6 +1,6 @@
 # Investigate random project areas and record proven problems
 
-This is a user-invocable command. Execute it only because the current invocation explicitly selected it. It takes no arguments and operates on the current project. When combined with a native goal, continue the campaign under that goal until the stopping criterion below is met or the user stops it. This command alone does not create a goal or background automation.
+This is a user-invocable command. Execute it only because the current invocation explicitly selected it. It takes no arguments and operates on the current project. By default, run the campaign to its stopping criterion below. A caller can scope a native goal to a fixed batch of investigations within that campaign. This command alone does not create a goal or background automation.
 
 Repeatedly choose a random project area, investigate it, immediately persist a supported problem or consolidate new evidence into its existing ticket, then choose another area. Do not implement fixes, assign priorities, decide unresolved product behavior, or advance tickets through later lifecycle stages.
 
@@ -9,6 +9,8 @@ Repeatedly choose a random project area, investigate it, immediately persist a s
 Use only the current project's `docs/tickets/`. Before writing, read its
 `AGENTS.md` and check layout, record format, and lifecycle. If missing or
 conflicting, report the need for explicit `mainframe-tickets-init`.
+Resolve ticket and campaign-state destinations from that existing directory
+so a retyped workspace name cannot create a second project tree.
 Directories own state. Use no YAML `status` field. Preserve string IDs,
 required YAML, evidence, and links. Exclude `.campaigns/` and `.migration/`
 from scans.
@@ -19,7 +21,7 @@ Read only relevant matches across the five `docs/tickets/open/` queues for dedup
 
 Use the initialized project contract for ticket identity, fields, destinations and `.campaigns/` storage. Follow its template and validate required fields, Markdown structure and links before saving. Preserve existing tracked or ignored ownership; campaign state is not a defect ticket or durable project skill.
 
-The invocation authorizes project investigation and local ticket and campaign-state writes within the effective project policy. External ticket writes and access to shared or remote environments require the applicable caller authority. Preserve unrelated work and processes. Do not change application behavior, switch branches, alter history, commit, push, deploy, or broaden access during this command.
+The invocation authorizes project investigation and local ticket and campaign-state writes within the effective project policy. External ticket writes and access to shared or remote environments require the applicable caller authority. Preserve unrelated work and processes. Do not change application behavior, switch branches, stage changes, alter history, commit, push, deploy, or broaden access during this command.
 
 ## Choose and investigate one random point
 
@@ -37,7 +39,17 @@ Record only a problem supported by current evidence: an affected project locatio
 
 An optimization qualifies when evidence establishes a meaningful avoidable cost or constraint violation. Do not create tickets for stylistic preferences, speculative mechanisms, newer technology alone, or guessed business requirements. Full root cause, complete blast radius, priority, and implementation design belong to later stages when not yet established.
 
-Before every ticket write, search relevant open records for the same behavior, mechanism, and affected boundary, following moved code. Keywords or an old path alone do not prove identity. Create an observation if unmatched; consolidate substantial new evidence into a matching record's owning sections, correcting stale conclusions while preserving identity, useful history, lifecycle, and execution marker. Do not append repeated investigation diaries. Leave matches with no substantial new evidence unchanged.
+Before every ticket write, search across the open queues using distinctive
+evidence such as an affected workflow, identifier, consumer or diagnostic. Read candidate
+records even when their titles differ. Compare the trigger, failure mechanism
+and affected behavior, following moved code. Shared terminology or a shared
+file alone does not establish a match.
+
+Create an observation if unmatched. Consolidate substantial new evidence into
+a matching record's owning sections, correcting stale conclusions while
+preserving identity, useful history, lifecycle, and execution marker. Do not
+append repeated investigation diaries. Leave matches with no substantial new
+evidence unchanged.
 
 Preserve enough sources, conditions, observed and expected behavior, and uncertainty for another session. Save and confirm each update before selecting another point. If writing is unavailable, retain ticket-ready evidence in permitted campaign state and report the missing action; pending writes prevent successful completion.
 
@@ -45,7 +57,7 @@ Do not mutate terminal records. Check a matching terminal record for recurrence;
 
 ## Preserve campaign continuity and count saturation
 
-Save concise campaign state after each point: campaign identity, relevant project revision or dirty-state boundary, point and selection history, evidence outcome, ticket identity, unresolved evidence or writes, and the current consecutive-duplicate count. Preserve enough history to avoid counting a repeated inspection as a new random point. Resume that same campaign after context changes; do not reset progress merely because a new turn or session began. Revalidate affected evidence and reset an unsupported streak when relevant project changes invalidate it.
+Save concise campaign state after each point: campaign identity, relevant project revision or dirty-state boundary, point and selection history, evidence outcome, ticket identity, unresolved evidence or writes, and the current consecutive-duplicate count. Preserve enough history to avoid counting a repeated inspection as a new random point. Use this record as the checkpoint. Resume the same campaign across turns or sessions, restoring its write limits along with its progress. Revalidate affected evidence and reset an unsupported streak when relevant project changes invalidate it.
 
 The completion threshold is **10 consecutive investigations of distinct randomly selected points**, each establishing a real problem already covered by an open ticket, with no substantial new evidence to add.
 
@@ -58,7 +70,13 @@ Never skip a new finding to preserve the streak. If several problems emerge from
 
 ## Continue or report the stopping result
 
-Continue while the count is below 10 and authorized investigation remains possible. Do not finish a goal because the code seems clean, all mapped areas were visited, no problem was found in a short period, or the agent believes it has checked everything. Finite native execution or budget limits remain binding; preserve a continuation state rather than label interrupted work complete.
+For a goal explicitly scoped to a fixed number of investigations, track completed
+points separately from the duplicate streak. When the batch meets the caller's
+evidence requirements and its writes are complete, report both counts and
+preserve campaign state. A request for periodic progress during a full
+campaign leaves its stopping criterion intact.
+
+For a full campaign, continue while the streak is below 10 and authorized investigation remains possible. Do not finish a goal because the code seems clean, all mapped areas were visited, no problem was found in a short period, or the agent believes it has checked everything. Finite native execution or budget limits remain binding; preserve a continuation state rather than label interrupted work complete.
 
 A user stop ends the campaign as requested. If no authorized progress remains possible, report the concrete blocker and preserve resumable state; a blocker is not successful completion. Follow the native goal's actual status rules without substituting a completion claim.
 

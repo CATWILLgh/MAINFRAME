@@ -42,6 +42,12 @@ def prose_without_fenced_code(text):
 
 
 class RepositoryContractTests(unittest.TestCase):
+    def test_skill_reminder_matrix_covers_the_delivered_skill_inventory(self):
+        matrix = (ROOT / "hooks/skill-reminder-routing.md").read_text(encoding="utf-8")
+        rows = matrix.split("## Per-skill candidates\n", 1)[1].split("\n## ", 1)[0]
+        self.assertCountEqual(re.findall(r"^\| `([^`]+)` \|", rows, re.M),
+                              load_manifest()["components"]["skills"])
+
     def test_retired_products_have_no_installation_entrypoint(self):
         for product in ("cline", "minimax"):
             with self.subTest(product=product):
@@ -118,7 +124,7 @@ class RepositoryContractTests(unittest.TestCase):
             },
             "hooks": {
                 path.stem: path.relative_to(ROOT).as_posix()
-                for path in (ROOT / "hooks").glob("*.py")
+                for path in (ROOT / "hooks").iterdir() if path.suffix in {".py", ".rs"}
             },
             "plugins": {
                 path.name: path.relative_to(ROOT).as_posix()
@@ -145,7 +151,7 @@ class RepositoryContractTests(unittest.TestCase):
                 if isinstance(component, dict) and "source" in component:
                     sources.append(component["source"])
 
-        self.assertEqual(len(sources), 59, "unexpected payload identity count")
+        self.assertEqual(len(sources), 61, "unexpected payload identity count")
         self.assertEqual(len(sources), len(set(sources)), "duplicate payload source")
 
         forbidden = {
@@ -163,6 +169,44 @@ class RepositoryContractTests(unittest.TestCase):
                 self.assertTrue(path.exists())
                 self.assertNotIn(source, forbidden)
                 self.assertFalse(source.startswith(("docs/", "tests/", ".github/")))
+
+    def test_bootstrap_source_paths_resolve(self):
+        bootstrap = (ROOT / "ADAPT-MAINFRAME.md").read_text(encoding="utf-8")
+        _, heading, body = bootstrap.partition("\n## Establish the source and target\n")
+        self.assertTrue(heading, "Bootstrap source requirements are missing.")
+        requirements = body.partition("\n## ")[0]
+        for reference in re.findall(r"`([\w./-]+)`", requirements):
+            if "/" not in reference and "." not in reference:
+                continue
+            with self.subTest(reference=reference):
+                relative = Path(reference)
+                self.assertFalse(relative.is_absolute(), reference)
+                path = (ROOT / relative).resolve()
+                self.assertTrue(path.is_relative_to(ROOT) and path.exists(), reference)
+
+    def test_readme_compatibility_versions_match_adapters(self):
+        from installer import codex, zcode
+
+        versions = {
+            "Codex Desktop": (codex.CURRENT_DESKTOP_RUNTIME, codex.SKILL_DELIVERY_DESKTOP_RUNTIMES),
+            "Codex CLI": (codex.KNOWN_RUNTIME, set()),
+            "ZCode Desktop": (zcode.CURRENT_DESKTOP_RUNTIME,
+                              zcode.SINGLE_SKILL_RUNTIMES | zcode.SKILL_DELIVERY_RUNTIMES
+                              | {zcode.PROJECT_HARNESS_SKILL_RUNTIME}),
+        }
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        section = readme.partition("\n## Where MAINFRAME installs\n")[2].partition("\n## ")[0]
+        rows = [line.strip().strip("|").split("|") for line in section.splitlines()
+                if line.lstrip().startswith("|")]
+        for product, (current, skill_updates) in versions.items():
+            with self.subTest(product=product):
+                matches = [cells[1:] for cells in rows if cells[0].strip().startswith(f"[{product}](")]
+                self.assertEqual(len(matches), 1, f"README.md must list {product} once.")
+                full_delivery, other_paths = matches[0]
+                self.assertEqual(re.findall(r"`([^`]+)`", full_delivery), [current],
+                                 "README.md full delivery version differs from the adapter.")
+                for version in re.findall(r"`([^`]+)`", other_paths):
+                    self.assertIn(version, skill_updates, "README.md lists an unsupported skill update version.")
 
     def test_local_markdown_links_resolve(self):
         pattern = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
@@ -201,4 +245,5 @@ class RepositoryContractTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
     unittest.main()

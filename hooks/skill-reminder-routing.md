@@ -57,7 +57,10 @@ evidence; consumer project names and transcripts do not belong in delivery.
 | `mainframe-go-backend` | Go service/module profile plus attributable source owner; include `internal/` only with service evidence | Go CLI/library, generated files, language extension alone | Many `internal/` reads bypass the existing backend-folder heuristic. A module/service profile needs positive service and negative CLI fixtures |
 | `mainframe-python-backend` | Python service/worker profile plus attributable source or operation | Data science, maintenance script, generic Python heredoc, fixture-only dependency imports | Method reads and many inline Python programs were observed; interpreter identity is insufficient |
 | `mainframe-typescript-backend` | Node service/Next.js server owner plus source or operation, not just `src/` | React client, browser library, build tooling, generic Node inline script | Method reads and `src/` reads were observed. Resolve the package/workspace boundary, not only the repository root |
+| `mainframe-rust` | Attributed, readable `.rs` source or `Cargo.toml` within the project | Generated content, fixtures, test-shaped paths, build output | Codex attributed read route. Resolve Cargo ownership when applying the skill |
 | `mainframe-frontend` | React web package plus client interface owner; retain package evidence | React Native, Next.js server-only owner, standalone design system, unrelated TSX examples | React method reads occurred. A React dependency alone does not resolve client/server ownership |
+| `mainframe-sentry` | Assigned operation or troubleshooting of a self-hosted Sentry instance | Application SDK integration or merely reading an event | Ordinary relevance-based selection. Automatic routing awaits attributable server-operation evidence |
+| `mainframe-leanrea` | Explicit authorized analysis of a shipped artifact and a bounded question about it | Routine source review, an unrelated binary filename, or unsupported authorization | Ordinary relevance-based selection. Automatic routing awaits attributable task and artifact evidence |
 | `mainframe-record-project-problem` | Access to the project's configured recording contract/template and observation-queue workflow | Generic ticket read, implementing the assigned ticket, an unfinished assigned result, arbitrary `tickets/` folder | Actual recording workflows read queue instructions and search observations. Conditional recording-method advice is viable; it must not assert the problem is out of scope |
 | `mainframe-harness-feedback` | Access to the configured MAINFRAME feedback contract/destination, or an attributable structured harness fault | Ordinary application failure, correct permission denial, intentional hook disablement | Actual fault reports used the feedback destination. Queue/workflow advice is viable; a denial string alone does not establish a fault |
 | `mainframe-project-harness` | Explicit harness audit/repair assignment or a structured configuration/discovery conflict | Routine reading of AGENTS.md, initial setup, any edit to settings without a fault or audit assignment | No genuine receiving-project invocation found in bounded search. Configuration paths identify a domain, not the skill's full trigger; use an exposed assignment/finding |
@@ -93,7 +96,7 @@ actual relevance and subsequent method application.
 | Credential helper, HTTP curl, ClickHouse client, K3s cluster operation, Docker/Terraform, named test runners, explicit Codex headless peer work | Codex `PreToolUse` Bash | Only bounded literal supported syntax; no command rewrite or guard; no proof the first operation used the method |
 | PostgreSQL dump/base backup, K3s snapshot save, named Argo release command, scale named Deployment or StatefulSet to zero | `PreToolUse` Bash, one fixed backup or rollout note per scope | Literal commands and known wrappers only; PostgreSQL includes explicit `kubectl exec ... --` and a literal trailing output destination. Heredocs, dynamic shell programs and Git pushes remain outside the operation detector |
 | OpenSpec apply instructions with one literal change ID | `PreToolUse` Bash, one fixed apply note per scope | Matches the documented `--change` and `--json` form. Actual permission and acceptance must come from the task and observed results |
-| Backend module, React web application, ClickHouse integration, infrastructure configuration and Argo Application/ApplicationSet | `PostToolUse` reads with bounded source/package evidence | Eight read targets maximum; fixtures, generated files, secret/key files, unsafe paths and ambiguous ownership stay silent |
+| Backend module, Rust source or Cargo manifest, React web application, ClickHouse integration, infrastructure configuration and Argo Application/ApplicationSet | `PostToolUse` reads with bounded source/package evidence | Eight read targets maximum; fixtures, generated files, secret/key files, unsafe paths and ambiguous ownership stay silent |
 | Researcher, test auditor, consequential reviewer and four engineering roles | Codex `SubagentStart` exact native MAINFRAME role | Generic/default/explorer roles do not establish the specialized task |
 | Project engineering method | Project-guidance-bound unique method after an otherwise unclassified project read | Does not displace a recognized specialist or repeat after the specialist was already suggested |
 | Local application-server safety | Not automatically selected; identifiable Docker/runtime work can receive infrastructure advice | Current Bash payload and outer-call workdir hint do not prove local executor/target identity. Remote and tunneled endpoints remain possible |
@@ -116,8 +119,8 @@ the method was read successfully or applied.
 
 ## Native bindings
 
-Both maintained global adapters reuse one detector, source profiles and recipient
-budget through a small native normalizer. No callback executes the inspected
+The maintained Codex adapter uses the canonical detector, source profiles and
+recipient budget through its native normalizer. No callback executes the inspected
 command, reads the complete skill body into the model, changes permission or
 forces a model turn. One readable path is suggested conditionally; explicit
 skill-read awareness suppresses the generic method suggestion. State stores
@@ -129,21 +132,18 @@ context, invocation policy and state failures stay silent.
 | Adapter | Operation advice | Read advice | Attribution and limits |
 | --- | --- | --- | --- |
 | Codex | PreToolUse Bash | PostToolUse Bash | Root/child identity; exact specialized roles also use SubagentStart; bounded native transcript workdir hints |
-| ZCode | PreToolUse Bash | PostToolUse Bash/Read | Primary runtime only; native default children omit hook runners; shell relative reads require an explicit literal directory |
+| ZCode | Unsupported | Unsupported | Tool events lack the effective skill policy. The native catalog governs skill discovery. |
 
 Native file read tools are normalized only from literal supported path fields.
 Absolute targets work without a shell workdir. Do not substitute a workspace
 directory for an unknown shell tool cwd. The helpers consider only
-readable MAINFRAME methods in each adapter's installed skill root plus the
+readable MAINFRAME methods in the installed skill root plus the
 uniquely bound project engineering method. These paths are usable directly;
 the helper does not claim native catalog visibility. Native package/global
 hook enablement and per-component disable markers remain authoritative.
 
-Verification: `PYTHONPATH=tests python3 -B -m unittest test_native_skill_reminder`
-checks wire formats, recipient dedup, explicit-read suppression, known failure
-and disable behavior in disposable homes. Product installer suites separately
-check ownership, packaging, registration, convergence and removal. The pinned
-[ZCode source probe](../tests/probes/zcode_reminder_contract.cjs) establishes the
-reviewed current parser/consumer boundary without starting a model. Live
-recognition, model receipt and useful application still need native-session
-evidence; the existing Codex observations do not establish acceptance elsewhere.
+`python3 -B -m unittest tests.test_codex_skill_reminder tests.test_zcode_hook`
+checks Codex selection and deduplication and silence from cached ZCode reminder
+callbacks. Installer tests cover delivery, retirement, and convergence.
+Live receipt and useful application require native-session evidence.
+[Pinned ZCode source evidence](../docs/installation/native/zcode-evidence.md#desktop-318210443-hook-contract)

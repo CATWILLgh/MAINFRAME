@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import importlib.util
 from pathlib import Path
 import sqlite3
@@ -77,7 +78,7 @@ class CheckpointTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda _: self.observe('duplicate', HOOK.LINE_THRESHOLD), range(16)))
         self.assertEqual(sum(value is not None for value in results), 1)
-        with sqlite3.connect(self.state / 'commit-checkpoint.sqlite3') as con:
+        with closing(sqlite3.connect(self.state / 'commit-checkpoint.sqlite3')) as con:
             self.assertEqual(con.execute('SELECT count(*) FROM events').fetchone()[0], 2)
 
     def test_non_git_missing_identity_and_unsafe_storage_fail_silently(self):

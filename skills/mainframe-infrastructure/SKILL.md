@@ -35,6 +35,12 @@ Compose, IaC, CI/CD, environment template, deployment, and runbook files. For a
 remote task, perform only the smallest authorized read that distinguishes live
 state from stale documentation.
 
+For diagnostics that can outlive the client and consume material resources,
+bound execution and resource use on the remote side and retain the launched
+process identity. After a timeout or lost connection, verify whether that
+process ended before starting another run. Use the actual remote process state
+to decide whether authorized cleanup is needed.
+
 When verified reality conflicts with the map, reality controls the active task.
 Repair the map only when repository edits are in scope. Never refresh a
 verification date merely because a file was read.

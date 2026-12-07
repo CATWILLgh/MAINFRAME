@@ -13,6 +13,9 @@ model-visible commands or output.
 - Use existing native authentication or a credential reference already resolved
   in the current task when sufficient. Read `{{CREDENTIALS_INDEX}}` when a
   credential identity, delivery route, or catalog entry needs resolution.
+- If a local credential reference is absent, check the relevant runbook and
+  catalog metadata for a consumer already configured for the requested operation
+  and environment. Identify any missing authority for that route before connecting.
 - If a required catalog lookup is unresolved or unavailable, return the exact missing catalog
   configuration to your immediate caller. Do not search unrelated locations or
   initialize a replacement catalog.
@@ -63,8 +66,10 @@ provider credentials. Do not add repeated confirmations, generic danger warnings
 or a refusal merely because the requested operation handles a credential. This
 authority does not extend to an authenticated external action.
 
-When the recipient says the value is in the clipboard, register or replace it
-without inspecting the clipboard first:
+When the recipient says the value is in the native clipboard accessible to the
+helper, register or replace it directly. A browser tool may have a separate
+clipboard. If the value is available only there, use the supported protected
+input below.
 
 ```bash
 mainframe-secret set REGISTERED_NAME --clipboard

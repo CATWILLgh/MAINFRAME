@@ -93,6 +93,28 @@ class SecretAccessTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNotNone(DETECTOR.decision_reason(command))
 
+    def test_protected_set_treats_stdout_redirect_as_shell_syntax(self) -> None:
+        for mode, redirect in (
+            ("--clipboard", ">/dev/null"),
+            ("--clipboard", " > /dev/null"),
+            ("--prompt", " >> 'fixture output.txt'"),
+            ("--prompt", " > 'fixture>output.txt'"),
+            ("--clipboard", " 1> fixture.txt && echo done"),
+        ):
+            with self.subTest(mode=mode, redirect=redirect):
+                self.assertIsNone(DETECTOR.decision_reason(f"mainframe-secret set FIXTURE {mode}{redirect}"))
+
+        for arguments in (
+            "synthetic-extra > /dev/null",
+            '--clipboard ">" /dev/null',
+            r"--clipboard \> /dev/null",
+            "--clipboard > /dev/null synthetic-extra",
+        ):
+            with self.subTest(arguments=arguments):
+                reason = DETECTOR.decision_reason(f"mainframe-secret set FIXTURE {arguments}")
+                self.assertIsNotNone(reason)
+                self.assertNotIn("synthetic-extra", reason or "")
+
     def test_parallel_calls_are_stateless(self) -> None:
         commands = ["mainframe-secret get API_TOKEN", "mainframe-secret copy API_TOKEN"] * 64
         with ThreadPoolExecutor(max_workers=16) as executor:

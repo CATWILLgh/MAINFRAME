@@ -64,6 +64,7 @@ removing a registered executable is not a disable mechanism.
 
 | Hook | Class | Trigger and result | State |
 | --- | --- | --- | --- |
+| `mainframe-dev-servers` | `advisory` | When a primary chat recovers context, report recognized development processes with local listening ports in the observed Git worktree | Stateless, up to 224 bytes of model context. [Scope and delivery](../docs/installation/native-hook-releases.md#dev-server-advisory) |
 | `mainframe-todo-limits` | `guard` | Before a supported addressed file edit, reject a changed idea-index row over 500 characters, a note over 5000 characters, malformed record structure/link, or missing rejection reason | Stateless; only addressed content and its index/link dependencies |
 | `mainframe-destructive-operations` | `guard` | Before a shell action, hard-block a recognized catastrophic filesystem deletion or a narrow Git operation that bypasses recovery and safety mechanisms | Stateless |
 | `mainframe-secret-access` | `guard` | Before a shell action, hard-block direct credential output or value-bearing registration through the `mainframe-secret` helper and point to its protected route | Stateless |
@@ -84,6 +85,11 @@ supported native edit into `check_write(workspace, path, content)`,
 `None` is neutral. No raw record content is returned, written or retained.
 If native Edit uses an empty old string to create or fill a blank file, pass
 the verified native `blank_characters` set to `check_edit`.
+
+Codex and ZCode can skip Git workspace discovery and loading the detector
+when the resolved working directory and edit input rule out a `.docs` target.
+The adapter checks in `test_todo_codex` and `test_todo_zcode` cover that cost
+boundary and relative addresses from inside the notes directory.
 
 Validate only the root `.docs/todo` index's changed entries (including a group
 move) and changed `.docs/todos/<name>.md` notes. Inspect their direct link/index
@@ -193,7 +199,8 @@ consumer invocation. Its denial never quotes the credential name or value.
 For a direct `set`, a following unquoted shell control operator ends that
 invocation; the next command is not a positional credential value. Quoted or
 escaped operator literals remain arguments, and an actual extra value still
-causes a denial. Keep the standalone `get` boundary unchanged.
+causes a denial. A protected mode can have one trailing stdout redirection
+with one literal destination. This normalization applies only to `set`.
 
 Keep the detector stateless and silent on allowed actions. It is deliberately
 not a shell parser, authorization mechanism, or credential sandbox. Protect
@@ -205,12 +212,11 @@ warning.
 
 ## Adapt `mainframe-rg-short-replace`
 
-Before registration, inspect the installed ripgrep help and confirm that short
-`-r` takes replacement text while recursion is already the default. If the
-installed executable has demonstrably different semantics, mark the component
-`unsupported`. If the executable or its semantics cannot yet be identified,
-leave it `pending` with the missing evidence rather than guessing from another
-search tool.
+During native verification, inspect the resolved ripgrep help and confirm that
+short `-r` takes replacement text and recursion is the default. Record
+`unsupported` for demonstrably different semantics. Leave behavioral
+verification pending when the native executable or semantics are unknown.
+Registration establishes the advisory binding.
 
 Call `advisory_message` immediately before a shell action with the exact
 command. A returned message is non-blocking context for the recipient
@@ -250,9 +256,19 @@ auto-staged or path-selected worktree content, literal commit metadata, and
 binary blobs. It compares prospective content with the base tree so removed
 values, pre-existing values, and unchanged renames do not create a finding.
 Partial staging remains isolated from unrelated dirty worktree content.
+Interpret selected paths in the commit's working directory and report findings
+using repository-relative names, including when invoked from a subdirectory.
+With `--include`, selected working files replace their staged copies even when
+their content matches HEAD. Other staged paths retain their index content.
 Preserve option-value boundaries: `-mupdate` supplies a message, `-Fmessage.txt`
 supplies a metadata file, and `-amupdate` additionally selects auto-staging.
+When `-F` or `--file` is repeated, inspect the final message source.
 Letters inside an attached value must never change the prospective commit scope.
+When the message comes from standard input, continue inspecting independently
+available paths and metadata. Emit unavailable-message context when the command
+contains no confirmed finding. If a literal message file cannot be read, advise
+preparing the file and any required staging before a separate commit call. The full
+binding can then inspect the prepared inputs.
 
 The detector does not scan repository history, unrelated files, credential
 stores, commands outside the receiving agent, or generic password and entropy
@@ -268,6 +284,10 @@ and line when available. The adapter must allow the original action when Git is
 unavailable, a timeout occurs, input is malformed, or a supported boundary
 cannot be established; deliver the canonical advisory when the product has a
 documented non-blocking context channel.
+
+Run `python3 -B -m unittest discover -s hooks/tests -p test_commit_secrets.py`
+to check prospective findings against disposable Git repositories, including
+partial staging, nested pathspecs and repeated message options.
 
 ## Adapt `mainframe-code-quality`
 
@@ -382,13 +402,13 @@ output with any availability notice. The native
 context regression in `tests/test_hook_context.py` exercises six long-path
 findings through both maintained encoders, including Unicode wire limits.
 
-Preserve the high-signal detector set: TODO/FIXME/HACK/XXX comments, diagnostic
-suppressions, skipped or focused tests, explicit debugger residue, and comments
-that depend on temporary phase, plan, step, or discussion context. It must not
-warn merely because a normal comment, docstring, `print`, `console.log`, or
-structured log was added. Keep comment extraction string-aware and conservative;
-an unsupported syntax or unreadable boundary is unavailable protection, not a
-finding.
+Preserve high-signal findings for leading or punctuated TODO/FIXME/HACK/XXX
+markers, diagnostic suppressions, skipped or focused tests, explicit debugger
+residue, and temporary process comments. Treat ordinary domain prose and `/todo`
+command references as prose. Ordinary comments, docstrings, `print`,
+`console.log`, and structured logs need a specific finding. Keep comment
+extraction string-aware and conservative. Unsupported syntax or an unreadable
+boundary makes inspection unavailable and provides no finding.
 
 Keep `new-growth-pressure` inside this component because it consumes the same
 explicit path and before/after snapshot. Emit it immediately after the
@@ -501,6 +521,15 @@ same source revision. All web subprocesses together have at most one second
 within the unchanged shared scan budget. Include upstream-supported tagged
 `css` templates in JS/TS files. Keep output in the ordinary combined advisory. A reached
 bound or unavailable scanner emits one deduplicated availability notice.
+An expired scan deadline is identified in that notice.
+For standalone CSS, the hook can load the same CSS parser directly
+and apply the existing matcher. Embedded styles, potentially excluded sources,
+and launchers without this capability use the full scanner. Exercise the
+content and attribution contract with [the web hook tests](tests/test_web_quality.py).
+To measure the deadline on a particular machine, put the prepared runtime bin
+directory on `PATH` and run `python3 -B tests/probes/web_css_budget.py --workers 12`.
+The [load probe](../tests/probes/web_css_budget.py) counts only edits that return
+the expected finding without a scanner issue.
 Preserve relevant exclusions for composition guards, modifier shortcuts,
 post-interaction styles, intentional support fallbacks, and mutable CDN URLs.
 Return only fixed rule labels and validated source locations. Keep these
@@ -688,10 +717,10 @@ fixed operation keys, and expiry, never source or raw native IDs. Disable/missin
 a cached launcher must remain harmless after files are retired. Native receipt
 and useful application require separate observations from a successful callback.
 
-The maintained adapters deliver this advisory in Codex and ZCode. Native
-timing, identity and missing role-start advice are
-listed in the [native binding table](skill-reminder-routing.md#native-bindings).
-File delivery is not proof of native activation or useful skill application.
+The maintained Codex adapter delivers this advisory. ZCode reports it as
+unsupported because callback payloads lack effective skill policy. The
+[native binding table](skill-reminder-routing.md#native-bindings) gives the
+timing, identity requirements, and verification boundary.
 
 Implemented routes, deferred candidates and per-skill counterexamples are
 documented in [the routing design](skill-reminder-routing.md). Its status table

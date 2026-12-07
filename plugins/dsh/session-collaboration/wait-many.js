@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { CollaborationError, historyView, identifier, integer, stateView } from './core.js';
+import { CollaborationError, historyView, identifier, integer, requireOrdinaryTarget, stateView } from './core.js';
 
 const MAX_TEXT = 32000;
 const STOP_ANY = Symbol('any-terminal');
@@ -80,9 +80,13 @@ export function createWaitMany(ctx) {
     const maxAttempts = Math.ceil(timeoutMs / 10) + 1;
     let terminalCount = 0;
     try {
+      const directory = observe(() => ctx.sessionController.list({}, signal), signal);
       await Promise.all(targets.map(async (target, index) => {
         const row = results[index];
         try {
+          const { items } = await directory;
+          signal.throwIfAborted();
+          requireOrdinaryTarget(items, target.sessionId);
           for (let attempt = 0; attempt < maxAttempts; attempt++) {
             signal.throwIfAborted();
             const remaining = Math.ceil(deadline - performance.now());

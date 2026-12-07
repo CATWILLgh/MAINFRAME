@@ -16,12 +16,17 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 async function turns() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
-function fixture(wait) {
-  const calls = [], forbidden = [];
-  const controller = { wait: (request, signal) => { calls.push({ request, signal }); return wait(request, signal); } };
+const ordinaryIds = ['a', 'b', 'c', 'bad', 'broken', 'done', 'good', 'missing', 'slow', 'window', 'winner',
+  ...Array.from({ length: 8 }, (_, index) => `s${index}`)];
+function fixture(wait, items = ordinaryIds.map(sessionId => ({ sessionId }))) {
+  const calls = [], forbidden = [], listings = [];
+  const controller = {
+    list: async (_request, signal) => { listings.push(signal); return { items }; },
+    wait: (request, signal) => { calls.push({ request, signal }); return wait(request, signal); },
+  };
   for (const method of ['cancel', 'resolveAgent', 'create', 'prompt'])
     controller[method] = () => { forbidden.push(method); throw new Error('Forbidden target mutation'); };
-  return { api: createWaitMany({ sessionController: controller }), calls, forbidden };
+  return { api: createWaitMany({ sessionController: controller }), calls, forbidden, listings };
 }
 
 test('defaults, distinct targets, native request bounds, and independent all-mode statuses', async () => {
@@ -50,6 +55,7 @@ test('invalid input never reaches the native service', async () => {
     ...[0, 120001, 1.5, NaN].map(timeoutMs => ({ ...valid, timeoutMs })) ];
   for (const args of invalid) await assert.rejects(f.api.waitMany(args), { code: 'invalid-input' });
   assert.equal(f.calls.length, 0);
+  assert.equal(f.listings.length, 0);
   await f.api.dispose();
 });
 
@@ -83,6 +89,36 @@ test('target errors are bounded per-target observations; missing sessions never 
   assert.doesNotMatch(JSON.stringify(result), /private/);
   assert.deepEqual(f.forbidden, []);
   await f.api.dispose();
+});
+
+test('public wait excludes children and unknown targets and observes an ordinary cold fork', async () => {
+  const f = fixture(async () => value(), [{ sessionId: 'child', origin: 'subagent' },
+    { sessionId: 'fork', parentSessionId: 'ordinary' }]);
+  try {
+    const result = await f.api.waitMany({ targets: ['child', 'fork', 'unknown'].map(sessionId => ({ sessionId })) });
+    assert.deepEqual(result.results.map(row => [row.reason, row.error?.code]),
+      [['error', 'subagent-target'], ['idle', undefined], ['error', 'session/not-found']]);
+    assert.deepEqual(f.calls.map(call => call.request.sessionId), ['fork']);
+    assert.equal(f.listings.length, 1);
+    assert.deepEqual(f.forbidden, []);
+  } finally { await f.api.dispose(); }
+});
+
+test('disposal bounds a stalled passive directory lookup and late replies cannot start waits', { timeout: 1000 }, async () => {
+  const started = deferred(), directory = deferred();
+  const calls = [];
+  const api = createWaitMany({ sessionController: {
+    list: async () => { started.resolve(); return directory.promise; },
+    wait: async request => { calls.push(request); return value(); },
+  } });
+  const task = api.waitMany({ targets: [{ sessionId: 'fork' }] });
+  const rejected = assert.rejects(task, /unloaded/);
+  await started.promise;
+  await api.dispose();
+  await rejected;
+  directory.resolve({ items: [{ sessionId: 'fork', parentSessionId: 'ordinary' }] });
+  await turns();
+  assert.deepEqual(calls, []);
 });
 
 test('any-mode observation error stops siblings but does not claim success', async () => {

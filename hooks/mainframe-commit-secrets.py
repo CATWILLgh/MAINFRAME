@@ -58,6 +58,9 @@ SECRET_PATTERNS = (
 
 PLACEHOLDER_KEYWORDS = (b"example", b"placeholder")
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
+_QUOTED_OR_ESCAPED = r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]"""
+_SHELL_CONTROL = re.compile(_QUOTED_OR_ESCAPED + r"|([;&|()]+)")
+_SHELL_REDIRECT = re.compile(_QUOTED_OR_ESCAPED + r"|([;&|()<>]+)")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval"}
 SIMPLE_WRAPPERS = {"command", "builtin", "exec"}
 DYNAMIC_TEXT_RE = re.compile(r"\$|`|<\(|>\(")
@@ -81,6 +84,7 @@ class CommitInvocation:
     pathspecs: tuple[str, ...] = ()
     inline_metadata: tuple[tuple[str, str], ...] = ()
     file_metadata: tuple[tuple[str, str], ...] = ()
+    stdin_message: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -162,24 +166,35 @@ def _introduced(old: bytes, new: bytes) -> list[SecretOccurrence]:
     return introduced
 
 
+def _shell_tokens(text: str, controls: re.Pattern[str]) -> list[tuple[str, bool]]:
+    tokens: list[tuple[str, bool]] = []
+    start = 0
+    for match in controls.finditer(text):
+        if match.group(1) is not None:
+            tokens.extend((word, False) for word in shlex.split(text[start:match.start()]))
+            tokens.append((match.group(1), True))
+            start = match.end()
+    tokens.extend((word, False) for word in shlex.split(text[start:]))
+    return tokens
+
+
 def _line_heredocs(line: str) -> list[tuple[str, bool]]:
     try:
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        tokens = list(lexer)
+        tokens = _shell_tokens(line, _SHELL_REDIRECT)
     except ValueError as exc:
         raise InspectionUnavailable("shell_parse") from exc
     found: list[tuple[str, bool]] = []
     index = 0
     while index < len(tokens):
-        if tokens[index] != "<<":
+        if tokens[index] != ("<<", True):
             index += 1
             continue
         index += 1
         if index >= len(tokens):
             raise InspectionUnavailable("shell_parse")
-        delimiter = tokens[index]
+        delimiter, control = tokens[index]
+        if control:
+            raise InspectionUnavailable("shell_parse")
         strip_tabs = delimiter.startswith("-")
         if strip_tabs:
             delimiter = delimiter[1:]
@@ -224,26 +239,19 @@ def _strip_heredoc_bodies(command: str) -> str:
     return "".join(output)
 
 
-def _tokenize(command: str) -> list[str]:
+def _tokenize(command: str) -> list[tuple[str, bool]]:
     try:
-        lexer = shlex.shlex(
-            _strip_heredoc_bodies(command),
-            posix=True,
-            punctuation_chars=";&|()",
-        )
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        return list(lexer)
+        return _shell_tokens(_strip_heredoc_bodies(command), _SHELL_CONTROL)
     except ValueError as exc:
         raise InspectionUnavailable("shell_parse") from exc
 
 
-def _segments(tokens: list[str]) -> tuple[list[list[str]], list[str]]:
+def _segments(tokens: list[tuple[str, bool]]) -> tuple[list[list[str]], list[str]]:
     segments: list[list[str]] = []
     operators: list[str] = []
     current: list[str] = []
-    for token in tokens:
-        if token in OPERATORS:
+    for token, control in tokens:
+        if control and token in OPERATORS:
             if current:
                 segments.append(current)
                 current = []
@@ -298,7 +306,7 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
     dry_run = False
     pathspecs: list[str] = []
     inline_metadata: list[tuple[str, str]] = []
-    file_metadata: list[tuple[str, str]] = []
+    message_file: str | None = None
     value_options = {
         "-m",
         "--message",
@@ -363,9 +371,7 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
                 label = "message" if option in {"-m", "--message"} else option.lstrip("-")
                 inline_metadata.append((label, value))
             elif option in {"-F", "--file"}:
-                if value == "-":
-                    raise InspectionUnavailable("stdin_commit_metadata")
-                file_metadata.append(("commit-message-file", value))
+                message_file = value
             index += 1
             continue
         if token.startswith("-"):
@@ -393,7 +399,8 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
         mode=mode,
         pathspecs=tuple(pathspecs),
         inline_metadata=tuple(inline_metadata),
-        file_metadata=tuple(file_metadata),
+        file_metadata=(("commit-message-file", message_file),) if message_file not in {None, "-"} else (),
+        stdin_message=message_file == "-",
     )
 
 
@@ -583,14 +590,15 @@ def _parse_name_status(raw: bytes) -> list[ChangedPath]:
     return changes
 
 
-def _changes(root: str, base: str, *, cached: bool, pathspecs: tuple[str, ...] = ()) -> list[ChangedPath]:
-    args = ["diff", "--name-status", "-z", "--find-renames"]
+def _changes(cwd: str, base: str, *, cached: bool, pathspecs: tuple[str, ...] = ()) -> list[ChangedPath]:
+    # Git resolves pathspecs from cwd. Blob and worktree readers need root-relative names.
+    args = ["diff", "--no-relative", "--name-status", "-z", "--find-renames"]
     if cached:
         args.append("--cached")
     args.append(base)
     if pathspecs:
         args.extend(["--", *pathspecs])
-    return _parse_name_status(_git(root, args))
+    return _parse_name_status(_git(cwd, args))
 
 
 def _blob(root: str, spec: str, *, missing_ok: bool = False) -> bytes:
@@ -744,14 +752,19 @@ def _scan_invocation(invocation: CommitInvocation) -> list[tuple[str, str, int |
                 planned[change.new_path] = (change, "index")
     elif invocation.mode in {"all", "only"}:
         pathspecs = invocation.pathspecs if invocation.mode == "only" else ()
-        for change in _changes(root, base, cached=False, pathspecs=pathspecs):
+        for change in _changes(invocation.cwd, base, cached=False, pathspecs=pathspecs):
             if change.new_path is not None:
                 planned[change.new_path] = (change, "worktree")
     elif invocation.mode == "include":
         for change in _changes(root, base, cached=True):
             if change.new_path is not None:
                 planned[change.new_path] = (change, "index")
-        for change in _changes(root, base, cached=False, pathspecs=invocation.pathspecs):
+        # A selected path restored to HEAD is absent from the worktree diff.
+        # Its old staged version is superseded even in that case.
+        if planned:
+            for change in _changes(invocation.cwd, base, cached=True, pathspecs=invocation.pathspecs):
+                planned.pop(change.new_path, None)
+        for change in _changes(invocation.cwd, base, cached=False, pathspecs=invocation.pathspecs):
             if change.new_path is not None:
                 planned[change.new_path] = (change, "worktree")
     else:
@@ -790,6 +803,19 @@ def _block_reason(findings: list[tuple[str, str, int | None]]) -> str:
 
 
 def _advisory(code: str) -> str:
+    if code == "stdin_commit_metadata":
+        return (
+            "MAINFRAME could not inspect the commit message from standard input for secrets "
+            "(stdin_commit_metadata). The commit was not blocked by this check. Verify the "
+            "commit message before continuing."
+        )
+    if code == "metadata_file_read_failed":
+        return (
+            "MAINFRAME could not read the commit message file (metadata_file_read_failed). "
+            "The commit was not blocked by this check. Make the commit message file readable "
+            "and finish any staging the chosen commit requires in an earlier tool call. "
+            "Then invoke the commit separately so this check can inspect the prepared content."
+        )
     return (
         "MAINFRAME could not inspect the prospective commit for secrets "
         f"({code}); the commit was not blocked by this check. Use a simpler explicit "
@@ -807,14 +833,18 @@ def check_command(command: str, cwd: str, *, budget_seconds: float | None = None
         return CheckResult()
     try:
         findings: list[tuple[str, str, int | None]] = []
+        stdin_message = False
         with (_inspection_budget(budget_seconds) if budget_seconds is not None else nullcontext()):
             for invocation in parse_commit_invocations(command, cwd):
                 findings.extend(_scan_invocation(invocation))
+                stdin_message |= invocation.stdin_message and invocation.mode != "dry-run"
     except Exception as exc:
         code = exc.code if isinstance(exc, InspectionUnavailable) else "detector_failure"
         return CheckResult(advisory=_advisory(code))
     if findings:
         return CheckResult(block_reason=_block_reason(findings))
+    if stdin_message:
+        return CheckResult(advisory=_advisory("stdin_commit_metadata"))
     return CheckResult()
 
 

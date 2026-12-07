@@ -83,6 +83,95 @@ class ZCodeInstallationTests(unittest.TestCase):
         self.assertEqual(repeated.index, index)
         self.assertEqual(repeated.plan()[1]["changes"], [])
 
+    def test_explicit_rebind_recovers_missing_index_without_touching_catalog_or_other_content(self):
+        self.apply()
+        old = self.adapter.index
+        relocated = self.source.with_name("relocated")
+        shutil.copytree(self.source, relocated)
+        moved = ZCode(relocated, self.home, version="3.11.2.6792")
+        changes, _ = moved.plan(instructions_reviewed=True)
+        transact(changes, moved.journal, moved.allowed)
+        target = relocated / "shared/credentials/credentials-index.md"
+        target.write_text("# Existing local catalog\n")
+        command = [sys.executable, "-B", "install.py", "zcode"]
+        options = ["--surface", "desktop", "--runtime-version", "3.11.2.6792",
+                   "--home", str(self.home), "--rebind-credential-index", "--details"]
+
+        def invoke(action):
+            return subprocess.run(command + [action] + options, cwd=relocated,
+                                  text=True, capture_output=True, timeout=15)
+
+        self.assertIn("still exists", invoke("apply").stderr)
+        old.unlink()
+        before = moved.receipt_path.read_bytes()
+        skill = moved.skills / "mainframe-secrets/SKILL.md"
+        prior = skill.read_bytes()
+        skill.write_bytes(prior + b"\nuser edit\n")
+        self.assertIn("edited", invoke("apply").stderr)
+        self.assertEqual(moved.receipt_path.read_bytes(), before)
+        skill.write_bytes(prior)
+        target.unlink()
+        self.assertIn("existing catalog", invoke("apply").stderr)
+        target.write_text("# Existing local catalog\n")
+        result = invoke("plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        paths = {Path(c["path"]) for c in json.loads(result.stdout)["changes"]}
+        self.assertTrue({skill, moved.receipt_path} <= paths <= {skill, moved.receipt_path, moved.state_path})
+        self.assertEqual(moved.receipt_path.read_bytes(), before)
+        from installer import core
+        from installer.zcode_catalog import plan_catalog_rebind
+        atomic_write = core.atomic_write
+        def interrupt_after_skill(path, *args):
+            if path == moved.receipt_path:
+                raise KeyboardInterrupt
+            return atomic_write(path, *args)
+        changes, _ = plan_catalog_rebind(moved)
+        with patch.object(core, "atomic_write", side_effect=interrupt_after_skill), self.assertRaises(KeyboardInterrupt):
+            transact(changes, moved.journal, moved.allowed)
+        recovered = subprocess.run(command + ["recover", "--home", str(self.home)], cwd=relocated,
+                                   text=True, capture_output=True, timeout=15)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertEqual(skill.read_bytes(), prior)
+        result = invoke("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(skill.read_bytes(), prior.replace(str(old).encode(), str(target).encode()))
+        self.assertEqual(target.read_text(), "# Existing local catalog\n")
+        self.assertFalse(old.exists())
+        adapter = ZCode(relocated, self.home, version="3.11.2.6792")
+        self.assertEqual(adapter.index, target)
+        self.assertFalse(adapter.receipt()["files"][str(target)]["owned"])
+        self.assertNotIn(str(old), adapter.receipt()["files"])
+        self.assertTrue(json.loads(invoke("verify").stdout)["scoped_update_matches"])
+        self.assertEqual(json.loads(invoke("apply").stdout)["changes"], [])
+
+    def test_uninstall_preserves_shared_helper_updated_by_another_consumer(self):
+        self.apply()
+        helper = self.home / ".local/bin/mainframe-secret"
+        self.assertTrue(self.adapter.receipt()["files"][str(helper)]["owned"])
+        updated = helper.read_bytes() + b"\n# Updated by another consumer.\n"
+        helper.write_bytes(updated)
+
+        changes, _ = self.adapter.plan(remove=True)
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+
+        self.assertFalse(self.adapter.receipt_path.exists())
+        self.assertEqual(helper.read_bytes(), updated)
+        self.assertEqual(helper.stat().st_mode & 0o777, 0o755)
+
+    def test_delivery_reuses_a_compatible_helper_from_another_revision(self):
+        helper = self.home / ".local/bin/mainframe-secret"
+        helper.parent.mkdir(parents=True)
+        canonical = self.source / "shared/credentials/mainframe-secret"
+        existing = canonical.read_bytes() + b"\n# Compatible helper from a different revision.\n"
+        helper.write_bytes(existing)
+        helper.chmod(0o755)
+
+        self.apply()
+
+        self.assertNotIn(str(helper), self.adapter.receipt()["files"])
+        self.assertEqual(helper.read_bytes(), existing)
+        self.assertEqual(self.adapter.plan()[1]["changes"], [])
+
     def test_fresh_delivery_converges_without_native_calls(self):
         _, report = self.adapter.plan()
         self.assertTrue(report['changes'])
@@ -92,13 +181,13 @@ class ZCodeInstallationTests(unittest.TestCase):
         self.assertEqual(second['changes'], [])
         state = json.loads(self.adapter.state_path.read_text())
         reminder = state["components"]["hooks"]["mainframe-skill-reminder"]
-        self.assertEqual(reminder["delivery"], "installed")
-        self.assertEqual(reminder["verification"], "pending")
-        self.assertNotIn("reason", reminder)
-        self.assertTrue((self.adapter.hooks / "detectors" / "mainframe-skill-reminder.py").exists())
-        self.assertTrue(any("mainframe-skill-reminder" in path
-                             for path in self.adapter.receipt()["files"]))
-        self.assertIn("mainframe-skill-reminder", (self.adapter.config).read_text())
+        self.assertEqual(reminder["delivery"], "unsupported")
+        self.assertNotIn("verification", reminder)
+        self.assertIn("effective skill policy", reminder["reason"])
+        self.assertFalse((self.adapter.hooks / "detectors" / "mainframe-skill-reminder.py").exists())
+        self.assertFalse(any(record["component"] == "hooks.mainframe-skill-reminder"
+                             for record in self.adapter.receipt()["files"].values()))
+        self.assertNotIn("mainframe-skill-reminder", self.adapter.config.read_text())
         init_command = (self.adapter.commands / "mainframe-tickets-init.md").read_text()
         self.assertIn("<!-- MAINFRAME ticket rules: begin -->", init_command)
         self.assertIn("<!-- MAINFRAME ticket entry: end -->", init_command)
@@ -511,7 +600,7 @@ class ZCodeInstallationTests(unittest.TestCase):
         self.assertEqual(reports[2]['file_change_count'], 0)
         manifest = json.loads((self.source / 'ADAPTATION.example.json').read_text())
         component_count = sum(len(group) for group in manifest['components'].values())
-        expected_delivery = {'pending': 1, 'unsupported': 6}
+        expected_delivery = {'pending': 2, 'unsupported': 7}
         expected_delivery['installed'] = component_count - sum(expected_delivery.values())
         self.assertEqual(reports[2]['planned_delivery'], expected_delivery)
         self.assertEqual(reports[2]['planned_verification'], {
@@ -519,6 +608,7 @@ class ZCodeInstallationTests(unittest.TestCase):
         })
         self.assertEqual(len(reports[2]['next_actions']), 1)
         state = json.loads(self.adapter.state_path.read_text())
+        self.assertEqual(state['components']['hooks']['mainframe-dev-servers']['delivery'], 'pending')
         self.assertFalse(any(row.get('verification') == 'passed' for group in state['components'].values() for row in group.values()))
 
     def test_current_build_allows_only_bounded_existing_skill_updates(self):

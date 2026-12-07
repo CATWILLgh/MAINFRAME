@@ -22,6 +22,7 @@ class PackageTests(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.root = self.base / 'source'
         shutil.copytree(ROOT / 'plugins', self.root / 'plugins')
+        shutil.copy2(ROOT / 'ADAPTATION.example.json', self.root)
         self.output = self.base / 'packages'
 
     def build(self, output=None):
@@ -51,24 +52,31 @@ class PackageTests(unittest.TestCase):
                 manifest = json.load(packed.extractfile('package/package.json'))
                 self.assertEqual(manifest['name'], '@mainframe/' + name)
                 self.assertFalse(manifest.get('scripts'))
+                self.assertEqual(manifest['engines']['dsh'], '0.2.2-rc.1 || 0.2.3-alpha.2')
+                if name in {'activity-analytics', 'secrets-vault'}:
+                    self.assertEqual(packed.extractfile('package/private-ui.js').read(),
+                                     (self.root / 'plugins/dsh/private-ui.mjs').read_bytes())
                 if name in {'activity-analytics', 'message-time', 'secrets-vault'}:
-                    self.assertEqual(manifest['engines']['dsh'], '0.2.2-rc.1')
                     self.assertNotIn('package/README.md', packed.getnames())
                     self.assertNotIn('package/schema-fixture.mjs', packed.getnames())
                     self.assertNotIn('package/discovery-benchmark.mjs', packed.getnames())
                 if name == 'message-time':
                     self.assertEqual(manifest['dependencies']['@deepseek-ai/schemastery'], '~3.19.0')
                 if name == 'session-collaboration':
-                    self.assertEqual(item['version'], '0.5.1')
-                    self.assertEqual(manifest['version'], '0.5.1')
+                    self.assertEqual(item['version'], '0.5.4')
+                    self.assertEqual(manifest['version'], '0.5.4')
                     for runtime in ('core.js', 'selftest.js', 'wait-many.js', 'tasks.js',
                                     'storage.js', 'lifecycle-management.js', 'lifecycle-reads.js', 'model-selection.js', 'tool-surface.js'):
-                        self.assertIn('package/' + runtime, packed.getnames())
+                        self.assertEqual(
+                            packed.extractfile('package/' + runtime).read(),
+                            (self.root / 'plugins/dsh/session-collaboration' / runtime).read_bytes(),
+                            runtime,
+                        )
                     self.assertFalse(any(member.endswith('.test.js') for member in packed.getnames()))
                     self.assertFalse(manifest.get('dependencies'))
-                    self.assertEqual(manifest['peerDependencies']['@deepseek-ai/dsh-storage-domain'], '0.2.2-rc.1')
-                    self.assertEqual(manifest['peerDependencies']['@deepseek-ai/dsh-session-title'], '0.2.2-rc.1')
-                    self.assertEqual(manifest['peerDependencies']['zod'], '4.4.3')
+                    self.assertEqual(manifest['peerDependencies']['@deepseek-ai/dsh-storage-domain'], '0.2.2-rc.1 || 0.2.3-alpha.2')
+                    self.assertEqual(manifest['peerDependencies']['@deepseek-ai/dsh-session-title'], '0.2.2-rc.1 || 0.2.3-alpha.2')
+                    self.assertEqual(manifest['peerDependencies']['zod'], '4.4.3 || 4.6.6')
                 if name == 'secrets-vault':
                     self.assertEqual(packed.getmember('package/ssh-askpass').mode, 0o755)
                     self.assertIn('package/core/index.js', packed.getnames())
@@ -132,6 +140,12 @@ class PackageTests(unittest.TestCase):
             finally:
                 extra.unlink()
 
+    def test_rejects_stale_generated_admission_module(self):
+        (self.root / 'plugins/dsh/secrets-vault/private-ui.js').write_text('// outdated')
+        with self.assertRaisesRegex(Conflict, 'Stale DSH private UI admission module'):
+            self.build()
+        self.assertFalse(self.output.exists())
+
     def test_rejects_install_scripts_before_output(self):
         manifest_file = self.root / 'plugins/dsh/message-time/package.json'
         manifest = json.loads(manifest_file.read_text())
@@ -140,6 +154,36 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(Conflict, 'installation scripts'):
             self.build()
         self.assertFalse(self.output.exists())
+
+    def test_rejects_development_files_declared_as_runtime(self):
+        manifest_file = self.root / 'plugins/dsh/message-time/package.json'
+        manifest = json.loads(manifest_file.read_text())
+        manifest['files'].append('test.mjs')
+        manifest_file.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(Conflict, 'Unexpected DSH runtime payload'):
+            self.build()
+        self.assertFalse(self.output.exists())
+
+    def test_package_requires_the_exact_plugin_inventory(self):
+        path = self.root / 'ADAPTATION.example.json'
+        original = path.read_text()
+        for change in ('missing', 'redirected', 'wrong-state', 'bad-shape'):
+            with self.subTest(change=change):
+                document = json.loads(original)
+                plugins = document['components']['plugins']
+                if change == 'missing':
+                    del plugins['message-time']
+                elif change == 'redirected':
+                    plugins['message-time']['source'] = 'plugins/dsh/workspace-transfer-safe'
+                elif change == 'wrong-state':
+                    plugins['message-time']['delivery'] = 'installed'
+                else:
+                    document['components']['plugins'] = []
+                path.write_text(json.dumps(document))
+                output = self.base / change
+                with self.assertRaisesRegex(Conflict, 'DSH plugin inventory'):
+                    self.build(output)
+                self.assertFalse(output.exists())
 
 
 if __name__ == '__main__':

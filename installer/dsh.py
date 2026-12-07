@@ -18,7 +18,7 @@ SOURCE_FILES = {
         'README.md', 'build-client.mjs', 'client.js', 'client.template.js',
         'client.test.mjs', 'cordis.patch.yml', 'delivery.test.mjs', 'host.test.mjs',
         'icon.svg', 'index.js', 'outbox.js', 'outbox.test.mjs', 'package.json',
-        'store.js', 'store.test.mjs', 'time.js', 'time.test.mjs', 'localization.test.mjs',
+        'store.js', 'private-ui.js', 'store.test.mjs', 'time.js', 'time.test.mjs', 'localization.test.mjs',
         'locale/en.json', 'locale/ru.json',
     },
     'message-time': {
@@ -39,12 +39,25 @@ SOURCE_FILES = {
         'index.js', 'legacy-guard.test.mjs', 'operations.js', 'operations.test.mjs', 'package.json',
         'recovery-host.test.mjs', 'recovery-store.js', 'recovery-ui.test.mjs',
         'recovery.test.mjs', 'recovery-durability.test.mjs', 'modal-requests.test.mjs', 'tool-diagnostics.test.mjs',
-        'ssh-askpass', 'ssh-askpass.cjs', 'ui-contract.test.mjs',
+        'ssh-askpass', 'ssh-askpass.cjs', 'private-ui.js', 'ui-contract.test.mjs',
         'discovery-benchmark.mjs', 'http-synthetic.test.mjs', 'tool-contract.test.mjs',
         'vault-store.js', 'core/index.js', 'core/core.test.mjs', 'core/ownership.test.mjs', 'core/README.md',
         'locale/en.json', 'locale/ru.json',
     },
 }
+
+
+def plugin_sources(document: dict) -> dict[str, str]:
+    """Validate the exact plugin rows without preflighting other adapters."""
+    try:
+        rows = document['components']['plugins']
+    except (TypeError, KeyError) as error:
+        raise Conflict('The DSH plugin inventory requires an installer update.') from error
+    expected = {name: {'source': path, 'delivery': 'pending', 'verification': 'pending'}
+                for name, path in DSH_PLUGINS.items()}
+    if rows != expected:
+        raise Conflict('The DSH plugin inventory requires an installer update.')
+    return {name: row['source'] for name, row in rows.items()}
 
 
 class DSH:
@@ -53,8 +66,10 @@ class DSH:
         self.home = Path(home)  # Selection metadata only; never read or written.
         self.surface = surface
 
-    def _bundle(self, name: str, source: str) -> dict:
+    def _bundle(self, name: str, source: str) -> tuple[dict, dict, set[str]]:
         directory = self.root / source
+        if directory.resolve() != directory:
+            raise Conflict(f'Unexpected DSH source alias: {directory}')
         expected = SOURCE_FILES[name]
         present = set()
         # Inspect metadata first: do not open unknown/private files or symlinks.
@@ -72,7 +87,8 @@ class DSH:
         if missing := expected - present:
             raise Conflict(f'Missing DSH payload in {name}: {", ".join(sorted(missing))}')
         try:
-            manifest = json.loads(regular_bytes(directory / 'package.json'))
+            manifest_bytes = regular_bytes(directory / 'package.json')
+            manifest = json.loads(manifest_bytes)
         except (ValueError, TypeError) as error:
             raise Conflict(f'Invalid DSH package manifest: {name}') from error
         if (not isinstance(manifest, dict) or manifest.get('name') != f'@mainframe/{name}'
@@ -97,29 +113,39 @@ class DSH:
         if name in {'activity-analytics', 'message-time', 'secrets-vault'}:
             development.add('README.md')
         runtime = {item for item in expected if item not in development and not item.endswith(('.test.js', '.test.mjs')) and item != 'test.mjs'}
+        if extra := covered - runtime:
+            raise Conflict(f'Unexpected DSH runtime payload in {name}: {", ".join(sorted(extra))}')
         if missing := runtime - covered:
             raise Conflict(f'Incomplete DSH runtime payload in {name}: {", ".join(sorted(missing))}')
+        if 'private-ui.js' in runtime:
+            if regular_bytes(directory / 'private-ui.js') != regular_bytes(directory.parent / 'private-ui.mjs'):
+                raise Conflict(f'Stale DSH private UI admission module in {name}; run its build-client.mjs.')
         if name == 'secrets-vault' and not (directory / 'ssh-askpass').stat().st_mode & 0o111:
             raise Conflict('DSH vault ssh-askpass must remain executable.')
         requirements = ['Install through the native profile package manager; source execution needs DSH_PROFILE_DIR or an explicit profileDirectory override.'] if name in {'activity-analytics', 'secrets-vault'} else []
         if name == 'activity-analytics':
             requirements.append('The DSH Host runtime must expose usable node:sqlite.')
         if name == 'secrets-vault':
-            requirements.append('Build a release package using the Host Node runtime; source directories alone are not user installs.')
-        return {
+            requirements.append('The packaged Vault uses the DSH Host Node runtime with node:crypto.')
+        hashes = {item: digest(manifest_bytes if item == 'package.json' else regular_bytes(directory / item))
+                  for item in sorted(expected)}
+        report = {
             'source': source, 'package': manifest['name'], 'version': manifest['version'],
             'source_target': str(directory),
             'install_target': None,
             'packaging': 'Run install.py dsh package; install the resulting persistent .tgz archives, not source links.',
-            'source_files': {item: digest(regular_bytes(directory / item)) for item in sorted(expected)},
+            'source_files': hashes,
             'requirements': requirements,
             'handoff': {'tool': 'plugin_manager', 'actions': ['list_bundles', 'install_bundle'],
                         'target': None, 'requires': 'Build independent .tgz packages first.'},
         }
+        return report, manifest, runtime
 
     def plan(self):
         source = inventory(self.root, 'dsh')
-        bundles = {name: self._bundle(name, path) for name, path in DSH_PLUGINS.items()}
+        bundles = {}
+        for name, path in plugin_sources(source).items():
+            bundles[name], _, _ = self._bundle(name, path)
         pending = {
             component: ('Use plugin_manager after checking the selected profile and required configuration; '
                         'then verify native activation separately.' if component[0] == 'plugins' else
@@ -129,11 +155,11 @@ class DSH:
         state = reconcile_state(source, {}, {'product': 'dsh', 'surface': self.surface},
                                 unchanged=False, pending=pending)
         return [], {
-            'product': 'dsh', 'mode': 'source-plugin-handoff',
+            'product': 'dsh', 'mode': 'source-plugin-handoff', 'surface': self.surface,
             'verification_scope': 'repository-source-only',
             'source_verified': True, 'profile_verified': False,
             'source_checks': ['exact file boundary', 'package identity and manifest shape',
-                              'declared runtime payload coverage', 'source hashes'],
+                              'exact declared runtime payload', 'source hashes'],
             'composition_verified': False,
             'changes': [], 'bundles': bundles, 'state': state,
             'limitations': [

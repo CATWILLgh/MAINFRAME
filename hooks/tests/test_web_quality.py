@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -223,6 +224,25 @@ class WebQualityTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assert_web_lines(name + ".css", text, "validate-input-after-interaction", lines)
 
+    def test_standalone_css_preserves_parser_recovery_positions_and_source_filters(self):
+        cases = (
+            ("html-comments", "\n<!--\n" + INVALID + "-->\n\n" + INVALID, [3, 6]),
+            ("recovered-eof", "a { padding: 0 }\ninput:invalid { color: red;", [2]),
+            ("nested", "@layer forms {\n .form {\n  textarea:invalid { outline: solid red }\n }\n}", [3]),
+            ("same-line", "input:invalid { color: red } textarea:invalid { color: blue }", [1, 1]),
+            ("dense", "body{" + "color:red;" * 130 + "}" + INVALID, []),
+            ("license", "/*! Widget Author Example 1.2.3. Copyright 2025 The Widget Team. All rights reserved. */\n" + INVALID, []),
+        )
+        # Compare parser semantics, including intentional full-scanner fallback.
+        # The edit-budget and timeout tests exercise the production deadline.
+        def run_parser(command, **options):
+            return subprocess.run(command, **{**options, "timeout": 5})
+
+        with mock.patch.object(QUALITY, "_run_scanner", side_effect=run_parser):
+            for name, text, lines in cases:
+                with self.subTest(name=name):
+                    self.assert_web_lines(name + ".css", text, "validate-input-after-interaction", lines)
+
     def test_changed_rule_semantics_do_not_claim_inherited_findings_from_old_snapshots(self):
         path = self.workspace / "upgrade.html"
         path.write_text(CDN + CDN.replace("jquery@3.7.1", "jquery@3.7.0"))
@@ -295,7 +315,8 @@ class WebQualityTests(unittest.TestCase):
             mock.patch.object(QUALITY, "_modern_web_findings", side_effect=consume_web_budget),
             mock.patch.object(QUALITY, "_python_findings", side_effect=scan_python),
         ):
-            QUALITY.capture_before("web", self.workspace, "budget", paths, state_root=self.state)
+            before = QUALITY.capture_before("web", self.workspace, "budget", paths, state_root=self.state)
+            self.assertIn("the scan time budget expired", before.advisory or "")
             self.assertEqual(calls[0], "security")
             calls.clear()
             worker.write_text("eval(value)\n")
@@ -405,6 +426,33 @@ class WebQualityTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     QUALITY._modern_web_findings(INVALID, self.workspace / "form.css", self.workspace)
 
+    def test_post_edit_explains_web_timeout_without_exposing_scanner_details(self):
+        cases = (
+            ("scanner-timeout", subprocess.TimeoutExpired("private scanner details", 1),
+             "Modern web review was unavailable for the edited file because the scan time budget expired."),
+            ("filesystem-timeout", TimeoutError("private scanner details"),
+             "Modern web review was unavailable for the edited file."),
+            ("scanner-error", RuntimeError("private scanner details"),
+             "Modern web review was unavailable for the edited file."),
+        )
+        for name, error, message in cases:
+            with self.subTest(name=name):
+                self.state = Path(self.temporary.name) / name
+                path = self.workspace / (name + ".css")
+                with (
+                    mock.patch.object(QUALITY.shutil, "which", return_value="/synthetic/modern-web-guidance"),
+                    mock.patch.object(QUALITY, "_run_scanner", side_effect=error),
+                ):
+                    self.assertEqual(self.capture(name, path), QUALITY.QualityResult())
+                    path.write_text(INVALID)
+                    result = self.after(name)
+                    self.assertIn(message, result.advisory or "")
+                    self.assertNotIn("private scanner details", result.advisory or "")
+                    self.assertIsNone(result.block_reason)
+                    self.assertEqual(self.after(name), QUALITY.QualityResult())
+                    self.assertEqual(self.capture("repeat", path), QUALITY.QualityResult())
+                    self.assertEqual(self.after("repeat"), QUALITY.QualityResult())
+
     def test_findings_must_belong_to_the_addressed_snapshot(self):
         finding = {"file": "source.css", "line": 1}
         for replacement in ({"file": "unrelated.css"}, {"line": 99}, {"line": True}):
@@ -443,6 +491,37 @@ class WebQualityTests(unittest.TestCase):
         with mock.patch.object(QUALITY.shutil, "which", return_value=str(executable)):
             with self.assertRaisesRegex(RuntimeError, "web scanner failed"):
                 QUALITY._modern_web_findings(ENTER, self.workspace / "form.ts", self.workspace)
+
+    def test_incomplete_optional_css_parser_preserves_attributed_findings(self):
+        executable = shutil.which("modern-web-guidance")
+        installed = subprocess.check_output(
+            [executable, "--mainframe-rules", "console.log(process.argv[2])"], text=True, timeout=5,
+        ).strip()
+        modules = self.workspace / "node_modules"
+        scanner = modules / "modern-web-guidance/skills/modern-web-guidance/legacy-scan.mjs"
+        scanner.parent.mkdir(parents=True)
+        shutil.copyfile(installed, scanner)
+        (self.workspace / "source.css").write_text("\n" + INVALID)
+        package = modules / "cssomnom"
+        for state in ("absent", "missing-entry", "missing-exports"):
+            with self.subTest(state=state):
+                if state == "missing-entry":
+                    package.mkdir()
+                    (package / "package.json").write_text(json.dumps({
+                        "name": "cssomnom", "version": "0.1.11", "type": "module",
+                    }))
+                if state == "missing-exports":
+                    (package / "dist").mkdir()
+                    (package / "dist/index.js").write_text("export const version = '0.1.11';")
+                output = subprocess.check_output([
+                    "node", "--input-type=module", "--eval", QUALITY._WEB_CSS_PROGRAM,
+                    "--", "mainframe-web-check", str(scanner), "unused-compiler", "source.css",
+                    "--json", "--guide", "validate-input-after-interaction",
+                ], cwd=self.workspace, text=True, timeout=5)
+                data = json.loads(output)
+                self.assertEqual(data["totalFindings"], 1)
+                finding, = data["guides"][0]["rules"][0]["findings"]
+                self.assertEqual((finding["file"], finding["line"]), ("source.css", 2))
 
     def test_scanner_is_isolated_and_raw_diagnostics_stay_out_of_findings(self):
         snapshots = []

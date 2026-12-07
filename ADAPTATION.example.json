@@ -222,6 +222,11 @@
         "delivery": "pending",
         "verification": "pending"
       },
+      "mainframe-review-incoming": {
+        "source": "commands/mainframe-review-incoming.md",
+        "delivery": "pending",
+        "verification": "pending"
+      },
       "mainframe-tickets-find": {
         "source": "commands/mainframe-tickets-find.md",
         "delivery": "pending",
@@ -249,6 +254,11 @@
       }
     },
     "hooks": {
+      "mainframe-dev-servers": {
+        "source": "hooks/mainframe-dev-servers.rs",
+        "delivery": "pending",
+        "verification": "pending"
+      },
       "mainframe-todo-limits": {
         "source": "hooks/mainframe-todo-limits.py",
         "delivery": "pending",

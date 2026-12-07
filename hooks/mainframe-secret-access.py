@@ -34,12 +34,34 @@ import shlex
 SIMPLE_WRAPPERS = {"builtin", "command", "exec"}
 SAFE_SET_MODES = {"--clipboard", "--prompt"}
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
+_LITERAL_STDOUT_TARGET = re.compile(
+    r"""(?:[^\s'"\\<>&;|()$`*?\[\]{}]|'[^']*'|"(?:[^"\\$`]|\\.)*"|\\.)+"""
+)
+
+
+def _strip_stdout_redirect(command: str, operator: int) -> str:
+    """Remove one trailing stdout redirect with a literal destination."""
+    width = 2 if command.startswith(">>", operator) else 1
+    target = command[operator + width:].strip(" \t")
+    if any(character in target for character in "\x00\r\n") or not _LITERAL_STDOUT_TARGET.fullmatch(target):
+        return command
+    try:
+        fields = shlex.split(target, posix=True)
+    except ValueError:
+        return command
+    if len(fields) != 1 or not fields[0]:
+        return command
+    start = operator
+    if operator >= 2 and command[operator - 1] == "1" and command[operator - 2] in " \t":
+        start -= 1
+    return command[:start]
 
 
 def _first_shell_command(command: str) -> str:
-    """Cut only an unquoted control operator; leave nested shell forms alone."""
+    """Keep direct set arguments and leave dynamic shell forms untouched."""
     quote = ""
     escaped = False
+    stdout_redirect = None
     for index, character in enumerate(command):
         if escaped:
             escaped = False
@@ -55,10 +77,15 @@ def _first_shell_command(command: str) -> str:
             quote = character
         elif character == "`" or command.startswith("$(", index):
             return command
+        elif character == ">" and stdout_redirect is None:
+            stdout_redirect = index
         elif character in ";&|\n":
             if character == "&" and index and command[index - 1] in "<>":
                 continue
-            return command[:index]
+            command = command[:index]
+            break
+    if stdout_redirect is not None:
+        return _strip_stdout_redirect(command, stdout_redirect)
     return command
 
 

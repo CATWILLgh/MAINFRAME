@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,6 +15,10 @@ try:
     import tomllib
 except ModuleNotFoundError:  # Python < 3.11 or an intentionally minimal runtime.
     tomllib = None  # type: ignore[assignment]
+
+
+MAX_FILE_BYTES = 1024 * 1024
+MAX_REQUIREMENTS_FILES = 16
 
 
 def fail(message: str) -> int:
@@ -26,7 +32,7 @@ def repository_boundary(root: Path) -> Path:
         if (current / ".git").exists():
             return current
         if current.parent == current:
-            return current
+            return root
         current = current.parent
 
 
@@ -37,17 +43,35 @@ def relative(root: Path, path: Path) -> str:
         return str(path)
 
 
-def parse_toml(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    if tomllib is None:
-        return None, "tomllib is unavailable; TOML content was not parsed"
+def read_project_file(path: Path, boundary: Path) -> bytes:
+    target = path.resolve(strict=True)
+    if not target.is_relative_to(boundary):
+        raise ValueError("resolves outside the project")
+    original = target.lstat()
+    if not stat.S_ISREG(original.st_mode):
+        raise ValueError("not a regular file")
+    if original.st_size > MAX_FILE_BYTES:
+        raise ValueError("size limit exceeded")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(target, flags), "rb") as handle:
+        opened = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(opened.st_mode) or not os.path.samestat(original, opened)
+                or target.resolve(strict=True) != target):
+            raise ValueError("file changed during inspection")
+        data = handle.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError("size limit exceeded")
+    return data
+
+
+def read_input(path: Path, boundary: Path, limitations: list[str]) -> bytes | None:
     try:
-        with path.open("rb") as handle:
-            value = tomllib.load(handle)
-    except (OSError, ValueError) as error:
-        return None, f"{path.name} could not be parsed: {type(error).__name__}"
-    if not isinstance(value, dict):
-        return None, f"{path.name} did not parse to a table"
-    return value, None
+        return read_project_file(path, boundary)
+    except ValueError as error:
+        limitations.append(f"{path.name}: {error}")
+    except (OSError, RuntimeError):
+        limitations.append(f"{path.name} could not be read")
+    return None
 
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -144,23 +168,17 @@ def collect_pyproject(data: dict[str, Any], limitations: list[str]) -> tuple[set
     }
 
 
-def collect_requirements(root: Path, limitations: list[str]) -> tuple[set[str], list[str]]:
+def collect_requirements(files: list[Path], boundary: Path, limitations: list[str]) -> set[str]:
     dependencies: set[str] = set()
-    files: list[str] = []
-    for path in sorted(root.glob("requirements*.txt")):
-        if not path.is_file():
+    for path in files:
+        source = read_input(path, boundary, limitations)
+        if source is None:
             continue
-        files.append(path.name)
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            limitations.append(f"{path.name} could not be read")
-            continue
-        for line in lines:
+        for line in source.decode("utf-8", errors="replace").splitlines():
             name = dependency_name(line)
             if name:
                 dependencies.add(name)
-    return dependencies, files
+    return dependencies
 
 
 SIGNALS: dict[str, dict[str, tuple[str, ...]]] = {
@@ -240,42 +258,55 @@ def main() -> int:
     if len(sys.argv) != 2:
         return fail("usage: python3 recon.py <package-root>")
 
-    root = Path(sys.argv[1]).resolve()
+    try:
+        root = Path(sys.argv[1]).resolve()
+    except (OSError, RuntimeError):
+        return fail("package root is unavailable")
     if not root.exists():
         return fail(f"package root does not exist: {root}")
     if not root.is_dir():
         return fail(f"package root is not a directory: {root}")
 
-    recognized = ["pyproject.toml", "setup.py", "setup.cfg", "Pipfile"]
-    requirements = sorted(path.name for path in root.glob("requirements*.txt") if path.is_file())
-    manifests = [name for name in recognized if (root / name).is_file()] + requirements
+    boundary = repository_boundary(root)
+    pyproject = root / "pyproject.toml"
+    pyproject_present = pyproject.exists() or pyproject.is_symlink()
+    requirements = sorted(root.glob("requirements*.txt"))
+    requirement_files = requirements[:MAX_REQUIREMENTS_FILES]
+    manifests = [name for name in ("setup.py", "setup.cfg", "Pipfile") if (root / name).is_file()]
+    manifests.extend(path.name for path in requirement_files)
+    if pyproject_present:
+        manifests.append(pyproject.name)
     if not manifests:
         return fail(f"no recognized Python package manifest found in: {root}")
 
     limitations: list[str] = []
+    if len(requirements) > MAX_REQUIREMENTS_FILES:
+        limitations.append("requirements file count limit exceeded")
     manifest_errors: list[str] = []
     dependencies: set[str] = set()
     metadata: dict[str, Any] = {"requires_python": None, "script_names": [], "configured_tools": []}
     pyproject_state = "absent"
 
-    pyproject = root / "pyproject.toml"
-    if pyproject.is_file():
-        data, error = parse_toml(pyproject)
-        if error:
-            if tomllib is None:
-                pyproject_state = "unparsed"
-                limitations.append(error)
-            else:
-                pyproject_state = "invalid"
-                manifest_errors.append(error)
+    if pyproject_present:
+        if tomllib is None:
+            pyproject_state = "unparsed"
+            limitations.append("tomllib is unavailable; TOML content was not parsed")
         else:
-            pyproject_state = "parsed"
-            dependencies, metadata = collect_pyproject(data or {}, limitations)
+            data = read_input(pyproject, boundary, limitations)
+            if data is None:
+                pyproject_state = "unavailable"
+            else:
+                try:
+                    manifest = tomllib.loads(data.decode("utf-8"))
+                except ValueError as error:
+                    pyproject_state = "invalid"
+                    manifest_errors.append(f"{pyproject.name} could not be parsed: {type(error).__name__}")
+                else:
+                    pyproject_state = "parsed"
+                    dependencies, metadata = collect_pyproject(manifest, limitations)
 
-    requirement_dependencies, requirement_files = collect_requirements(root, limitations)
-    dependencies.update(requirement_dependencies)
+    dependencies.update(collect_requirements(requirement_files, boundary, limitations))
 
-    boundary = repository_boundary(root)
     entrypoints = [
         path for path in ("manage.py", "app.py", "main.py", "wsgi.py", "asgi.py", "src/app.py", "src/main.py")
         if (root / path).is_file()
@@ -294,7 +325,7 @@ def main() -> int:
         "pyproject": {"status": pyproject_state, "parser": "tomllib" if tomllib is not None else None},
         "package_management": {
             "nearest_lockfile": nearest_lockfile(root, boundary),
-            "requirements_files": requirement_files,
+            "requirements_files": [path.name for path in requirement_files],
         },
         "runtime": {
             "requires_python": metadata["requires_python"],

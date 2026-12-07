@@ -1,5 +1,143 @@
 # ZCode bundled runtime hook evidence
 
+## Desktop 4.1.2.11125 public contract
+
+The [public-contract probe](../../../tests/probes/zcode_current_contract.cjs)
+runs the shared 4.x hook, discovery and subagent checks against the pinned
+runtime. [Build-specific bindings](../../../tests/probes/zcode_4_bindings.cjs)
+locate the reviewed functions and their call sites in each packaged build.
+
+```sh
+node tests/probes/zcode_current_contract.cjs /Applications/ZCode.app/Contents/Resources/glm/zcode.cjs 4.1.2.11125
+```
+
+On 4.1.2 an eligible built-in subagent under a coding-plan GLM-5.4 parent
+defaults to GLM-5.3-Flash when available. The same fixture on 4.0 inherits
+the parent selection. The checks also cover explicit role model and effort,
+parent inheritance and an unavailable Flash model. These cases concern model
+selection in the packaged code; the historical chats do not identify which
+role settings were active.
+
+On December 7, a disposable installation from revision `3d8bd50` using the
+3.18.2 mapping was upgraded through `install.py zcode plan/apply/verify`
+with `--zcode-app /Applications/ZCode.app`. The app plist selected build
+4.1.2.11125. Apply updated nine files. Verify reported zero changes and all
+eleven required executables ready, including Fallow and OpenSpec. With the
+scoped Rust dev-server advisory installed, the resulting inventory had 53
+installed components and eight unsupported full contracts. The repeated
+full plan and scoped dev-server verification also had zero changes.
+
+The fixture preserved a foreign handler, global and per-handler disables,
+a disabled skill, the saved subagent model, effort, color and instruction
+setting, and the native agent-state file. The
+[adapter regression tests](../../../tests/test_zcode_current.py) also exercise
+retired reminder files, separate shell and post-edit disables, and safe
+failure when required runtimes are unavailable. Interactive activation and
+model-visible outcomes require the [Desktop acceptance pass](zcode-acceptance.md).
+
+## Desktop 4.1.2.11125 goal verification and skill reader
+
+The [source probe](../../../tests/probes/zcode_412_goal_skill.cjs) checks the
+packaged runtime and Desktop host member against their reviewed hashes. With
+fixture ports it exercises repeated negative verdicts followed by success,
+deferral for ongoing background work, rejection of a stale execution ID,
+pause and resumption of the same goal. An accepted stop can still leave the
+goal active if the status write fails. The skill fixture discovers the
+project-harness Markdown, reads it, resolves its guidance link and honors its
+disabled path.
+
+```sh
+node tests/probes/zcode_412_goal_skill.cjs /Applications/ZCode.app/Contents/Resources 4.1.2.11125
+```
+
+The host authorization and transport in this check are simulated. Live
+permission, UI delivery and model choice require their own evidence. See the
+[installer mapping](../zcode-installer.md) for supported delivery routes.
+
+## Desktop 4.0.0.10870 public contract
+
+On 2026-11-30 the installed macOS app reported build `4.0.0.10870`.
+The runtime SHA-256 matched its packaged resource record. The
+[public-contract probe](../../../tests/probes/zcode_current_contract.cjs)
+checks this digest before loading its build-specific assertions. Run against
+the shipped runtime with Node:
+
+```sh
+node tests/probes/zcode_current_contract.cjs /Applications/ZCode.app/Contents/Resources/glm/zcode.cjs 4.0.0.10870
+```
+
+The [hook checks](../../../tests/probes/zcode_400_contract.cjs) exercise the
+native registration, matcher, event payload, working-directory and Stop
+logic in isolation. The process-hook fixture observes the invoked arguments,
+working directory, input and temporary transcript cleanup. A returned native
+error or an interrupted Bash result can select `PostToolUseFailure` even when
+the handler returns normally. A successful edit reaches `PostToolUse` with
+the raw response. The ordinary child constructor omits the primary hook runner.
+
+The [discovery checks](../../../tests/probes/zcode_400_discovery.cjs) load
+user and project instructions, skills, slash commands and role profiles in a
+synthetic filesystem. They cover command arguments, disabled entries, saved
+role model and effort, and the child's effective tool list. The ordinary
+child receives `RespondToCoordinator`. Per-call Agent inputs still contain
+no model or effort selector.
+
+These checks exercise extracted code with simulated ports and inspect the
+call sites that connect it. Full installation remains governed by the
+[separate delivery mapping](../zcode-installer.md). Desktop activation and
+model decisions require their own evidence.
+
+## Desktop 4.0.0.10870 goal verification and pause
+
+The [goal pause probe](../../../tests/probes/zcode_goal_pause.cjs) checks the
+packaged `glm/zcode.cjs` and Desktop host `out/host/index.js` by SHA-256 before
+running selected functions with synthetic sessions, queued input, verifier
+replies and an in-memory SQLite database. Run it with Node supporting
+`node:sqlite` against the installed macOS application:
+
+```sh
+node tests/probes/zcode_goal_pause.cjs /Applications/ZCode.app/Contents/Resources
+```
+
+The host asks its verifier after a work turn. A negative verdict with a next
+action can schedule another turn even when the same prerequisite is missing.
+The verifier runs without model tools. A `PreToolUse` denial acts on tool
+calls, a `UserPromptSubmit` block can end a turn, and `Stop` can request more
+work inside that turn. None of these hook results persists a paused goal.
+An unanswered native question can also resolve empty under the host's policy.
+
+In the fixture, App session control stopped the current primary execution and
+persisted its active goal as paused before the next verifier call. Stale
+execution IDs were rejected. User resume continued the same target to a valid
+pass. The probe also exercises work still running in the background, input
+arriving between observation and stop, and a rejected pause write that left
+the goal active despite an applied interruption. These are bundled-code
+observations with simulated ports. Live IPC, approval prompts, provider usage
+and adoption by a model require separate evidence.
+
+The [delivered instructions](../../../skills/mainframe-project-harness/references/zcode-goals.md)
+give the authority and resumption boundaries. The [Desktop goal guide](https://zcode.z.ai/en/docs/goal)
+describes the goal card and user resume. This probe covers the goal mechanism
+independently of admission for installer changes.
+
+## Desktop 4.0.0.10870 project harness skill reader
+
+The [skill reader probe](../../../tests/probes/zcode_400_skill.cjs) pins the
+installed runtime by SHA-256 and exercises its private skill scanner and native
+Skill tool against the selected package in a simulated home. Run it with Node:
+
+```sh
+node tests/probes/zcode_400_skill.cjs
+```
+
+The scanner discovered the skill at user scope and respected a disabled path.
+The tool returned the full entrypoint and its base directory. Resolving the
+entrypoint's relative link there yielded the exact goal-control reference.
+The [installer tests](../../../tests/test_zcode_current.py) cover delivery
+to a disposable profile and rejection outside the selected build and package.
+The [public-contract probe](#desktop-40010870-public-contract) covers the
+surrounding runtime.
+Live discovery and selection by a model require separate observation.
+
 ## Desktop 3.18.2.10443 hook contract
 
 On 2026-11-17 the installed `dev.zcode.app` plist reported version `3.18.2`,
@@ -56,6 +194,13 @@ The probe establishes the following current contracts:
   with context can continue below the native cap of three. Ordinary Agent/Task
   child construction still omits hook runners and workspace-hook ports; the
   call schema still has no per-call model or reasoning-effort field.
+
+The native session builds `disabledPaths` from effective skill overrides and
+dynamic workflow settings, or uses a host-provided skill service. The probe
+checks that the native scanner excludes a disabled skill path. The `akt` and
+`B2o` tool events carry operation data and identity to `LPn` for serialization.
+They carry neither that policy nor the effective catalog. Use the native
+catalog for skill selection in this build.
 
 Selected anchors below are **UTF-8 byte offsets** in the pinned runtime:
 

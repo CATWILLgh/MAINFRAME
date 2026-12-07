@@ -29,6 +29,25 @@ def source_lines(count: int) -> str:
 
 
 class CodeQualityTests(unittest.TestCase):
+    def test_task_domain_prose_is_distinct_from_unfinished_markers(self) -> None:
+        source = (
+            '"""Addressed TODO edit validation.\n'
+            'Scoped Codex todo delivery.\n'
+            'Deliver only /todo: capture an idea.\n'
+            'TODO finish the missing validation.\n'
+            'Return the result. FIXME(parser): reject missing values.\n'
+            '"""\n'
+            '# XXX revisit this path\n'
+        )
+        findings = [row.line for row in QUALITY.scan_text(source, ".py")
+                    if row.label == "TODO/FIXME/HACK/XXX comment"]
+        self.assertEqual(sorted(findings), [4, 5, 7])
+
+        source = "// Explain the /todo command.\n/*\n * hack remove this workaround\n */\n"
+        findings = [row.line for row in QUALITY.scan_text(source, ".ts")
+                    if row.label == "TODO/FIXME/HACK/XXX comment"]
+        self.assertEqual(findings, [3])
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="mainframe-code-quality-")
         self.root = Path(self.temporary.name)

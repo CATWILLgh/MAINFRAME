@@ -22,6 +22,46 @@ class NativeRuntimePreparationTests(unittest.TestCase):
                    "synthetic-squawk", None, core.digest(binary))
         return binary, release
 
+    def test_hook_release_pins_platform_and_validates_bytes_before_execution(self):
+        manifest = self.home / "installer/native-hooks-release.json"
+        manifest.parent.mkdir(parents=True)
+        self.assertIsNone(runtime.hook_release_pin(self.home))
+        for document in ({}, {"version": "0.1.0", "sha256": {}}):
+            manifest.write_bytes(core.encode_json(document))
+            with self.subTest(document=document), self.assertRaises(core.Conflict):
+                runtime.hook_release_pin(self.home)
+        hashes = {"darwin-amd64": "1" * 64, "darwin-arm64": "2" * 64,
+                  "linux-amd64": "3" * 64, "linux-arm64": "4" * 64}
+        manifest.write_bytes(core.encode_json({"version": "0.1.0", "sha256": hashes}))
+        for system, machine, key in (("Darwin", "arm64", "darwin-arm64"),
+                                     ("Darwin", "x86_64", "darwin-amd64"),
+                                     ("Linux", "aarch64", "linux-arm64"),
+                                     ("Linux", "x86_64", "linux-amd64"),
+                                     ("Linux", "riscv64", None)):
+            with (self.subTest(system=system, machine=machine),
+                  mock.patch.object(runtime.platform, "system", return_value=system),
+                  mock.patch.object(runtime.platform, "machine", return_value=machine)):
+                expected = ("0.1.0", key, hashes[key]) if key else None
+                self.assertEqual(runtime.hook_release_pin(self.home), expected)
+        marker = self.home / "release-was-executed"
+        body = f"#!/bin/sh\ntouch '{marker}'\necho 'mainframe-hooks 0.1.0'\n".encode()
+        with (mock.patch.object(runtime, "_download_release", return_value=body) as download,
+              self.assertRaisesRegex(core.Conflict, "checksum")):
+            runtime.download_hook_release("0.1.0", "darwin-amd64", hashes["darwin-amd64"])
+        download.assert_called_once_with("CATWILLgh/MAINFRAME", "mainframe-hooks-v0.1.0",
+                                         "mainframe-hooks-darwin-amd64")
+        self.assertFalse(marker.exists())
+        for data, error in ((b"invalid executable bytes", "could not run on this platform"),
+                            (b"#!/bin/sh\necho 'other-tool 0.1.0'\n", "version probe"),
+                            (b"#!/bin/sh\necho 'mainframe-hooks 0.2.0'\n", "version probe")):
+            with (self.subTest(error=error, data=data),
+                  mock.patch.object(runtime, "_download_release", return_value=data),
+                  self.assertRaisesRegex(core.Conflict, error)):
+                runtime.download_hook_release("0.1.0", "linux-arm64", core.digest(data))
+        manifest.write_bytes(core.encode_json({"version": "0.1.0", "sha256": {"linux-arm64": "bad"}}))
+        with self.assertRaisesRegex(core.Conflict, "Invalid MAINFRAME hook release pin"):
+            runtime.hook_release_pin(self.home)
+
     def test_rejected_native_binary_does_not_leave_a_package_payload(self):
         binary, release = self.download("0.0.1")
         with (

@@ -8,10 +8,9 @@ active hook section.
 
 ## Reviewed Codex and ZCode events
 
-This table covers Codex Desktop `0.169.0-alpha.11.1` and ZCode Desktop
-`3.18.2.10443`. Evidence and activation details are version-specific.
-[Codex](../native/codex.md#desktop-01690-alpha111-delivery-compatibility)
-[ZCode](../native/zcode-evidence.md#desktop-318210443-hook-contract)
+This table covers Codex Desktop `0.173.0-alpha.4.1` and ZCode Desktop
+`4.1.2.11125`. Evidence and activation details are version-specific.
+[Codex](../native/codex.md) · [ZCode](../native/zcode-evidence.md#desktop-41211125-public-contract)
 
 | Canonical hook | Codex | ZCode |
 | --- | --- | --- |
@@ -23,16 +22,17 @@ This table covers Codex Desktop `0.169.0-alpha.11.1` and ZCode Desktop
 | `mainframe-code-quality` | Pre/post `apply_patch`, then `Stop` or `SubagentStop` | Pre/post `Write\|Edit` with failure cleanup, then `Stop` |
 | `mainframe-commit-checkpoint` | `PostToolUse apply_patch` | `PostToolUse Write\|Edit` |
 | `mainframe-fallow-quality` | `PreToolUse apply_patch` checks new-file existence. `PostToolUse` emits advice for exact edits. | `PostToolUse Write\|Edit` with exact reconstruction |
-| `mainframe-skill-reminder` | Pre/post `Bash` and `SubagentStart` for known roles | Pre/post `Bash` and `PostToolUse Read` in the primary runtime |
+| `mainframe-skill-reminder` | Pre/post `Bash` and `SubagentStart` for known roles | Unsupported because callback payloads lack effective skill policy |
 | `mainframe-subagent-selection` | `PreToolUse collaborationspawn_agent` when both fields are exposed | Unsupported by the ordinary `Agent` tool's per-call input schema |
+| `mainframe-dev-servers` (opt-in) | `SessionStart` resume or compact | Primary `SessionStart` resume or compact |
 
 Fallow advice stays on the successful edit event because neither reviewed
 product offers non-blocking model advice at `Stop`. ZCode ordinary subagents
 also lack a runner for these callbacks.
 
 Fresh reviewed Desktop mappings combine quality, Fallow, and checkpoint advice
-into one successful-edit callback and one context message. They also combine
-Bash guard output and skill advice.
+into one successful-edit callback and one context message. Both combine the
+Bash guards. Codex also includes eligible skill advice in that callback.
 Keep distinct detectors and disable markers behind these private transports.
 Isolate detector exceptions so an unavailable advisory cannot suppress a
 recognized denial from another detector. Limit combined text to 1600 characters
@@ -155,12 +155,19 @@ Compatibility probes keep child temporary files inside the parent's probe
 directory, which is removed after a process-group timeout as well as success.
 
 Modern Web Guidance uses the prepared CLI and requires Node.js 22 or later.
-The same managed Node.js generation includes the Svelte compiler. The ordinary
+The same managed Node.js generation includes the Svelte compiler and requests
+the optional `cssomnom` parser pinned to the version in the tested web scanner.
+The hook checks the scanner build and parser before using the shorter CSS path. The ordinary
 CLI still serves guide lookup and broad scans. Its maintained launcher also
 provides an internal mode for the hook's embedded rules using local parser
 modules. A legacy launcher or missing/incompatible compiler requires runtime
 preparation before activating new hook files. Compatible newer releases must
 pass the own-rule samples, including Svelte and multiple resource attribution.
+During explicit preparation, an older MAINFRAME-owned Node.js generation can
+gain the CSS parser through a staged replacement. If optional acquisition
+fails, the installer reports it and retains the working full scanner.
+Externally managed npm installations can supply `cssomnom@0.1.11` alongside
+`modern-web-guidance`. Ordinary edits and read-only verification install nothing.
 Prepare dependencies during delivery, before changing hook files or registrations.
 Keep the official package's license and third-party notices intact; see
 [provenance](../../../THIRD_PARTY_NOTICES.md).
@@ -222,6 +229,16 @@ waits, nonregular files, disabled legacy layouts, per-detector fault isolation,
 Unicode wire budgets, and multi-channel consolidation. Native installed-build
 contract tests remain separate from disposable source fixtures and can reject
 an unreviewed application upgrade.
+
+For prospective commits, the canonical [regressions](../../../hooks/tests/test_commit_secrets.py)
+and the disposable [Codex](../../../tests/test_codex_current.py) and
+[ZCode](../../../tests/test_zcode_hook.py) bridge tests cover incomplete
+message input. An unreadable message file yields advice on the full binding.
+After preparation, a separate commit call checks the resulting file and
+selected content. For a subdirectory commit, compare two same-named files
+and check the one selected by Git, including previously staged content when
+the commit mode includes it. A binding without a verified shell directory
+retains its metadata-only scope.
 
 For edit-dependent hooks, perform a real harmless native edit, observe the
 newly introduced finding, repair it, and prove the finding clears. For a

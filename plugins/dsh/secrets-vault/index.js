@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hasAuthenticationService, isPrivateUiPeer } from './private-ui.js';
 import { realpathSync } from 'node:fs';
 
 // DSH installs profile bundles below profile/node_modules, including pnpm links.
@@ -20,7 +21,7 @@ import { RecoveryStore } from './recovery-store.js';
 import { httpOperation, sshOperation } from './operations.js';
 import { importClipboard } from './clipboard.js';
 
-export const inject = ['connection','tools','systemPrompt','agents'];
+export const inject = ['connection','tools','systemPrompt','agents', ...(hasAuthenticationService ? ['connection.authentication'] : [])];
 const FIELDS = ['name','kind','description','url','username','host','port','tags','allowAgentUse'];
 function metadata(value = {}) {
   const result = {};
@@ -118,7 +119,7 @@ export function apply(ctx, config = {}) {
   }
   ctx.effect(()=>ctx.connection.fetch.register({path:'/api/secrets-vault/ui',methods:['POST'],requestBody:'buffered',fetch:async request=>{
     const admission=ctx.connection.admit(request);
-    if ('rejection' in admission || admission.peer!==ctx.connection.browserPeer || request.headers.get('x-secrets-vault-ui')!=='1' || !request.headers.get('content-type')?.startsWith('application/json')) return new Response(null,{status:403});
+    if ('rejection' in admission || !isPrivateUiPeer(ctx.connection, admission.peer) || request.headers.get('x-secrets-vault-ui')!=='1' || !request.headers.get('content-type')?.startsWith('application/json')) return new Response(null,{status:403});
     const headers={'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'};
     try {
       const raw=await request.text(); if(raw.length>1200000) return new Response(null,{status:413});

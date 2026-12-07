@@ -28,6 +28,11 @@ does not establish native discovery, behavior, or enforcement.
 
 ## Per-component evidence
 
+For dev-server advice the [native hook guide](native-hook-releases.md#dev-server-advisory)
+covers the linked-worktree and server-exit checks and live Desktop acceptance.
+The installer lifecycle suite exercises the exact release executable in both
+products' disposable profiles when `MAINFRAME_TEST_NATIVE_BINARY` is set.
+
 This matrix defines adapter behavior evidence. Apply the reuse and execution
 boundary below before deciding which checks an ordinary installation needs.
 
@@ -133,6 +138,9 @@ native selection. Check the selected identity and actual successful reads. For
 hooks, first establish that the exact fixture callback ran; silence from an
 unregistered fixture cannot prove clean behavior or safe disable. For roles,
 inspect the actual child and native action result.
+
+Use the [implicit skill invocation probe](../../tests/probes/skill-invocation.md)
+to check the project-harness and React routing boundary in fresh sessions.
 
 Read relevant documentation and schemas once per mechanism and retain their
 small useful conclusions. Inspect diagnostic fields needed for the current

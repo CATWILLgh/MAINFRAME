@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -200,6 +201,127 @@ class TypeScriptReconTests(unittest.TestCase):
             result = self.successful_result()["runtime"]
             self.assertTrue(result["tsconfig_present"])
             self.assertIn("regular", result["tsconfig_error"])
+
+
+class ReconReadBoundaryTests(unittest.TestCase):
+    scripts = {
+        "frontend": ("node", "skills/mainframe-frontend/scripts/recon.mjs"),
+        "typescript": ("node", "skills/mainframe-typescript-backend/scripts/recon.mjs"),
+        "python": (sys.executable, "skills/mainframe-python-backend/scripts/recon.py"),
+    }
+    manifests = {"frontend": "package.json", "typescript": "package.json", "python": "pyproject.toml"}
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="recon-read-boundary-")
+        self.addCleanup(temporary.cleanup)
+        self.scratch = Path(temporary.name).resolve()
+        self.project = self.scratch / "project"
+        self.root = self.project / "package"
+        self.root.mkdir(parents=True)
+
+    def run_recon(self, skill: str) -> subprocess.CompletedProcess[str]:
+        executable, script = self.scripts[skill]
+        return subprocess.run(
+            [executable, str(Path(__file__).resolve().parents[1] / script), str(self.root)],
+            capture_output=True, text=True, timeout=3, check=False, cwd=self.root,
+        )
+
+    def write_manifest(self, skill: str, path: Path) -> None:
+        manifest = (
+            '[project]\ndependencies = ["fastapi"]\n' if skill == "python"
+            else '{"name":"example","dependencies":{"react":"^19","express":"^5"}}'
+        )
+        path.write_text(manifest, encoding="utf-8")
+
+    def test_required_manifests_cannot_redirect_outside_the_project(self) -> None:
+        for skill, filename in self.manifests.items():
+            with self.subTest(skill=skill):
+                manifest = self.root / filename
+                redirected = self.project / f"unowned-{filename}"
+                self.write_manifest(skill, redirected)
+                manifest.symlink_to(redirected)
+                try:
+                    process = self.run_recon(skill)
+                finally:
+                    manifest.unlink()
+                if skill == "python":
+                    result = json.loads(process.stdout)
+                    self.assertEqual(result["status"], "partial")
+                    self.assertIn("outside", " ".join(result["limitations"]))
+                    self.assertEqual(result["signals"]["frameworks"], [])
+                else:
+                    self.assertEqual(process.returncode, 2)
+                    self.assertIn("outside", process.stderr)
+                    self.assertEqual(process.stdout, "")
+
+    def test_manifest_aliases_inside_a_repository_still_work(self) -> None:
+        (self.project / ".git").mkdir()
+        for skill, filename in self.manifests.items():
+            with self.subTest(skill=skill):
+                manifest = self.root / filename
+                shared = self.project / f"shared-{filename}"
+                self.write_manifest(skill, shared)
+                manifest.symlink_to(shared)
+                try:
+                    process = self.run_recon(skill)
+                finally:
+                    manifest.unlink()
+                self.assertEqual(process.returncode, 0, process.stderr)
+                result = json.loads(process.stdout)
+                signals = result["frameworks"] if skill == "typescript" else result["signals"]["frameworks"]
+                self.assertIn({"frontend": "react", "typescript": "express", "python": "fastapi"}[skill], signals)
+                self.assertEqual(result["repository_boundary"], str(self.project))
+
+    def test_optional_inputs_report_outside_project_without_losing_available_evidence(self) -> None:
+        (self.project / ".git").mkdir()
+        (self.root / "package.json").write_text('{"dependencies":{"react":"^19"}}', encoding="utf-8")
+        self.write_manifest("python", self.root / "pyproject.toml")
+        fixtures = {
+            "components.json": ("frontend", "{}"),
+            "tsconfig.json": ("typescript", '{"compilerOptions":{"strict":true}}'),
+            "requirements-extra.txt": ("python", "flask\n"),
+        }
+        for filename, (skill, content) in fixtures.items():
+            with self.subTest(skill=skill):
+                outside = self.scratch / filename
+                outside.write_text(content, encoding="utf-8")
+                (self.root / filename).symlink_to(outside)
+                process = self.run_recon(skill)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                result = json.loads(process.stdout)
+                if skill == "typescript":
+                    self.assertTrue(result["runtime"]["tsconfig_present"])
+                    self.assertIn("outside", result["runtime"]["tsconfig_error"])
+                    self.assertIsNone(result["runtime"]["direct_compiler_options"]["strict"])
+                else:
+                    self.assertEqual(result["status"], "partial")
+                    self.assertIn("outside", " ".join(result["limitations"]))
+                    self.assertEqual(result["signals"]["frameworks"], ["react" if skill == "frontend" else "fastapi"])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires a named pipe")
+    def test_nonregular_manifests_dont_block(self) -> None:
+        os.mkfifo(self.root / "package.json")
+        for skill in ("frontend", "typescript"):
+            with self.subTest(skill=skill):
+                process = self.run_recon(skill)
+                self.assertEqual(process.returncode, 2)
+                self.assertIn("regular", process.stderr)
+        os.mkfifo(self.root / "pyproject.toml")
+        process = self.run_recon("python")
+        result = json.loads(process.stdout)
+        self.assertEqual(result["status"], "partial")
+        self.assertIn("regular", " ".join(result["limitations"]))
+
+    def test_python_oversized_inputs_are_unavailable_before_parsing(self) -> None:
+        padding = " " * (1024 * 1024)
+        (self.root / "pyproject.toml").write_text('[project]\ndependencies = ["fastapi"]\n' + padding, encoding="utf-8")
+        (self.root / "requirements.txt").write_text("flask\n" + padding, encoding="utf-8")
+        process = self.run_recon("python")
+        result = json.loads(process.stdout)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["signals"]["frameworks"], [])
+        self.assertTrue(all("size" in message for message in result["limitations"]))
+        self.assertEqual(len(result["limitations"]), 2)
 
 
 if __name__ == "__main__":

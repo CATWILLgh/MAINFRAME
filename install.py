@@ -19,9 +19,10 @@ if os.name != "posix":
     print('{"error": "This installer currently targets macOS and Linux."}', file=sys.stderr)
     raise SystemExit(2)
 
-from installer.codex import (Codex, HOOK_NAMES, KNOWN_RUNTIME, CONTENT_UPDATE_RUNTIMES,
-                             INSPECTED_DESKTOP_RUNTIMES, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
+from installer.codex import (Codex, HOOK_NAMES, CONTENT_UPDATE_RUNTIMES,
+                             EXTENDED_DESKTOP_RUNTIMES, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
                              desktop_version, native_version, mapping_supported, runtime_tools)
+from installer.dev_servers import NAME as DEV_SERVERS, controlled_hooks
 from installer.core import Conflict, installation_lock, restore, transact
 from installer.runtime import OPENSPEC_TOOLS, ensure as ensure_runtime, status as runtime_status, tools_for_hook
 
@@ -69,12 +70,39 @@ def main(argv=None):
     parser.add_argument("--executable", help="Codex executable for version and optional native discovery; never upgraded automatically")
     parser.add_argument("--native", action="store_true", help="Include read-only app-server discovery in verify; no model turns")
     parser.add_argument("--details", action="store_true", help="Include every changed path; default output groups files by component")
+    parser.add_argument("--native-selection", action="store_true",
+                        help="Allow a full Codex Desktop installation to promote its owned Python selection hook to the pinned release")
     parser.add_argument("--instructions-reviewed", action="store_true", help="The invoking agent has checked the existing and canonical instruction semantics")
     parser.add_argument("--hook", help="One maintained hook for enable/disable; default is all hooks for the selected product")
     parser.add_argument("--skill", help="Deliver only this exact canonical skill into an existing Desktop installation")
+    parser.add_argument("--rebind-credential-index", action="store_true",
+                        help="Repair a stale ZCode catalog reference using this checkout's existing ignored index only")
     parser.add_argument("--todo", action="store_true", help="Deliver only the project idea command and its addressed guard into an existing Codex or ZCode Desktop installation")
+    parser.add_argument("--dev-servers", action="store_true", help="Deliver or uninstall only the local development server hook")
+    parser.add_argument("--dev-servers-binary", type=Path, help="Absolute path to a trusted local mainframe-hooks build")
+    parser.add_argument("--dev-servers-sha256", help="Expected SHA-256 of that local executable")
     parser.add_argument("--output", type=Path, help="DSH package output directory outside the checkout; must not exist")
     args = parser.parse_args(argv)
+    if args.rebind_credential_index and (
+        args.product != "zcode" or args.surface != "desktop" or args.action not in ("plan", "apply", "verify")
+        or args.skill is not None or args.todo or args.dev_servers or args.hook or args.instructions_reviewed
+        or args.adopt_existing or args.native or args.native_selection
+    ):
+        parser.error("--rebind-credential-index requires a standalone ZCode Desktop plan, apply or verify")
+    if args.dev_servers:
+        if (args.product not in ("codex", "zcode") or args.surface != "desktop"
+                or args.action not in ("plan", "apply", "verify", "uninstall")
+                or args.todo or args.skill is not None or args.hook or args.native or args.native_selection
+                or args.adopt_existing or args.instructions_reviewed):
+            parser.error("--dev-servers requires a scoped Codex or ZCode Desktop plan/apply/verify/uninstall")
+    if args.dev_servers_binary is not None or args.dev_servers_sha256 is not None:
+        if (not args.dev_servers or args.action == "uninstall" or args.dev_servers_binary is None
+                or args.dev_servers_sha256 is None):
+            parser.error("--dev-servers-binary and --dev-servers-sha256 go together on a --dev-servers plan/apply/verify")
+    if args.native_selection and (args.product != "codex" or args.surface != "desktop"
+                                  or args.action not in ("plan", "apply", "verify")
+                                  or args.skill is not None or args.todo or args.hook):
+        parser.error("--native-selection requires a full Codex Desktop plan, apply or verify")
     if args.product != "dsh" and (args.action == "package" or args.output):
         parser.error("package/--output are DSH-only")
     if args.product == "dsh":
@@ -96,7 +124,9 @@ def main(argv=None):
             if not args.output:
                 parser.error("DSH package requires --output outside the checkout")
             from installer.dsh_package import build_packages
-            show(build_packages(root, args.output), args.details)
+            report = build_packages(root, args.output)
+            report["surface"] = args.surface
+            show(report, args.details)
             return 0
         _, report = DSH(root, args.home, surface=args.surface).plan()
         show(report, args.details)
@@ -127,7 +157,7 @@ def main(argv=None):
         return zcode_main(args, root, parser)
     if args.adopt_existing or args.zcode_home or args.zcode_app:
         parser.error("Options for another product cannot modify a Codex installation")
-    if args.hook and args.hook not in HOOK_NAMES:
+    if args.hook and args.hook not in (*HOOK_NAMES, DEV_SERVERS):
         parser.error("Unknown maintained Codex hook")
     codex_home = args.codex_home
     if codex_home is None and args.home.resolve() == Path.home().resolve() and os.environ.get("CODEX_HOME"):
@@ -144,7 +174,14 @@ def main(argv=None):
         else:
             executable = args.executable or shutil.which("codex")
             version = native_version(executable) if executable else None
-    adapter = Codex(root, args.home, codex_home, version, surface=args.surface)
+    if args.native_selection and version not in EXTENDED_DESKTOP_RUNTIMES:
+        raise Conflict("--native-selection requires a fully mapped Codex Desktop selection runtime.")
+    adapter = Codex(root, args.home, codex_home, version, surface=args.surface,
+                    promote_selection=args.native_selection)
+    if args.dev_servers:
+        return scoped_delivery(args, adapter)
+    if args.hook == DEV_SERVERS:
+        return control_dev_servers(args, adapter)
     codex_tools = runtime_tools(version, args.surface)
     if args.action == "enable" and any(
             row.get("component") == "hooks.mainframe-fallow-quality"
@@ -152,17 +189,27 @@ def main(argv=None):
         codex_tools = tuple(dict.fromkeys((*codex_tools, "fallow")))
     if args.todo or args.skill is not None:
         return scoped_delivery(args, adapter)
-    package_tools = codex_tools + OPENSPEC_TOOLS if mapping_supported(version, args.surface) else codex_tools
+    full_mapping = mapping_supported(version, args.surface)
+    content_update = args.surface == "desktop" and version in CONTENT_UPDATE_RUNTIMES
+    comparison_only = not (full_mapping or content_update)
+    if args.action in ("apply", "verify") and comparison_only:
+        raise Conflict(f"No inspected Codex mapping for full {args.surface} delivery on {version}. "
+                       "Check the version-specific scoped routes in the Codex installation guide.")
+    package_tools = codex_tools + OPENSPEC_TOOLS if full_mapping else codex_tools
     if args.action in ("plan", "verify"):
         changes, report = adapter.plan(args.instructions_reviewed)
         support = add_runtime_status(report, adapter, package_tools)
-        if version in CONTENT_UPDATE_RUNTIMES:
+        if comparison_only:
+            report["full_delivery_supported"] = False
+            report["delivery_mode"] = "Read-only comparison. Full apply and verify require an inspected mapping for this runtime."
+        elif content_update:
             adapter.validate_content_update(changes, adapter.receipt())
             report["delivery_mode"] = adapter.bounded_update_mode()
         if args.action == "verify":
             if version in DETECTOR_UPDATE_RUNTIMES | SELECTION_UPDATE_RUNTIMES | TEXT_UPDATE_RUNTIMES:
                 report["scoped_update_matches"] = not report["changes"]
-            report["structure_matches"] = not report["changes"] and support["ready"]
+            report["structure_matches"] = (not report["changes"] and support["ready"]
+                                           and report.get("native_selection") != "pending download")
             if args.native:
                 if not executable:
                     raise Conflict("Specify the installed Codex executable for native discovery.")
@@ -181,10 +228,6 @@ def main(argv=None):
                 )
         show(report, args.details)
         return 0 if args.action == "plan" or (report["structure_matches"] and report.get("native_discovery_passed", True)) else 1
-    if args.action == "apply" and not mapping_supported(version, args.surface) and version not in CONTENT_UPDATE_RUNTIMES:
-        raise Conflict("This installer targets the inspected Codex mapping for runtime " + KNOWN_RUNTIME +
-                       " and Desktop " + ", ".join(sorted(INSPECTED_DESKTOP_RUNTIMES)) +
-                       "; revalidate the native mapping for the detected runtime before activation. No runtime is upgraded automatically.")
     with installation_lock(adapter.lock_path):
         if args.action == "recover":
             restore(adapter.journal, adapter.allowed)
@@ -196,14 +239,18 @@ def main(argv=None):
             transact(adapter.control(args.action == "enable", args.hook), adapter.journal, adapter.allowed)
             if args.action == "disable":
                 time.sleep(6)  # Registered synchronous hooks have a five-second native timeout.
-            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else list(HOOK_NAMES)})
+            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else list(controlled_hooks(HOOK_NAMES, adapter.receipt(), adapter.hooks))})
         else:
             remove = args.action == "uninstall"
             changes, report = adapter.plan(args.instructions_reviewed, remove)
             if report.get("instruction_review"):
                 raise Conflict(report["instruction_review"])
+            if report.get("native_selection") == "pending download":
+                changes, report = adapter.plan(args.instructions_reviewed, prepare_native=True)
+                if report.get("instruction_review"):
+                    raise Conflict(report["instruction_review"])
             old_receipt = adapter.receipt()
-            if not remove and version in CONTENT_UPDATE_RUNTIMES:
+            if not remove and content_update:
                 adapter.validate_content_update(changes, old_receipt)
                 report["delivery_mode"] = adapter.bounded_update_mode()
             if not remove:
@@ -234,12 +281,32 @@ def main(argv=None):
     return 0
 
 
+def control_dev_servers(args, adapter):
+    # Reject an absent component before acquiring a lock in an otherwise untouched home.
+    if DEV_SERVERS not in controlled_hooks((), adapter.receipt(), adapter.hooks):
+        raise Conflict("The development server hook is not installed for this profile.")
+    with installation_lock(adapter.lock_path):
+        changes = adapter.control(args.action == "enable", DEV_SERVERS)
+        transact(changes, adapter.journal, adapter.allowed)
+    show({"hook_control": args.action, "hooks": [DEV_SERVERS]}, args.details)
+    return 0
+
+
 def scoped_delivery(args, adapter):
     def plan():
+        if args.rebind_credential_index:
+            from installer.zcode_catalog import plan_catalog_rebind
+            return plan_catalog_rebind(adapter)
+        if args.dev_servers:
+            from installer.dev_servers import plan_dev_servers
+            return plan_dev_servers(adapter, args.product, args.dev_servers_binary, args.dev_servers_sha256,
+                                    remove=args.action == "uninstall")
         return adapter.plan_todo() if args.todo else adapter.plan_skill(args.skill)
 
     tools = OPENSPEC_TOOLS if args.skill == "mainframe-openspec" else ()
-    if args.action == "apply":
+    if args.action in ("apply", "uninstall"):
+        if args.dev_servers and not adapter.receipt_path.is_file():
+            raise Conflict("Development server delivery requires an existing same-source Desktop installation.")
         with installation_lock(adapter.lock_path):
             changes, report = plan()
             if tools:
@@ -259,12 +326,14 @@ def scoped_delivery(args, adapter):
 
 
 def zcode_main(args, root, parser):
-    from installer.zcode import (ZCode, KNOWN_RUNTIME as ZCODE_RUNTIME,
+    from installer.zcode import (ZCode,
         FULL_MAPPING_RUNTIMES as ZCODE_FULL_MAPPING_RUNTIMES,
         CONTENT_UPDATE_RUNTIMES as ZCODE_CONTENT_UPDATE_RUNTIMES,
         SKILL_DELIVERY_RUNTIMES as ZCODE_SKILL_DELIVERY_RUNTIMES,
-        SINGLE_SKILL_RUNTIMES as ZCODE_SINGLE_SKILL_RUNTIMES,
+        PROJECT_HARNESS_SKILL_RUNTIME as ZCODE_PROJECT_HARNESS_SKILL_RUNTIME,
+        supports_single_skill as zcode_supports_single_skill,
         TODO_DELIVERY_RUNTIMES as ZCODE_TODO_DELIVERY_RUNTIMES,
+        RETIRED_SKILL_REMINDER as ZCODE_RETIRED_SKILL_REMINDER,
         runtime_tools as zcode_runtime_tools,
         desktop_version as zcode_version)
     if (args.codex_home
@@ -272,31 +341,46 @@ def zcode_main(args, root, parser):
         parser.error("The maintained ZCode route targets Desktop only and never starts a CLI agent")
     if args.adopt_existing and args.action not in ("plan", "apply", "verify"):
         parser.error("--adopt-existing applies only to a ZCode delivery plan, apply, or verify")
+    target_home = args.home.resolve()
+    target_config = (args.zcode_home or target_home / ".zcode").resolve()
     version = None
     if args.action in ("plan", "apply", "verify"):
-        # Isolated fixtures may supply their explicitly simulated runtime.
+        # Simulate a build only for an isolated home and config with no selected app.
         version = args.runtime_version
-        if args.home.resolve() == Path.home().resolve() or not version:
+        local_home = Path.home().resolve()
+        if (args.zcode_app is not None or not version or target_home == local_home
+                or target_config == (local_home / ".zcode").resolve()):
             observed_version = zcode_version(args.zcode_app or Path("/Applications/ZCode.app"))
             if version and version != observed_version:
                 raise Conflict("Supplied ZCode build conflicts with the selected Desktop application")
             version = observed_version
         permitted = (ZCODE_TODO_DELIVERY_RUNTIMES if args.todo else
                      ZCODE_FULL_MAPPING_RUNTIMES | ZCODE_CONTENT_UPDATE_RUNTIMES | ZCODE_SKILL_DELIVERY_RUNTIMES)
-        if args.skill is not None:
-            permitted = ZCODE_SINGLE_SKILL_RUNTIMES
-        if version not in permitted:
-            raise Conflict("Revalidate the maintained ZCode mapping for this build; supported full mapping is " + ZCODE_RUNTIME)
+        supported = (zcode_supports_single_skill(version, args.skill)
+                     if args.skill is not None else version in permitted)
+        if not args.dev_servers and not args.rebind_credential_index and not supported:
+            raise Conflict(f"Revalidate the maintained ZCode mapping for this operation on build {version}. "
+                           "Check the version-specific scoped routes in the ZCode installation guide.")
     from installer.zcode import HOOK_NAMES as ZCODE_HOOK_NAMES
-    if args.hook and args.hook not in ZCODE_HOOK_NAMES:
+    disabling_legacy_reminder = args.action == "disable" and args.hook == ZCODE_RETIRED_SKILL_REMINDER
+    if args.hook and args.hook not in (*ZCODE_HOOK_NAMES, DEV_SERVERS) and not disabling_legacy_reminder:
         parser.error("Unknown maintained ZCode hook")
-    adapter = ZCode(root, args.home, args.zcode_home, version, args.surface, args.adopt_existing)
+    adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing,
+                    require_credential_index=not (args.rebind_credential_index or args.dev_servers
+                                                  or args.hook == DEV_SERVERS or args.action == "recover"))
+    if args.dev_servers or args.rebind_credential_index:
+        return scoped_delivery(args, adapter)
+    if args.hook == DEV_SERVERS:
+        return control_dev_servers(args, adapter)
     zcode_tools = zcode_runtime_tools(version, args.surface)
     if args.action == "enable" and any(
             row.get("component") == "hooks.mainframe-fallow-quality"
             for row in adapter.receipt().get("files", {}).values()):
         zcode_tools = tuple(dict.fromkeys((*zcode_tools, "fallow")))
     if args.todo or args.skill is not None:
+        if args.action == "apply" and version == ZCODE_PROJECT_HARNESS_SKILL_RUNTIME:
+            # Reject ineligible homes before the scoped transaction opens its lock.
+            adapter.plan_skill(args.skill)
         return scoped_delivery(args, adapter)
     package_tools = zcode_tools + OPENSPEC_TOOLS if version in ZCODE_FULL_MAPPING_RUNTIMES else zcode_tools
     if args.action in ("plan", "verify"):
@@ -321,7 +405,7 @@ def zcode_main(args, root, parser):
                 provision_runtime(report, adapter, zcode_tools, args.hook)
             transact(adapter.control(args.action == "enable", args.hook), adapter.journal, adapter.allowed)
             if args.action == "disable": time.sleep(6)
-            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else list(ZCODE_HOOK_NAMES)})
+            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else list(controlled_hooks(ZCODE_HOOK_NAMES, adapter.receipt(), adapter.hooks))})
         else:
             remove = args.action == "uninstall"
             changes, report = adapter.plan(args.instructions_reviewed, remove)

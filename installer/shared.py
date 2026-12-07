@@ -218,11 +218,13 @@ def inventory(root: Path, product: str = "codex") -> dict:
              if path.is_dir() and not path.name.startswith(".")]
             if suffix is None else list((root / category).glob("*" + suffix))
         )
+        if category == "hooks":
+            paths.extend((root / category).glob("*.rs"))
         expected = {
             path.name if suffix is None else path.stem: path.relative_to(root).as_posix()
             for path in paths
         }
-        if {name: row.get("source") for name, row in components[category].items()} != expected:
+        if len(expected) != len(paths) or {name: row.get("source") for name, row in components[category].items()} != expected:
             raise Conflict(f"Inventory and canonical {category} differ.")
     expected_shared = {
         "credentials": {
@@ -249,7 +251,7 @@ def inventory(root: Path, product: str = "codex") -> dict:
             ):
                 raise Conflict(f"Invalid canonical source: {name}")
             sources.append(row["source"])
-    if len(sources) != 59 or len(sources) != len(set(sources)):
+    if len(sources) != 61 or len(sources) != len(set(sources)):
         raise Conflict("The source inventory identities require an installer update.")
     for relative in (f"ADAPTATION.{product}.json", "shared/credentials/credentials-index.md"):
         owner = subprocess.run(

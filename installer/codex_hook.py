@@ -598,7 +598,15 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
         if event != "PreToolUse" or data.get("tool_name") != "apply_patch":
             return None
         patch = _patch(data)
-        detector = _load_detector(name) if patch is not None else None
+        if patch is None:
+            return None
+        # A relative header can still address a note when cwd is inside .docs.
+        # Searching the whole patch conservatively includes moves and mixed edits.
+        if patch.startswith("*** Begin Patch") and ".docs" not in patch:
+            cwd = _cwd(data)
+            if cwd is not None and ".docs" not in cwd.parts:
+                return None
+        detector = _load_detector(name)
         if detector is None:
             return None
         reason = detector.check_patch(_workspace(data), _edit_patch(data, patch))

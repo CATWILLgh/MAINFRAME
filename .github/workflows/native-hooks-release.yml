@@ -1,0 +1,159 @@
+name: Native hook release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['mainframe-hooks-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: source
+        name: Identify the release source
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("native/mainframe-hooks/Cargo.toml", "rb"))["package"]["version"])')
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$GITHUB_REF_NAME" = "mainframe-hooks-v$version"
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, target: x86_64-unknown-linux-musl, platform: linux-amd64}
+          - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, platform: linux-arm64}
+          - {os: macos-15-intel, target: x86_64-apple-darwin, platform: darwin-amd64}
+          - {os: macos-15, target: aarch64-apple-darwin, platform: darwin-arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      VERSION: ${{ needs.source.outputs.version }}
+    defaults:
+      run:
+        working-directory: native/mainframe-hooks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - name: Prepare native target
+        run: |
+          rustup target add "$TARGET"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends musl-tools
+            # Use the native runner's musl toolchain for both Linux architectures.
+            if [[ "$PLATFORM" == linux-arm64 ]]; then
+              echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc" >> "$GITHUB_ENV"
+            else
+              echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc" >> "$GITHUB_ENV"
+            fi
+          fi
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Test the exact release binary on its target
+        run: |
+          cargo test --locked --release --target "$TARGET"
+          cargo build --locked --release --target "$TARGET"
+          binary="target/$TARGET/release/mainframe-hooks"
+          test "$("./$binary" --version)" = "mainframe-hooks $VERSION"
+          python3 -B tests/parity.py "$binary"
+          python3 -B tests/dev_servers.py "$binary"
+          MAINFRAME_TEST_NATIVE_BINARY="$PWD/$binary" PYTHONPATH=../../tests:../.. python3 -B -m unittest \
+            test_codex_current.CurrentCodexDeliveryTests.test_pinned_native_selection_through_installer \
+            test_dev_servers_delivery.DevServersDeliveryTests.test_release_binary_through_both_registered_desktop_callbacks
+          mkdir -p dist
+          cp "$binary" "dist/mainframe-hooks-$PLATFORM"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-${{ matrix.platform }}
+          path: native/mainframe-hooks/dist/mainframe-hooks-${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Collect notices for the distributed executables
+        if: matrix.platform == 'linux-amd64'
+        run: python3 ../../native/release_licenses.py dist/native-hooks-licenses.zip /usr/share/doc/musl/copyright
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.platform == 'linux-amd64'
+        with:
+          name: dependency-notices
+          path: native/mainframe-hooks/dist/native-hooks-licenses.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tested-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate the installer manifest from all four tested files
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          python3 native/release_manifest.py release-assets "$VERSION" > native-hooks-release.json
+          mv native-hooks-release.json release-assets/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependency-notices
+          path: release-assets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-hook-release
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.repository == 'CATWILLgh/MAINFRAME'
+    needs: [source, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-hook-release
+          path: assets
+      - name: Publish the tested files on their original tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_COMMIT: ${{ needs.source.outputs.commit }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$TESTED_COMMIT"
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --latest=false --title "$GITHUB_REF_NAME" \
+            --notes "Tested MAINFRAME hook executables and installer SHA-256 pins for $TESTED_COMMIT."

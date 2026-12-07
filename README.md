@@ -23,9 +23,12 @@ the requested surface.
 
 | Product | Full delivery mapping | Other maintained paths |
 | --- | --- | --- |
-| [Codex Desktop](docs/installation/codex-installer.md) | Engine `0.169.0-alpha.11.1` | `0.166.0-alpha.5.1` and `0.167.0-alpha.3.2` support skill-only updates of an existing installation. |
+| [Codex Desktop](docs/installation/codex-installer.md) | Engine `0.173.0-alpha.4.1` | `0.166.0-alpha.5.1` and `0.167.0-alpha.3.2` support skill-only updates of an existing installation. |
 | [Codex CLI](docs/installation/codex-installer.md) | Engine `0.153.4` | Read-only native discovery is available on the inspected CLI. |
-| [ZCode Desktop](docs/installation/zcode-installer.md) | Build `3.18.2.10443` | Build `3.17.2.9661` supports skill-only updates of an existing installation. |
+| [ZCode Desktop](docs/installation/zcode-installer.md) | Build `4.1.2.11125` | Existing installs support skill updates on `3.17.2.9661` and the project harness skill alone on `4.0.0.10870`. |
+
+Existing Codex Desktop `0.173.0-alpha.4.1` and ZCode Desktop `4.1.2.11125`
+installations have a scoped route for the [dev-server advisory](docs/installation/native-hook-releases.md#dev-server-advisory).
 
 Some hooks have narrower native bindings. Codex retains partial shell guards
 where the host omits the actual tool working directory, and both adapters
@@ -68,7 +71,7 @@ preparation use temporary storage; updates briefly retain old and new versions.
 
 ## What MAINFRAME delivers
 
-The [inventory](ADAPTATION.example.json) lists 55 MAINFRAME components and
+The [inventory](ADAPTATION.example.json) lists 56 MAINFRAME components and
 four DSH packages. Each global adapter delivers the MAINFRAME components its
 native mapping supports.
 
@@ -77,7 +80,7 @@ native mapping supports.
 | [Global instruction](instructions/global.md) | One owned section of the product's user-level instructions |
 | [27 skills](skills/) | Global skill packages with their approved references, scripts, and assets |
 | [7 roles](agents/) | Native agent or subagent profiles |
-| [9 commands](commands/) | Explicit workflows projected into the product's command mechanism |
+| [10 commands](commands/) | Explicit workflows projected into the product's command mechanism |
 | [10 hooks](hooks/) | Canonical detectors bound to supported native events |
 | [Credential helper](shared/credentials/mainframe-secret) | A compatible `mainframe-secret` command and integration with the non-secret index |
 
@@ -101,12 +104,17 @@ For example, invoke `$mainframe-project-skill` explicitly in Codex or send
 `/mainframe-project-skill` as its own ZCode command to create or update the
 current project's reusable skill. [Codex commands](docs/installation/native/codex.md#explicit-commands) · [ZCode commands](docs/installation/native/zcode.md#skills-and-explicit-commands)
 
+For either review command, include any scope, questions, or limits in the same
+message. For example, `$mainframe-review-incoming Check the open GitLab MR.` In
+ZCode, select `/mainframe-review-incoming` and add the text after it.
+
 | Command | Purpose |
 | --- | --- |
 | [todo](commands/todo.md) | Capture or update an idea in the current project's tracked queue |
 | [mainframe-init](commands/mainframe-init.md) | Establish ownership and verification for one user-facing coordinating session |
 | [mainframe-project-skill](commands/mainframe-project-skill.md) | Initialize, update, or extend the current project's evolving skill |
-| [mainframe-review-branch](commands/mainframe-review-branch.md) | Review and repair the current branch through verified local checkpoints |
+| [mainframe-review-branch](commands/mainframe-review-branch.md) | Review and repair branch changes pending publication or delivery |
+| [mainframe-review-incoming](commands/mainframe-review-incoming.md) | Find and review a GitHub PR or GitLab MR, fix engineering defects, and carry out an approved merge and any required deployment |
 | [mainframe-tickets-init](commands/mainframe-tickets-init.md) | Initialize or migrate project ticket directories, format and root instructions |
 | [mainframe-tickets-find](commands/mainframe-tickets-find.md) | Investigate random project areas and record or enrich deduplicated problem tickets |
 | [mainframe-tickets-refine](commands/mainframe-tickets-refine.md) | Deeply investigate ticket execution paths, blast radius, and duplicates; route each outcome |
@@ -115,8 +123,8 @@ current project's reusable skill. [Codex commands](docs/installation/native/code
 
 ## DeepSeek Harness plugins
 
-The four packages target DSH `0.2.2-rc.1`. Choose the ones you want for a
-profile.
+The four packages target Host `0.2.2-rc.1` and `0.2.3-alpha.2`.
+Choose the plugins for the selected profile.
 
 | Plugin | Capability |
 | --- | --- |

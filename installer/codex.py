@@ -17,12 +17,14 @@ import tempfile
 import tomllib
 
 from .codex_skill_reminder import ROLE_MATCHER
+from .dev_servers import (NAME as DEV_SERVERS, controlled_hooks, dev_servers_handoff, retain_dev_servers,
+                          retained_registration, retirement_report, retire_marker, retire_registration)
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, reconcile_files, regular_bytes, retire_recorded_legacy_file)
 from .shared import (BEGIN, END, DSH_PLUGINS, _instruction, inventory, plan_skill_delivery,
                      render_skill_artifacts, unsupported_dsh_plugins)
 from .state import component_keys, reconcile_state, set_component
-from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, runtime_bin
+from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, download_hook_release, hook_release_pin, runtime_bin
 
 SHELL_HOOK_NAMES = (
     "mainframe-secret-access",
@@ -48,8 +50,8 @@ KNOWN_RUNTIME = "0.153.4"
 # Exact Desktop mapping revalidated against the tagged native schemas/sources.
 # This is delivery compatibility, not observed lifecycle/role acceptance.
 TOOL_CWD_DESKTOP_RUNTIME = "0.167.0-alpha.4.1"
-CURRENT_DESKTOP_RUNTIME = "0.169.0-alpha.11.1"
-TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, CURRENT_DESKTOP_RUNTIME}
+CURRENT_DESKTOP_RUNTIME = "0.173.0-alpha.4.1"
+TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, "0.169.0-alpha.11.1", CURRENT_DESKTOP_RUNTIME}
 EXTENDED_DESKTOP_RUNTIMES = {"0.165.0-alpha.1.2"} | TOOL_CWD_DESKTOP_RUNTIMES
 INSPECTED_DESKTOP_RUNTIMES = {"0.159.2", "0.159.0-alpha.12.1"} | EXTENDED_DESKTOP_RUNTIMES
 # Current Desktop PreToolUse command/deny transport was observed unchanged.
@@ -103,7 +105,7 @@ def _validate_mapping(source: dict) -> None:
     if any(name not in DSH_PLUGINS or DSH_PLUGINS[name] != row.get("source")
            for name, row in components["plugins"].items()):
         raise Conflict("The Codex adapter has no mapping for the new plugins inventory.")
-    if set(components["hooks"]) != set(HOOK_NAMES) | set(LIMITATIONS):
+    if set(components["hooks"]) != set(HOOK_NAMES) | set(LIMITATIONS) | {"mainframe-dev-servers"}:
         raise Conflict("A new hook requires a tested Codex event mapping.")
     expected_agents = READ_ONLY_ROLES | {
         "mainframe-typescript-backend-engineer",
@@ -139,19 +141,32 @@ def native_version(executable: str | None) -> str | None:
 
 
 def hook_command(base: Path, name: str, state: Path, analyzer_bin: Path | None = None,
-                 *, tool_cwd_override: bool = False) -> str:
+                 *, tool_cwd_override: bool = False, native_sha256: str | None = None,
+                 interpreter: Path | None = None) -> str:
     # This guard is in the registered command itself. It stays callable even
     # after Codex caches it and every MAINFRAME-owned file has been removed.
     script = ('[ -e "$1/.disabled-$3" ] && exit 0; '
               '[ -f "$1/bridge.py" ] || exit 0; '
-              '[ -x "$2" ] || exit 0; '
-              'PATH="${5:+$5:}$PATH" PYTHONDONTWRITEBYTECODE=1 "$2" -B "$1/bridge.py" "$3" "$4"')
+              '[ -x "$2" ] || exit 0; ')
+    if native_sha256:
+        # The registered digest also protects cached commands from a replaced
+        # executable. Hash stdin is redirected from the file, never the event.
+        script += ('bin="$1/mainframe-hooks-$6"; '
+                   'if [ -f "$bin" ] && [ ! -L "$bin" ] && [ -x "$bin" ] && '
+                   'hash=$(/usr/bin/openssl dgst -sha256 -r 2>/dev/null < "$bin") && '
+                   '[ "${hash%% *}" = "$6" ]; then '
+                   '"$bin" codex-selection "$2" "$1/bridge.py" "$4" 2>/dev/null; '
+                   'case $? in 126|127) ;; *) exit 0 ;; esac; fi; ')
+    script += 'PATH="${5:+$5:}$PATH" PYTHONDONTWRITEBYTECODE=1 "$2" -B "$1/bridge.py" "$3" "$4"'
     if tool_cwd_override:
         script += " --tool-cwd-override"
     script += " 2>/dev/null || :"
-    return shlex.join(["/bin/sh", "-c", script, "mainframe-hook", str(base),
-                       str(Path(sys.executable).resolve()), name, str(state),
-                       str(analyzer_bin) if analyzer_bin else ""])
+    arguments = ["/bin/sh", "-c", script, "mainframe-hook", str(base),
+                 str(interpreter or Path(sys.executable).resolve()), name, str(state),
+                 str(analyzer_bin) if analyzer_bin else ""]
+    if native_sha256:
+        arguments.append(native_sha256)
+    return shlex.join(arguments)
 
 
 def _legacy_hook_command(base: Path, name: str, state: Path) -> str:
@@ -261,16 +276,21 @@ def retire_reminder_pilot(raw: bytes | None, support: Path):
     return encode_json(document), changes
 
 
-def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path):
+def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path, *, keep_dev_servers=False):
     document = json.loads(raw) if raw is not None else {}
     if not isinstance(document, dict) or not isinstance(document.get("hooks", {}), dict):
         raise Conflict("hooks.json is not a native hooks object.")
     hooks = document.setdefault("hooks", {})
+    if keep_dev_servers:
+        desired.setdefault("SessionStart", []).append(retained_registration(hooks, prior, "codex", base))
+        prior_groups = prior["hook_groups"]
+    else:
+        prior_groups = retire_registration(hooks, prior, "codex", base)
     owned = {}
     for event, groups in list(hooks.items()):
         if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
             raise Conflict("A hooks.json event does not contain hook groups.")
-        for previous in prior.get("hook_groups", {}).get(event, []):
+        for previous in prior_groups.get(event, []):
             for current in groups:
                 if _commands(previous) & _commands(current) and current != previous:
                     raise Conflict("An owned hook registration was edited; preserve it for review.")
@@ -294,7 +314,7 @@ def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path):
                     groups = [g for g in groups if g != previous]
         if groups:
             hooks[event] = groups
-        else:
+        elif prior_groups.get(event):
             hooks.pop(event, None)
     for event, groups in desired.items():
         for group in groups:
@@ -388,7 +408,7 @@ def merge_permission(raw: bytes | None, target: str | None, prior: dict):
 
 
 class Codex:
-    def __init__(self, root: Path, home: Path, codex_home: Path | None = None, version: str | None = None, surface: str | None = None):
+    def __init__(self, root: Path, home: Path, codex_home: Path | None = None, version: str | None = None, surface: str | None = None, *, promote_selection=False):
         self.root, self.home = root.resolve(), home.resolve()
         self.codex = (codex_home or self.home / ".codex").resolve()
         self.skills = self.codex / "skills"
@@ -403,6 +423,7 @@ class Codex:
         self.index = self.root / "shared/credentials/credentials-index.md"
         self.version = version
         self.surface = surface
+        self.promote_selection = promote_selection
 
     def allowed(self, path: Path) -> bool:
         if not path.is_absolute() or ".." in path.parts:
@@ -504,19 +525,27 @@ class Codex:
         artifacts = {}
         for name, entry in source["components"]["commands"].items():
             body = (self.root / entry["source"]).read_text()
+            # Codex places each command beside the other installed skill directories.
+            body = body.replace("](../skills/", "](../")
             if name == "mainframe-init":
                 body = re.sub(r"<!-- MAINFRAME OPTIONAL BLOCK: native-primary-memory.*?<!-- END MAINFRAME OPTIONAL BLOCK: native-primary-memory -->\n?", "", body, flags=re.S)
-            arguments = "accepts the caller's prose as arguments" if name == "todo" else "takes no arguments"
+            arguments = (
+                "accepts the caller's prose as arguments"
+                if name in {"todo", "mainframe-review-branch", "mainframe-review-incoming"}
+                else "takes no arguments"
+            )
             description = "Explicit user command: " + body.splitlines()[0].lstrip("# ") + ". User invocation only; " + arguments + "."
             packaged = "---\nname: " + name + "\ndescription: " + json.dumps(description) + "\n---\n\n" + body
             artifacts[self.skills / name / "SKILL.md"] = (packaged.encode(), 0o600, "commands." + name, False)
             artifacts[self.skills / name / "agents/openai.yaml"] = (b"policy:\n  allow_implicit_invocation: false\n", 0o600, "commands." + name, False)
         return artifacts
 
-    def native_hook_groups(self, previous: dict | None = None) -> dict:
+    def native_hook_groups(self, previous: dict | None = None, *, native_sha256=None) -> dict:
         """Native registrations shared by planning and catalog verification."""
         extended = self.surface == "desktop" and self.version in EXTENDED_DESKTOP_RUNTIMES
-        previous = self.receipt() if previous is None else previous
+        if previous is None:
+            previous = self.receipt()
+            native_sha256 = previous.get("native_selection_sha256") if extended else None
         prior_groups = previous.get("hook_groups", {})
         split_shell = any(PRE_SHELL_TRANSPORT in _binding_names(group, self.hooks)
                           for group in prior_groups.get("PreToolUse", []))
@@ -548,7 +577,12 @@ class Codex:
               "command": hook_command(self.hooks, "mainframe-code-quality", self.event_state, runtime_bin(self.home)),
               "timeout": 180}]}]}
         if self.version in SELECTION_BINDING_RUNTIMES:
-            groups["PreToolUse"].append(self.selection_group())
+            selection = self.selection_group(native_sha256)
+            recorded, interpreter = self._recorded_selection(previous)
+            if (recorded and native_sha256 == previous.get("native_selection_sha256")
+                    and interpreter.is_file() and os.access(interpreter, os.X_OK)):
+                selection = recorded
+            groups["PreToolUse"].append(selection)
         groups["PreToolUse"].append(self.todo_group())
         if extended:
             # Native controls use group/handler indices. Retain split layouts
@@ -674,7 +708,99 @@ class Codex:
             raise Conflict("Skill-only delivery is not validated for this Codex runtime and surface.")
         return plan_skill_delivery(self, name, "codex", self.skills / name, self.skill_artifacts)
 
-    def plan(self, instructions_reviewed=False, remove=False):
+    def _recorded_selection(self, previous):
+        """Recognize the exact old shell command, including its original interpreter."""
+        groups = [g for g in previous.get("hook_groups", {}).get("PreToolUse", [])
+                  if g.get("matcher") == SELECTION_MATCHER]
+        if len(groups) != 1:
+            return None, None
+        commands = _commands(groups[0])
+        if len(commands) != 1:
+            return None, None
+        try:
+            arguments = shlex.split(next(iter(commands)))
+        except ValueError:
+            return None, None
+        if len(arguments) < 7 or not Path(arguments[5]).is_absolute():
+            return None, None
+        interpreter = Path(arguments[5])
+        expected = self.selection_group(previous.get("native_selection_sha256"), interpreter)
+        return (expected, interpreter) if groups[0] == expected else (None, None)
+
+    def selection_executable(self, checksum):
+        return self.hooks / ("mainframe-hooks-" + checksum)
+
+    def _selection_release(self, previous, prepare):
+        """Keep existing Python trust, bind a release only on a full Desktop mapping."""
+        if self.version not in SELECTION_BINDING_RUNTIMES:
+            return None, None, "not mapped"
+        if self.surface != "desktop" or self.version not in EXTENDED_DESKTOP_RUNTIMES:
+            return None, None, "Python"
+        prior_digest = previous.get("native_selection_sha256")
+        if previous and not prior_digest and not self.promote_selection:
+            return None, None, "existing Python binding"
+        prior_version = previous.get("native_selection_version")
+        if prior_digest and (not isinstance(prior_digest, str) or not re.fullmatch("[0-9a-f]{64}", prior_digest)
+                             or not isinstance(prior_version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", prior_version)):
+            raise Conflict("Unexpected hook release record in the installation receipt.")
+        pin = hook_release_pin(self.root)
+        if not pin:
+            if self.promote_selection:
+                raise Conflict("No repository hook release pin for this platform.")
+            return None, None, "Python (no platform pin)"
+        version, platform_key, checksum = pin
+        raw = regular_bytes(self.codex / "hooks.json")
+        document = json.loads(raw) if raw is not None else {}
+        hooks = document.get("hooks", {}) if isinstance(document, dict) else None
+        if not isinstance(hooks, dict) or not isinstance(hooks.get("PreToolUse", []), list):
+            raise Conflict("Expected a native hooks object and PreToolUse hook groups.")
+        existing = [g for g in hooks.get("PreToolUse", []) if isinstance(g, dict)
+                    and (g.get("matcher") == SELECTION_MATCHER
+                         or "mainframe-subagent-selection" in _binding_names(g, self.hooks))]
+        expected, _ = self._recorded_selection(previous)
+        owned = expected is not None
+        if self.promote_selection and previous:
+            if existing != [expected] or not owned:
+                raise Conflict("Promotion requires one unchanged, installer-owned selection registration.")
+            for path in (self.hooks / "bridge.py", self.hooks / "detectors/mainframe-subagent-selection.py"):
+                record = previous.get("files", {}).get(str(path), {})
+                data, mode = observed(path)
+                if (record.get("owned") is not True or data is None or digest(data) != record.get("sha256")
+                        or mode != record.get("mode")):
+                    raise Conflict(f"Promotion requires unchanged, installer-owned hook support: {path}")
+        elif existing and (not owned or existing != [expected]):
+            if self.promote_selection or prior_digest:
+                raise Conflict("Preserve the unowned or edited selection registration.")
+            return None, None, "existing Python binding"
+        path = self.selection_executable(checksum)
+        record = previous.get("files", {}).get(str(path), {})
+        if not record.get("owned") and (path.exists() or path.is_symlink()):
+            if self.promote_selection or prior_digest:
+                raise Conflict(f"Preserve the unowned native executable: {path}")
+            return None, None, "Python (preserved foreign executable)"
+        installed = regular_bytes(path)
+        if installed is not None and digest(installed) == checksum:
+            if prior_digest == checksum and prior_version != version:
+                raise Conflict("Hook release version changed without new executable bytes.")
+            return pin, installed, "pinned release"
+        if not prepare:
+            return pin, None, "pending download"
+        data = download_hook_release(version, platform_key, checksum)
+        if data is None:
+            if prior_digest:
+                old_path = self.selection_executable(prior_digest)
+                old_record = previous.get("files", {}).get(str(old_path), {})
+                old_data = regular_bytes(old_path) if old_record.get("owned") else None
+                if old_data is not None and digest(old_data) == prior_digest:
+                    old_pin = prior_version, platform_key, prior_digest
+                    return old_pin, old_data, "previous pinned release (download unavailable)"
+                raise Conflict("Hook release download unavailable. Existing registration preserved for retry.")
+            if self.promote_selection:
+                raise Conflict("Hook release download unavailable. Retry the requested promotion when online.")
+            return None, None, "Python (release unavailable)"
+        return pin, data, "pinned release"
+
+    def plan(self, instructions_reviewed=False, remove=False, *, prepare_native=False):
         if regular_bytes(self.journal) is not None:
             raise Conflict(f"Interrupted transaction needs recovery: {self.journal}")
         receipt_snapshot = observed(self.receipt_path)
@@ -684,10 +810,26 @@ class Codex:
         if remove and not previous:
             return [], {"changes": [], "note": "No installer-owned installation to remove."}
         artifacts = {} if remove else self.artifacts(source, previous)
+        keep_dev_servers = retain_dev_servers(self, "codex", previous, artifacts, remove)
+        native_sha256 = None
+        if not remove:
+            native_pin, executable, selection_status = self._selection_release(previous, prepare_native)
+            native_sha256 = native_pin[2] if native_pin else None
+            if executable is not None:
+                artifacts[self.selection_executable(native_sha256)] = (
+                    executable, 0o700, "hooks.mainframe-subagent-selection", False
+                )
         marker_changes = [] if remove else migrate_disabled_markers(
             previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
         )
-        changes, records = reconcile_files(artifacts, previous.get("files", {}), self.allowed)
+        if not keep_dev_servers and controlled_hooks((), previous, self.hooks):
+            marker_changes.extend(retire_marker(previous, self.hooks))
+        changes, records = reconcile_files(
+            artifacts, previous.get("files", {}), self.allowed,
+            preserve_obsolete=(self.home / ".local/bin/mainframe-secret",),
+        )
+        if not remove and executable is not None and not records[str(self.selection_executable(native_sha256))]["owned"]:
+            raise Conflict("Refusing to bind a hook executable created outside this installation.")
         changes.extend(marker_changes)
         if not remove:
             changes.extend(retire_recorded_legacy_file(
@@ -720,14 +862,15 @@ class Codex:
             instruction_record["user_sha256"] = user_digest
         changes.append(Change.from_snapshot(instruction_path, instruction_snapshot, instruction,
                        mode=instruction_snapshot[1] or 0o600, component="instructions.global"))
-        desired_hooks = {} if remove else self.native_hook_groups(previous)
+        desired_hooks = {} if remove else self.native_hook_groups(previous, native_sha256=native_sha256)
         hook_path = self.codex / "hooks.json"
         hook_snapshot = observed(hook_path)
         old_hooks = hook_snapshot[0]
         if not remove:
             old_hooks, retirement = retire_reminder_pilot(old_hooks, self.support)
             changes.extend(retirement)
-        hooks, hook_groups = merge_hooks(old_hooks, desired_hooks, previous, self.hooks)
+        hooks, hook_groups = merge_hooks(old_hooks, desired_hooks, previous, self.hooks,
+                                         keep_dev_servers=keep_dev_servers)
         changes.append(Change.from_snapshot(hook_path, hook_snapshot, hooks,
                        mode=hook_snapshot[1] or 0o600, component="hook registration"))
         config_path = self.codex / "config.toml"
@@ -741,8 +884,8 @@ class Codex:
         report = {"target": str(self.codex), "runtime_version": self.version, "surface": self.surface,
                   "instruction_review": review_note, "permission_handoff": permission_note}
         if remove:
-            # Remove only the owned instruction/registrations/files. Credential
-            # descriptions and stores, native trust caches and sessions survive.
+            # Remove owned Codex adapter artifacts and preserve shared credential
+            # support, native trust caches, and sessions.
             changes.append(Change.from_snapshot(self.receipt_path, receipt_snapshot, None, component="ownership receipt"))
             for name, owned in previous.get("disabled_markers", {}).items():
                 if name not in {*HOOK_NAMES, *HOOK_RENAMES}:
@@ -760,7 +903,7 @@ class Codex:
                         unchanged=False,
                         pending={component: "Reinstall to restore the component."
                                  for component in component_keys(state_source)},
-                        next_actions=("Installer-owned artifacts were removed; cached callbacks remain neutral.",),
+                        next_actions=("Codex adapter artifacts were removed. Cached callbacks remain neutral.",),
                     )
                     changes.append(Change.from_snapshot(self.state_path, state_snapshot, encode_json(state), component="adaptation state"))
         else:
@@ -768,6 +911,18 @@ class Codex:
                        "instruction": instruction_record, "hook_groups": hook_groups,
                        "hook_file_created": previous.get("hook_file_created", old_hooks is None), "permission": permission,
                        "disabled_markers": previous.get("disabled_markers", {})}
+            if keep_dev_servers and "dev_servers_created_events" in previous:
+                receipt["dev_servers_created_events"] = previous["dev_servers_created_events"]
+            report["native_selection"] = selection_status
+            if native_sha256:
+                receipt["native_selection_sha256"] = native_sha256
+                receipt["native_selection_version"] = native_pin[0]
+                old_group, _ = self._recorded_selection(previous)
+                if old_group not in desired_hooks.get("PreToolUse", []):
+                    report["native_selection_activation"] = (
+                        "After applying, review the new PreToolUse selection command in Codex Desktop "
+                        "and grant native trust to activate it. Keep deliberate disables in place."
+                    )
             directories = set(previous.get("directories", []))
             for path in artifacts:
                 parent = path.parent
@@ -798,7 +953,9 @@ class Codex:
                 and not any(change.needed for change in changes)
             )
             unsupported = unsupported_dsh_plugins(source)
-            pending = {}
+            pending = {} if keep_dev_servers else {
+                ("hooks", DEV_SERVERS): "Use the version-scoped Desktop dev-server installation."
+            }
             if self.version not in SELECTION_UPDATE_RUNTIMES | EXTENDED_DESKTOP_RUNTIMES:
                 pending[("hooks", "mainframe-subagent-selection")] = "Subagent-selection controls and binding require runtime validation; tested on Desktop 0.163.0-alpha.11."
             limitations = LIMITATIONS
@@ -831,6 +988,12 @@ class Codex:
                 delivered=delivered, unsupported=unsupported, pending=pending,
                 next_actions=next_actions,
             )
+            if keep_dev_servers:
+                marker = self.hooks / (".disabled-" + DEV_SERVERS)
+                disabled = regular_bytes(marker) is not None
+                if disabled or state["components"]["hooks"][DEV_SERVERS]["verification"] == "pending":
+                    set_component(state, ("hooks", DEV_SERVERS), delivery="installed", verification="pending",
+                                  next_action=dev_servers_handoff("codex", self.version, disabled))
             read_only_pending = False
             for name in READ_ONLY_ROLES:
                 component = ("agents", name)
@@ -856,6 +1019,8 @@ class Codex:
                     return rank
             raise Conflict("Unmapped installation change category.")
         changes.sort(key=order)
+        if not keep_dev_servers:
+            report.update(retirement_report(previous, remove, "codex"))
         report["changes"] = [change.summary() for change in changes if change.needed]
         if not remove:
             report["unsupported_full_contracts"] = {
@@ -870,11 +1035,24 @@ class Codex:
             }
             if self.surface == "desktop" and self.version in EXTENDED_DESKTOP_RUNTIMES:
                 report["retained_partial_bindings"]["mainframe-fallow-quality"] = limitations["mainframe-fallow-quality"]
+        if not remove and selection_status == "pending download":
+            path = self.selection_executable(native_sha256)
+            prior = previous.get("native_selection_sha256")
+            action = "repair" if prior == native_sha256 else "replace" if prior else "create"
+            report["native_selection_asset"] = {
+                "action": action, "path": str(path), "sha256": native_sha256, "version": native_pin[0],
+            }
+            report["changes"].append({"action": "create", "path": str(path),
+                                      "component": "hooks.mainframe-subagent-selection"})
+            # Only the read-only preview is complete. A caller must materialize
+            # authenticated bytes before it can transact any part of this plan.
+            return [], report
         return changes, report
 
-    def selection_group(self):
+    def selection_group(self, native_sha256=None, interpreter=None):
         return {"matcher": SELECTION_MATCHER, "hooks": [{"type": "command",
-                "command": hook_command(self.hooks, "mainframe-subagent-selection", self.event_state), "timeout": 2}]}
+                "command": hook_command(self.hooks, "mainframe-subagent-selection", self.event_state,
+                                        native_sha256=native_sha256, interpreter=interpreter), "timeout": 2}]}
 
     def bounded_update_mode(self):
         if self.version in TEXT_UPDATE_RUNTIMES:
@@ -998,18 +1176,22 @@ class Codex:
             raise Conflict("Content update cannot change native packaging, executable support, or permissions: " + str(change.path))
 
     def control(self, enabled: bool, name: str | None):
-        if name is not None and name not in HOOK_NAMES:
-            raise Conflict("Unknown maintained Codex hook.")
         receipt_snapshot = observed(self.receipt_path)
         receipt = self.receipt(receipt_snapshot)
+        supported = controlled_hooks(HOOK_NAMES, receipt, self.hooks)
+        if name is not None and name not in supported:
+            raise Conflict("Unknown or uninstalled maintained Codex hook.")
+        names = (name,) if name else supported
         if not receipt:
             raise Conflict("No installer-owned hooks; use the existing adapter's documented disable path.")
         markers = receipt.setdefault("disabled_markers", {})
         changes = []
-        for hook in (name,) if name else HOOK_NAMES:
+        for hook in names:
             path = self.hooks / (".disabled-" + hook)
             marker_snapshot = observed(path)
             before = marker_snapshot[0]
+            if hook == DEV_SERVERS and markers.get(hook) and before is not None and marker_snapshot != (b"", 0o600):
+                raise Conflict("The owned development server disable marker was edited; preserve it for review.")
             if enabled:
                 if before is not None and not markers.get(hook):
                     raise Conflict(f"Preserve the user-owned disable marker: {path}")
@@ -1025,7 +1207,7 @@ class Codex:
         if raw_state:
             state = json.loads(raw_state)
             if state.get("target", {}).get("config_home") == str(self.codex):
-                for hook in (name,) if name else HOOK_NAMES:
+                for hook in names:
                     if hook in LIMITATIONS:
                         continue
                     set_component(

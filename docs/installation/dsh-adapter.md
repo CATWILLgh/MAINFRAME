@@ -1,7 +1,7 @@
 # DeepSeek Harness plugin packages
 
-This repository develops four independent plugins for DeepSeek Harness (DSH)
-`0.2.2-rc.1`. The [inventory's plugin group](../../ADAPTATION.example.json)
+The four independent DeepSeek Harness (DSH) packages declare two exact Host
+versions, `0.2.2-rc.1` and `0.2.3-alpha.2`. The [inventory's plugin group](../../ADAPTATION.example.json)
 selects which source packages the builder validates and packs. DSH installs
 and manages them in a profile. The Codex and ZCode global installers leave
 these entries unsupported.
@@ -15,6 +15,38 @@ these entries unsupported.
 
 [Workspace Transfer Safe](../../plugins/dsh/workspace-transfer-safe/README.md)
 is paused development source excluded from the release package build.
+
+## Desktop Host qualification
+
+The macOS Desktop installation at version `0.2.3-alpha.2` ships that exact
+Host, plugin manager and session services. Its embedded CLI rejected the old
+RC-only engine declaration and rolled the disposable profile back. It accepted
+the following archives without a version exemption. The Desktop Host booted
+the four enabled rows using the same profile and the bundled runtime.
+
+| Package | Version | Observed on the isolated Host |
+| --- | --- | --- |
+| Activity Analytics | 1.3.7 | The authenticated Desktop UI bootstrap returned the profile's activity queue scope. |
+| Message Time | 1.2.3 | A completed turn appended its timestamp to a native disposable session. |
+| Secrets Vault | 2.0.9 | The private UI and registered tool returned status for an empty, locked Vault. The generated modal retains the 2.0.8 window-drag exclusion. |
+| Session Collaboration | 0.5.4 | Created and titled an ordinary session, then listed, read and waited on it. Both read and wait rejected a subagent and an unknown session. |
+
+On the alpha Host the private Analytics and Vault routes admit the owner peer
+created by Electron's root-installed Desktop authentication provider. Another
+authenticated owner received HTTP 403 on both routes. A standalone alpha web
+Host has a different authentication provider and cannot serve these private
+UIs. The RC route uses its native browser peer. The Host controls peer identity
+and validates the request. An operator role alone does not grant UI access.
+
+The published `0.2.2-rc.1` CLI installed the same archive bytes in a separate
+disposable web profile. All four Host entries activated. Its authenticated
+browser passed both UI requests and an authenticated API peer received 403.
+The timestamp and ordinary-session checks in the table also passed on this
+Host using system Node.js 25.9.0. This run exercised the RC web surface.
+
+These checks used packed plugins, synthetic sessions and an empty disposable
+profile. Desktop window rendering, user-profile replacement and paid model
+execution require separate observation.
 
 ## User installation and updates
 
@@ -119,7 +151,7 @@ locale dictionaries own its metadata and UI copy (for example, Vault's
 has metadata only; timestamp payloads remain language-neutral.
 
 Analytics and Vault embed these dictionaries in their generated client bundles.
-After changing translations or templates, rebuild before packaging:
+After changing translations, templates or the [shared private UI admission module](../../plugins/dsh/private-ui.mjs), rebuild before packaging:
 
 ```sh
 node plugins/dsh/activity-analytics/build-client.mjs
@@ -149,8 +181,9 @@ locally. Native dependency resolution and activation happen later through DSH.
 Replace or remove legacy private bundles that still supply a Vault `python`
 setting through native management.
 
-The [package builder](../../installer/dsh_package.py) stages declared runtime
-files and produces deterministic npm-compatible archives. Its JSON report
+The [package builder](../../installer/dsh_package.py) validates the exact
+canonical plugin inventory and stages only approved runtime files. It produces
+deterministic npm-compatible archives without running plugin code. Its JSON report
 includes each `mainframe-<plugin>-<version>.tgz` path, SHA-256, and native
 handoff. The report leaves `profile_verified`, `composition_verified`, and
 `runtime_verified` false. The Vault archive contains the standalone Node core.
@@ -204,15 +237,18 @@ native manager for profile installation, enable/disable, removal, and rollback.
 | Guarantee | Boundary / command | Acceptance |
 | --- | --- | --- |
 | Source boundary and planning | `python3 -B -m unittest tests.test_dsh_installer` | Synthetic homes; no native activation claim |
-| Packed payload and checkout independence | `python3 -B -m unittest tests.test_dsh_package` | Deterministic archives, exact core payload, no interpreter provisioning or subprocess |
+| Packed payload and checkout independence | `python3 -B -m unittest tests.test_dsh_package` | Deterministic archives, exact plugin inventory and runtime payload, no interpreter provisioning or subprocess |
 | Analytics behavior | Package-cwd `node --test *.test.mjs` | Synthetic SQLite data; not rendered/native acceptance |
 | Message Time behavior | Package-cwd `node --test test.mjs` | Synthetic events |
-| Session Collaboration waits and task metadata | Package-cwd `node --test *.test.js` | Synthetic services/storage only; no real session or native delivery claim |
+| Session Collaboration ordinary-session visibility, waits, and task metadata | Package-cwd `node --test *.test.js` | Synthetic passive directory and session services, no real session or native delivery claim |
 | Vault UI/tool contracts | Package-cwd `node --test clipboard.test.mjs ui-contract.test.mjs recovery-ui.test.mjs` | Source/synthetic boundary, no real credentials |
 | Private config-only generator | `python3 -B -m unittest tests.test_dsh_local_bundle` | No Python override, no profile file reads/writes |
 | Vault encrypted persistence and recovery | Package-cwd `node --test core/core.test.mjs backend.test.mjs recovery.test.mjs recovery-host.test.mjs host.test.mjs` | Isolated synthetic files only; legacy refusal, no real user data |
-| Native package activation and rendering | Current DSH profile/connected GUI | Observe separately; a registered slot is not a screenshot |
+| Private UI admission | Disposable packaged Desktop Host | Analytics bootstrap and Vault status succeed for the Desktop UI and reject an unrelated authenticated owner |
+| Native rendering | Connected Desktop GUI | Observe rendered pages and the modal separately from Host activation |
 
-The existing Python unittest CI discovers adapter/build contract tests. Native
-DSH GUI acceptance and packed Node persistence/recovery execution require separate
-observed evidence; do not infer them from a successful archive build.
+The GitHub `validate` job runs the adapter/build contracts, Session
+Collaboration suite, Analytics and Vault Host suites, Vault modal contract,
+Message Time suite and [Desktop admission fixture](../../tests/probes/dsh_desktop_admission.test.mjs).
+The fixture covers packed entrypoints and peer rejection. Native Desktop
+authentication, persistence and rendered UI require separate observations.

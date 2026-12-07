@@ -20,6 +20,7 @@ import shlex
 
 
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
+_SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|([;&|()]+)""")
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval"}
 SIMPLE_WRAPPERS = {"command", "builtin", "exec", "nohup", "time"}
 SHORT_VALUE_OPTIONS = frozenset("efEmjgdtTABCMr")
@@ -65,23 +66,28 @@ LONG_VALUE_OPTIONS = frozenset(
 MAX_NESTED_DEPTH = 3
 
 
-def _tokenize(command: str) -> list[str] | None:
+def _tokenize(command: str) -> list[tuple[str, bool]] | None:
     if not isinstance(command, str):
         return None
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        return list(lexer)
+        tokens: list[tuple[str, bool]] = []
+        start = 0
+        for match in _SHELL_CONTROL.finditer(command):
+            if match.group(1) is not None:
+                tokens.extend((word, False) for word in shlex.split(command[start:match.start()]))
+                tokens.append((match.group(1), True))
+                start = match.end()
+        tokens.extend((word, False) for word in shlex.split(command[start:]))
+        return tokens
     except ValueError:
         return None
 
 
-def _segments(tokens: list[str]) -> list[list[str]]:
+def _segments(tokens: list[tuple[str, bool]]) -> list[list[str]]:
     segments: list[list[str]] = []
     current: list[str] = []
-    for token in tokens:
-        if token in OPERATORS:
+    for token, control in tokens:
+        if control and token in OPERATORS:
             if current:
                 segments.append(current)
                 current = []

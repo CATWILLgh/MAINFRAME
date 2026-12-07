@@ -269,8 +269,8 @@ test('Config uses the native schema constructor for five optional fields', () =>
 });
 test('package pins inspected DSH and declares the real schema dependency; fixtures are not shipped', async () => {
   const pkg = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '1.2.1');
-  assert.equal(pkg.engines?.dsh, '0.2.2-rc.1');
+  assert.equal(pkg.version, '1.2.3');
+  assert.equal(pkg.engines?.dsh, '0.2.2-rc.1 || 0.2.3-alpha.2');
   assert.equal(pkg.dependencies?.['@deepseek-ai/schemastery'], '~3.19.0');
   assert.equal(pkg.files.includes('schema-fixture.mjs'), false);
   assert.equal(pkg.files.includes('test.mjs'), false);
