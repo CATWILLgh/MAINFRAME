@@ -16,8 +16,13 @@ it with stack-specific guidance when the changed contract needs it.
 - Cover reachable failure, rejection, retry, concurrency, and cleanup as
   relevant. Assert the real contract. Preserve meaningful coverage, report
   failures, and diagnose flakes instead of repeating them until green.
-- Use focused checks and the nearest fast suite. Broaden for changed risk,
-  integration, or an actual gate. Keep the local loop in-process or on verified
+- Prefer a focused test in the project's existing runner when it can exercise
+  the behavior directly. Use runner-managed temporary resources when available.
+  If a separate scratch directory is needed, create a fresh one, reuse it
+  across compatible checks, and clean it up after its last use. Run independent
+  diagnostics separately from cleanup.
+- Start with the nearest fast suite. Broaden for changed risk, integration,
+  or an actual gate. Keep the local loop in-process or on verified
   isolated PostgreSQL where needed. Use CI for other real dependencies and
   expensive, compatibility, or end-to-end checks by default. Broaden locally
   only with authority. A substitute engine cannot prove real semantics.

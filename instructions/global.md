@@ -70,6 +70,11 @@
 - Get explicit authority for destructive, irreversible, externally mutating,
   or out-of-scope actions. Check that it covers a new live account connection,
   credential use for a new purpose, external send, or persistent state change.
+- An assigned local task includes creating and cleaning up its own temporary
+  files and directories in the assigned checkout, worktree, or scratch space.
+  Establish ownership before removing an existing path. When configuration or
+  forwarding can select a remote target, verify the destination and that the
+  caller's authority covers the operation there.
 - Within scope, create, migrate, reset, truncate, or drop disposable test
   databases or schemas on PostgreSQL verified to run entirely on this machine
   without a tunnel, proxy, or remote endpoint. This excludes shared, staging,
