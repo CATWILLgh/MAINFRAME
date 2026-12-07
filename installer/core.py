@@ -186,7 +186,7 @@ def transact(changes: list[Change], journal: Path, allowed_path, *, after_restor
 
 
 def reconcile_files(artifacts: dict[Path, tuple[bytes, int, str, bool]], previous: dict,
-                    allowed_path) -> tuple[list[Change], dict]:
+                    allowed_path, *, preserve_obsolete: tuple[Path, ...] = ()) -> tuple[list[Change], dict]:
     """Reuse foreign identical content without claiming ownership of it."""
     changes, records = [], {}
     for path, (data, mode, component, retain) in artifacts.items():
@@ -222,6 +222,8 @@ def reconcile_files(artifacts: dict[Path, tuple[bytes, int, str, bool]], previou
         path = Path(raw_path)
         if not allowed_path(path):
             raise Conflict(f"Receipt contains an unexpected path: {path}")
+        if path in preserve_obsolete:
+            continue
         snapshot = observed(path)
         before, before_mode = snapshot
         if prior["owned"] and not prior.get("retain") and before is not None:

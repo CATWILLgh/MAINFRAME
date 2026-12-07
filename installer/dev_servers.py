@@ -18,12 +18,20 @@ COMPONENT = "hooks." + NAME
 VERSIONS = {"codex": "0.173.0-alpha.4.1", "zcode": "4.1.2.11125"}
 
 
+def _owned_executable(receipt, hooks_dir):
+    selected = {path: row for path, row in receipt.get("files", {}).items() if row.get("component") == COMPONENT}
+    if len(selected) > 1:
+        raise Conflict("Development server receipt contains multiple executables.")
+    old = next(iter(selected.values()), None)
+    if old:
+        previous = _binary_path(hooks_dir, old.get("sha256"))
+        if str(previous) not in selected or old.get("owned") is not True or old.get("retain"):
+            raise Conflict("The development server executable has conflicting receipt ownership.")
+    return selected, old
+
+
 def controlled_hooks(names, receipt, hooks_dir):
-    for path, row in receipt.get("files", {}).items():
-        if (row.get("component") == COMPONENT and row.get("owned") is True
-                and Path(path) == _binary_path(hooks_dir, row.get("sha256"))):
-            return (*names, NAME)
-    return names
+    return (*names, NAME) if _owned_executable(receipt, hooks_dir)[1] else names
 
 
 def retire_marker(receipt, hooks_dir):
@@ -158,6 +166,15 @@ def _json_change(path, snapshot, value, component):
     return Change.from_snapshot(path, snapshot, after, mode or 0o600, component)
 
 
+def retire_registration(events, receipt, product, hooks_dir):
+    """Apply the scoped removal contract before a full adapter reconciles its other groups."""
+    groups = deepcopy(receipt.get("hook_groups", {}))
+    _, old = _owned_executable(receipt, hooks_dir)
+    if old:
+        _merge_registration(events, {**receipt, "hook_groups": groups}, product, hooks_dir, old, None)
+    return groups
+
+
 def plan_dev_servers(adapter, product, source_binary=None, checksum=None, *, remove=False):
     if adapter.surface != "desktop" or (not remove and adapter.version != VERSIONS[product]):
         raise Conflict(f"The development server hook requires {product} Desktop {VERSIONS[product]}.")
@@ -174,6 +191,7 @@ def plan_dev_servers(adapter, product, source_binary=None, checksum=None, *, rem
     if state_snapshot[0] is not None:
         state = json.loads(state_snapshot[0])
         if (state.get("schema_version") != 2 or state.get("target", {}).get("config_home") != str(target)
+                or state["target"].get("mainframe_root") != str(adapter.root)
                 or state["target"].get("product") != product or state["target"].get("surface") != "desktop"
                 or not isinstance(state.get("components", {}).get("hooks"), dict)):
             raise Conflict("Development server delivery requires matching Desktop adaptation state.")
@@ -181,18 +199,12 @@ def plan_dev_servers(adapter, product, source_binary=None, checksum=None, *, rem
         state = reconcile_state(source, {}, {"product": product, "surface": "desktop", "version": adapter.version,
                                 "mainframe_root": str(adapter.root), "config_home": str(target)}, unchanged=False)
     files = receipt["files"]
-    selected = {path: record for path, record in files.items() if record.get("component") == COMPONENT}
-    if len(selected) > 1:
-        raise Conflict("Development server receipt contains multiple executables.")
-    old = next(iter(selected.values()), None)
-    if old:
-        previous = _binary_path(adapter.hooks, old.get("sha256"))
-        if str(previous) not in selected or old.get("owned") is not True or old.get("retain"):
-            raise Conflict("The development server executable has conflicting receipt ownership.")
+    selected, old = _owned_executable(receipt, adapter.hooks)
     artifacts = {}
     if not remove:
         if source_binary is None and old:
-            source_binary, checksum = previous, old["sha256"]
+            checksum = old["sha256"]
+            source_binary = _binary_path(adapter.hooks, checksum)
         data = _checked_build(adapter.root, source_binary, checksum, product)
         binary = _binary_path(adapter.hooks, checksum)
         if str(binary) not in selected and (str(binary) in files or regular_bytes(binary) is not None):

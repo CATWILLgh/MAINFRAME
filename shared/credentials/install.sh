@@ -78,40 +78,34 @@ retire_legacy_command() {
 }
 
 install_command_if_missing() {
-    local existing
+    local existing outside_path=0
     existing=$(command -v mainframe-secret 2>/dev/null || true)
+    if [[ -z "$existing" && ( -e "$TARGET" || -L "$TARGET" ) ]]; then
+        existing="$TARGET"
+        outside_path=1
+    fi
     if [[ -n "$existing" ]]; then
         if validate_command "$existing"; then
             log "preserved existing compatible command: $existing"
-            retire_legacy_command
-            return
-        fi
-        if [[ "$existing" == "$TARGET" ]] && is_legacy_mainframe_command "$existing"; then
+        elif [[ "$existing" == "$TARGET" ]] && is_legacy_mainframe_command "$existing"; then
             if [[ "$DRY_RUN" -eq 1 ]]; then
                 log "would update legacy MAINFRAME command: $TARGET"
             else
                 install_command_file
                 log "updated legacy MAINFRAME command: $TARGET"
             fi
-            return
+        else
+            fail "an incompatible command named 'mainframe-secret' already exists at $existing"
         fi
-        fail "an incompatible command named 'mainframe-secret' already exists at $existing"
-    fi
-    if [[ -e "$TARGET" || -L "$TARGET" ]]; then
-        validate_command "$TARGET" \
-            || fail "an incompatible file already exists at $TARGET"
-        log "preserved compatible command outside PATH: $TARGET"
-        log "ensure $HOME/.local/bin is present in PATH"
-        retire_legacy_command
-        return
-    fi
-    if [[ "$DRY_RUN" -eq 1 ]]; then
+        if [[ "$outside_path" -eq 1 ]]; then
+            log "ensure $HOME/.local/bin is present in PATH"
+        fi
+    elif [[ "$DRY_RUN" -eq 1 ]]; then
         log "would install command: $TARGET"
-        retire_legacy_command
-        return
+    else
+        install_command_file
+        log "installed command: $TARGET"
     fi
-    install_command_file
-    log "installed command: $TARGET"
     retire_legacy_command
 }
 

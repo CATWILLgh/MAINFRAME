@@ -19,8 +19,8 @@ if os.name != "posix":
     print('{"error": "This installer currently targets macOS and Linux."}', file=sys.stderr)
     raise SystemExit(2)
 
-from installer.codex import (Codex, HOOK_NAMES, KNOWN_RUNTIME, CONTENT_UPDATE_RUNTIMES,
-                             INSPECTED_DESKTOP_RUNTIMES, EXTENDED_DESKTOP_RUNTIMES, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
+from installer.codex import (Codex, HOOK_NAMES, CONTENT_UPDATE_RUNTIMES,
+                             EXTENDED_DESKTOP_RUNTIMES, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
                              desktop_version, native_version, mapping_supported, runtime_tools)
 from installer.dev_servers import NAME as DEV_SERVERS, controlled_hooks
 from installer.core import Conflict, installation_lock, restore, transact
@@ -181,11 +181,20 @@ def main(argv=None):
         codex_tools = tuple(dict.fromkeys((*codex_tools, "fallow")))
     if args.todo or args.skill is not None:
         return scoped_delivery(args, adapter)
-    package_tools = codex_tools + OPENSPEC_TOOLS if mapping_supported(version, args.surface) else codex_tools
+    full_mapping = mapping_supported(version, args.surface)
+    content_update = args.surface == "desktop" and version in CONTENT_UPDATE_RUNTIMES
+    comparison_only = not (full_mapping or content_update)
+    if args.action in ("apply", "verify") and comparison_only:
+        raise Conflict(f"No inspected Codex mapping for full {args.surface} delivery on {version}. "
+                       "Check the version-specific scoped routes in the Codex installation guide.")
+    package_tools = codex_tools + OPENSPEC_TOOLS if full_mapping else codex_tools
     if args.action in ("plan", "verify"):
         changes, report = adapter.plan(args.instructions_reviewed)
         support = add_runtime_status(report, adapter, package_tools)
-        if version in CONTENT_UPDATE_RUNTIMES:
+        if comparison_only:
+            report["full_delivery_supported"] = False
+            report["delivery_mode"] = "Read-only comparison. Full apply and verify require an inspected mapping for this runtime."
+        elif content_update:
             adapter.validate_content_update(changes, adapter.receipt())
             report["delivery_mode"] = adapter.bounded_update_mode()
         if args.action == "verify":
@@ -211,10 +220,6 @@ def main(argv=None):
                 )
         show(report, args.details)
         return 0 if args.action == "plan" or (report["structure_matches"] and report.get("native_discovery_passed", True)) else 1
-    if args.action == "apply" and not mapping_supported(version, args.surface) and version not in CONTENT_UPDATE_RUNTIMES:
-        raise Conflict("This installer targets the inspected Codex mapping for runtime " + KNOWN_RUNTIME +
-                       " and Desktop " + ", ".join(sorted(INSPECTED_DESKTOP_RUNTIMES)) +
-                       "; revalidate the native mapping for the detected runtime before activation. No runtime is upgraded automatically.")
     with installation_lock(adapter.lock_path):
         if args.action == "recover":
             restore(adapter.journal, adapter.allowed)
@@ -237,7 +242,7 @@ def main(argv=None):
                 if report.get("instruction_review"):
                     raise Conflict(report["instruction_review"])
             old_receipt = adapter.receipt()
-            if not remove and version in CONTENT_UPDATE_RUNTIMES:
+            if not remove and content_update:
                 adapter.validate_content_update(changes, old_receipt)
                 report["delivery_mode"] = adapter.bounded_update_mode()
             if not remove:
@@ -310,7 +315,7 @@ def scoped_delivery(args, adapter):
 
 
 def zcode_main(args, root, parser):
-    from installer.zcode import (ZCode, KNOWN_RUNTIME as ZCODE_RUNTIME,
+    from installer.zcode import (ZCode,
         FULL_MAPPING_RUNTIMES as ZCODE_FULL_MAPPING_RUNTIMES,
         CONTENT_UPDATE_RUNTIMES as ZCODE_CONTENT_UPDATE_RUNTIMES,
         SKILL_DELIVERY_RUNTIMES as ZCODE_SKILL_DELIVERY_RUNTIMES,
@@ -343,7 +348,8 @@ def zcode_main(args, root, parser):
         supported = (zcode_supports_single_skill(version, args.skill)
                      if args.skill is not None else version in permitted)
         if not args.dev_servers and not supported:
-            raise Conflict("Revalidate the maintained ZCode mapping for this build; supported full mapping is " + ZCODE_RUNTIME)
+            raise Conflict(f"Revalidate the maintained ZCode mapping for this operation on build {version}. "
+                           "Check the version-specific scoped routes in the ZCode installation guide.")
     from installer.zcode import HOOK_NAMES as ZCODE_HOOK_NAMES
     disabling_legacy_reminder = args.action == "disable" and args.hook == ZCODE_RETIRED_SKILL_REMINDER
     if args.hook and args.hook not in (*ZCODE_HOOK_NAMES, DEV_SERVERS) and not disabling_legacy_reminder:

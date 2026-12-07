@@ -140,6 +140,11 @@ copies the verified build into the profile under a digest-specific name.
 Later `verify --surface desktop --dev-servers` uses that receipt without the
 binary options. Use the same observed Codex version option as for the plan.
 A scoped `uninstall --surface desktop --dev-servers` removes the owned binding.
+Scoped delivery checks that existing adaptation state names this checkout and
+Desktop profile. Both scoped and full removal preserve manual callback edits
+for reconciliation and accept ZCode's native per-callback enable switch.
+The disposable profile tests cover these paths with
+`PYTHONPATH=tests python3 -B -m unittest test_dev_servers_delivery`.
 To temporarily silence the hint, use `disable --hook mainframe-dev-servers`
 for the selected product. Use `enable --hook mainframe-dev-servers` to restore it.
 This procedure can be rehearsed before a GitHub Release exists.

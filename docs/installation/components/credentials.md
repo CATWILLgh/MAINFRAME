@@ -26,7 +26,8 @@ index; a failed preflight must leave those targets unchanged. Resolve the curren
 
 - Preserve an existing compatible command.
 - Leave the shared executable in place when removing either the Codex or ZCode
-  adapter. Another installed consumer may still use it.
+  adapter or when the adapter begins using another compatible helper on
+  `PATH`. Another installed consumer may still use the original path.
 - Install the canonical helper only when absent or when the installer positively
   identifies a replaceable legacy MAINFRAME helper.
 - Never overwrite an unrelated command with the same name.

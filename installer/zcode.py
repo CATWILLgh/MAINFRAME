@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from .dev_servers import controlled_hooks, retirement_report, retire_marker
+from .dev_servers import controlled_hooks, retirement_report, retire_marker, retire_registration
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, regular_bytes, reconcile_files, retire_recorded_legacy_file)
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, runtime_bin
@@ -383,7 +383,7 @@ class ZCode:
                                    + str(change.path))
         return changes, report
 
-    def artifacts(self, source):
+    def artifacts(self, source, previous=None):
         result = self.skill_artifacts(source)
 
         def add(path, data, component, mode=0o600, retain=False):
@@ -405,12 +405,15 @@ class ZCode:
         add(self.hooks / "bridge.py", Path(__file__).with_name("zcode_hook.py").read_bytes(), "hook transport")
         helper = self.home / ".local/bin/mainframe-secret"
         located = shutil.which("mainframe-secret") if self.home == Path.home().resolve() else None
-        if located and Path(located) != helper:
-            probe = subprocess.run([located, "help"], capture_output=True, timeout=10)
+        active = Path(located) if located else helper
+        expected = (self.root / "shared/credentials/mainframe-secret").read_bytes()
+        prior_helper = (previous or {}).get("files", {}).get(str(helper), {})
+        if active == helper and (prior_helper.get("owned") or regular_bytes(helper) in (None, expected)):
+            add(helper, expected, "shared.credentials", 0o755)
+        else:
+            probe = subprocess.run([str(active), "help"], capture_output=True, timeout=10)
             if probe.returncode or not all(t in probe.stdout for t in (b"mainframe-secret run NAME", b"mainframe-secret get NAME", b"mainframe-secret copy NAME", b"mainframe-secret set NAME --clipboard")):
                 raise Conflict("Existing mainframe-secret helper needs compatibility review; no credential stores were read.")
-        else:
-            add(helper, (self.root / "shared/credentials/mainframe-secret").read_bytes(), "shared.credentials", 0o755)
         add(self.index, (self.root / "shared/credentials/credentials-index.template.md").read_bytes(), "shared.credentials index", retain=True)
         return result
 
@@ -487,7 +490,7 @@ class ZCode:
                 raise Conflict("ZCode hook groups have an unsupported shape; preserve the configuration.")
         if "skills" in cfg and not isinstance(cfg["skills"], dict):
             raise Conflict("ZCode skill overrides must be an object.")
-        prior_groups = deepcopy(previous.get("hook_groups", {}))
+        prior_groups = retire_registration(events, previous, "zcode", self.hooks)
         native_toggles = {}
         def callback_key(callback):
             return json.dumps({key: value for key, value in callback.items() if key != "enabled"}, sort_keys=True)
@@ -642,14 +645,7 @@ class ZCode:
             return [], {"changes": [], "note": "No maintained ZCode installation to remove."}
         config_snapshot = observed(self.config); old_config = config_snapshot[0]
         old_state = observed(self.state_path); prior_state = json.loads(old_state[0]) if old_state[0] else {}
-        artifacts = {} if remove else self.artifacts(source)
-        if remove:
-            helper = self.home / ".local/bin/mainframe-secret"
-            raw_helper = regular_bytes(helper)
-            if str(helper) in previous.get("files", {}) and raw_helper is not None:
-                # Shared consumers may still need it. Retain on removal only;
-                # normal updates must deliver canonical fixes to owned helpers.
-                artifacts[helper] = (raw_helper, helper.stat().st_mode & 0o777, "shared.credentials", True)
+        artifacts = {} if remove else self.artifacts(source, previous)
         if self.adopt_existing and not previous and not remove:
             previous = self.adopt(source, artifacts, prior_state, json.loads(old_config or b"{}"))
         elif not previous and regular_bytes(self.legacy / "zcode_hook.py") is not None:
@@ -702,7 +698,10 @@ class ZCode:
         )
         if controlled_hooks((), previous, self.hooks):
             marker_changes.extend(retire_marker(previous, self.hooks))
-        changes, records = reconcile_files(artifacts, previous.get("files", {}), self.allowed)
+        changes, records = reconcile_files(
+            artifacts, previous.get("files", {}), self.allowed,
+            preserve_obsolete=(self.home / ".local/bin/mainframe-secret",),
+        )
         changes.extend(marker_changes)
         if not remove:
             changes.extend(retire_recorded_legacy_file(
@@ -1049,11 +1048,11 @@ class ZCode:
         if not receipt: raise Conflict("No maintained ZCode hook installation.")
         changes = []; markers = receipt.setdefault("disabled_markers", {})
         supported = controlled_hooks(HOOK_NAMES, receipt, self.hooks)
+        if not enabled and str(self.hooks / "native_skill_reminder.py") in receipt["files"]:
+            supported += (RETIRED_SKILL_REMINDER,)
         names = (name,) if name else supported
-        if not enabled and not name and str(self.hooks / "native_skill_reminder.py") in receipt["files"]:
-            names += (RETIRED_SKILL_REMINDER,)
         for hook in names:
-            if hook not in supported and (enabled or hook != RETIRED_SKILL_REMINDER):
+            if hook not in supported:
                 raise Conflict("Unknown maintained ZCode hook.")
             path = self.hooks / (".disabled-" + hook); old = observed(path)
             if markers.get(hook) and old[0] is not None and old != (b"", 0o600):

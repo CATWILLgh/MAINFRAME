@@ -17,7 +17,7 @@ import tempfile
 import tomllib
 
 from .codex_skill_reminder import ROLE_MATCHER
-from .dev_servers import NAME as DEV_SERVERS, controlled_hooks, retirement_report, retire_marker
+from .dev_servers import NAME as DEV_SERVERS, controlled_hooks, retirement_report, retire_marker, retire_registration
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, reconcile_files, regular_bytes, retire_recorded_legacy_file)
 from .shared import (BEGIN, END, DSH_PLUGINS, _instruction, inventory, plan_skill_delivery,
@@ -280,11 +280,12 @@ def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path):
     if not isinstance(document, dict) or not isinstance(document.get("hooks", {}), dict):
         raise Conflict("hooks.json is not a native hooks object.")
     hooks = document.setdefault("hooks", {})
+    prior_groups = retire_registration(hooks, prior, "codex", base)
     owned = {}
     for event, groups in list(hooks.items()):
         if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
             raise Conflict("A hooks.json event does not contain hook groups.")
-        for previous in prior.get("hook_groups", {}).get(event, []):
+        for previous in prior_groups.get(event, []):
             for current in groups:
                 if _commands(previous) & _commands(current) and current != previous:
                     raise Conflict("An owned hook registration was edited; preserve it for review.")
@@ -519,6 +520,8 @@ class Codex:
         artifacts = {}
         for name, entry in source["components"]["commands"].items():
             body = (self.root / entry["source"]).read_text()
+            # Codex places each command beside the other installed skill directories.
+            body = body.replace("](../skills/", "](../")
             if name == "mainframe-init":
                 body = re.sub(r"<!-- MAINFRAME OPTIONAL BLOCK: native-primary-memory.*?<!-- END MAINFRAME OPTIONAL BLOCK: native-primary-memory -->\n?", "", body, flags=re.S)
             arguments = (
@@ -815,12 +818,10 @@ class Codex:
         )
         if controlled_hooks((), previous, self.hooks):
             marker_changes.extend(retire_marker(previous, self.hooks))
-        installed_files = previous.get("files", {})
-        if remove:
-            # Other products can reuse the shared helper independently of this receipt.
-            installed_files = dict(installed_files)
-            installed_files.pop(str(self.home / ".local/bin/mainframe-secret"), None)
-        changes, records = reconcile_files(artifacts, installed_files, self.allowed)
+        changes, records = reconcile_files(
+            artifacts, previous.get("files", {}), self.allowed,
+            preserve_obsolete=(self.home / ".local/bin/mainframe-secret",),
+        )
         if not remove and executable is not None and not records[str(self.selection_executable(native_sha256))]["owned"]:
             raise Conflict("Refusing to bind a hook executable created outside this installation.")
         changes.extend(marker_changes)

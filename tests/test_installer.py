@@ -527,6 +527,25 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(zcode.receipt_path.read_bytes(), zcode_receipt)
         self.assertEqual(zcode.plan()[1]["changes"], [])
 
+    def test_adapter_updates_keep_shared_helper_when_path_selects_another(self):
+        helper = self.home / ".local/bin/mainframe-secret"
+        alternate = self.home.parent / "fixture-bin/mainframe-secret"
+        shutil.copy2(ROOT / "shared/credentials/mainframe-secret", alternate)
+        zcode = ZCode(self.source, self.home, version="3.11.2.6792")
+        for adapter in (self.adapter, zcode):
+            with self.subTest(adapter=type(adapter).__name__):
+                helper.unlink(missing_ok=True)
+                changes, _ = adapter.plan(instructions_reviewed=True)
+                transact(changes, adapter.journal, adapter.allowed)
+                self.assertTrue(adapter.receipt()["files"][str(helper)]["owned"])
+                helper_before = observed(helper)
+                with patch.object(Path, "home", return_value=self.home):
+                    changes, _ = adapter.plan()
+                    transact(changes, adapter.journal, adapter.allowed)
+                    self.assertTrue(helper.is_file())
+                    self.assertEqual(observed(helper), helper_before)
+                    self.assertEqual(adapter.plan()[1]["changes"], [])
+
     def test_missing_previously_reused_file_is_recreated_and_owned(self):
         target = self.adapter.skills / "mainframe-research/SKILL.md"
         target.parent.mkdir(parents=True)
@@ -1131,6 +1150,7 @@ class InstallationTests(unittest.TestCase):
             ("apply", ["--surface", "cli", "--runtime-version", "0.153.4"], "applies only to Desktop"),
             ("apply", ["--surface", "desktop", "--runtime-version", "0.147.0"], "inspected Codex mapping"),
             ("apply", ["--surface", "desktop", "--runtime-version", "0.159.3"], "inspected Codex mapping"),
+            ("verify", ["--surface", "desktop", "--runtime-version", "0.173.0-alpha.4.1"], "inspected Codex mapping"),
         ]
         for action, options, error in cases:
             with self.subTest(action=action, options=options):
@@ -1141,6 +1161,12 @@ class InstallationTests(unittest.TestCase):
                 self.assertFalse(self.adapter.receipt_path.exists())
                 self.assertFalse(self.adapter.state_path.exists())
                 self.assertEqual(list(self.home.iterdir()), [])
+
+        comparison = subprocess.run(base + ["plan", "--surface", "desktop", "--runtime-version",
+            "0.173.0-alpha.4.1", "--home", str(self.home)], cwd=self.source,
+            text=True, capture_output=True, check=True, timeout=15)
+        self.assertIs(json.loads(comparison.stdout)["full_delivery_supported"], False)
+        self.assertEqual(list(self.home.iterdir()), [])
 
     def test_current_desktop_mapping_delivers_complete_skills_and_converges(self):
         executable = self.home / "codex"
@@ -1185,6 +1211,21 @@ class InstallationTests(unittest.TestCase):
         self.assertIn("inspected Codex mapping", result.stderr)
         self.assertFalse(self.adapter.receipt_path.exists())
         self.assertFalse(self.adapter.state_path.exists())
+
+        executable.write_text('#!/bin/sh\nprintf "codex-cli 0.162.0-alpha.17.2\\n"\n')
+        command = [sys.executable, "-B", str(self.source / "install.py"), "codex"]
+        options = ["--surface", "cli", "--home", str(self.home), "--executable", str(executable)]
+        for action in ("plan", "apply", "verify"):
+            with self.subTest(action=action):
+                result = subprocess.run(command + [action] + options, cwd=self.source,
+                                        text=True, capture_output=True, timeout=15)
+                if action == "plan":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIs(json.loads(result.stdout)["full_delivery_supported"], False)
+                else:
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("inspected Codex mapping", result.stderr)
+        self.assertFalse(self.adapter.receipt_path.exists())
 
     def test_desktop_reads_only_current_task_version_and_preserves_historical_metadata(self):
         self.assertIsNone(codex.desktop_version(self.adapter.codex, "current-task"))

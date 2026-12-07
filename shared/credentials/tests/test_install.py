@@ -133,6 +133,39 @@ class CredentialInstallerTests(unittest.TestCase):
         current = self.home / ".local/bin/mainframe-secret"
         self.assertEqual(current.read_bytes(), (SOURCE / "mainframe-secret").read_bytes())
 
+    def test_recognized_helper_at_current_path_is_replaced_on_or_off_path(self):
+        (self.repository / ".gitignore").write_text(
+            "/shared/credentials/credentials-index.md\n", encoding="utf-8",
+        )
+        current = self.home / ".local/bin/mainframe-secret"
+        current.parent.mkdir(parents=True)
+        legacy = current.with_name("secret")
+        previous = (
+            "#!/bin/sh\n"
+            "# Personal file-based secret command for macOS and Linux.\n"
+            'SECRETS_FILE="$SECRETS_DIR/secrets.env"\n'
+            "exit 2\n"
+        )
+        initial_path = self.environment["PATH"]
+        for on_path in (True, False):
+            with self.subTest(on_path=on_path):
+                current.write_text(previous, encoding="utf-8")
+                current.chmod(0o755)
+                legacy.write_text(previous, encoding="utf-8")
+                self.environment["PATH"] = os.pathsep.join((str(current.parent), initial_path)) if on_path else initial_path
+
+                dry_run = self.install("--dry-run")
+                self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
+                self.assertIn("would update legacy MAINFRAME command", dry_run.stdout)
+                self.assertIn("would remove legacy MAINFRAME command", dry_run.stdout)
+                self.assertEqual(current.read_text(), previous)
+                self.assertTrue(legacy.is_file())
+
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(current.read_bytes(), (SOURCE / "mainframe-secret").read_bytes())
+                self.assertFalse(legacy.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

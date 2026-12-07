@@ -18,7 +18,9 @@ checks. Desktop activation and trust still require the running profile.
 [Current evidence](native/codex.md#desktop-01690-alpha111-delivery-compatibility)
 Do not upgrade Codex,
 switch the user's model, or claim another version is verified. `plan` works
-read-only; a full installation requires the tested runtime. To support a different version,
+read-only. On an unmapped runtime it reports `full_delivery_supported: false`.
+Its file comparison can help inspect drift. Full apply and verification require
+a supported mapping. To support a different version,
 revalidate the affected native contract and update the maintained module with
 its evidence, rather than bypassing the version check or writing a second installer.
 

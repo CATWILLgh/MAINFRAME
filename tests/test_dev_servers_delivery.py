@@ -167,6 +167,19 @@ class DevServersDeliveryTests(unittest.TestCase):
         self.invoke("zcode", "uninstall", version="99.0")
         self.assertEqual(json.loads(self.config.read_bytes()), self.initial_config)
 
+    def test_scoped_delivery_preserves_adaptation_state_copied_from_another_checkout(self):
+        for product in VERSIONS:
+            with self.subTest(product=product):
+                self.seed(product)
+                state = json.loads(self.state.read_bytes())
+                state["target"]["mainframe_root"] = str(self.source.with_name("old-checkout"))
+                self.state.write_bytes(encode_json(state))
+                result = self.invoke(product, "apply", *self.flags(), ok=False)
+                self.assertIn("matching Desktop adaptation state", result.stderr)
+                self.assertEqual(json.loads(self.state.read_bytes()), state)
+                self.assertEqual(json.loads(self.config.read_bytes()), self.initial_config)
+                self.assertEqual(json.loads(self.receipt.read_bytes()), self.initial_receipt)
+
     def test_full_reconciliation_reports_retirement_on_a_different_build_and_full_uninstall_removes_it(self):
         for product, version in (("codex", "0.153.4"), ("zcode", "3.11.2.6792")):
             with self.subTest(product=product):
@@ -193,6 +206,32 @@ class DevServersDeliveryTests(unittest.TestCase):
                 self.assertFalse(list(self.hooks.glob(COMPONENT + "-*")))
                 self.assertNotIn(COMPONENT, self.config.read_text())
                 self.assertFalse(self.receipt.exists())
+
+    def test_full_uninstall_accepts_a_native_zcode_disable_and_preserves_a_codex_registration_edit(self):
+        for product in VERSIONS:
+            with self.subTest(product=product):
+                self.seed(product)
+                self.state.unlink()
+                self.invoke(product, "apply", *self.flags())
+                config = json.loads(self.config.read_bytes())
+                if product == "zcode":
+                    config["hooks"]["events"]["SessionStart"][-1]["hooks"][0]["enabled"] = False
+                else:
+                    config["hooks"]["SessionStart"][-1]["hooks"][0]["command"] += " "
+                self.config.write_bytes(encode_json(config))
+                result = subprocess.run([sys.executable, "-B", "install.py", product, "uninstall",
+                                         "--surface", "desktop", "--home", str(self.home)],
+                                        cwd=self.source, text=True, capture_output=True, timeout=15)
+                if product == "zcode":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(self.config.read_bytes())["hooks"]["events"]["SessionStart"],
+                                     self.initial_config["hooks"]["events"]["SessionStart"])
+                    self.assertFalse(self.receipt.exists())
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("registration was edited", result.stderr)
+                    self.assertEqual(json.loads(self.config.read_bytes()), config)
+                    self.assertTrue(self.receipt.exists())
 
     @unittest.skipUnless(os.environ.get("MAINFRAME_TEST_NATIVE_BINARY"), "requires a supplied native release build")
     def test_release_binary_through_both_registered_desktop_callbacks(self):

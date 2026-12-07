@@ -18,6 +18,21 @@ def normalized(text):
 
 
 class DeliveryParityTests(unittest.TestCase):
+    def test_review_branch_index_checks_link_resolves_in_both_installed_layouts(self):
+        source = inventory(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            for kind in ADAPTERS:
+                with self.subTest(adapter=kind.__name__):
+                    adapter = kind(ROOT, Path(directory) / kind.__name__)
+                    artifacts = adapter.artifacts(source, {}) if kind is Codex else adapter.artifacts(source)
+                    command, = (p for p, row in artifacts.items()
+                                if row[2] == "commands.mainframe-review-branch" and p.suffix == ".md")
+                    link = re.search(r"\[index checks\]\(([^)#]+)#", artifacts[command][0].decode())
+                    self.assertIsNotNone(link)
+                    target = (command.parent / link[1]).resolve()
+                    self.assertEqual(target, adapter.skills / "mainframe-testing/references/performance.md")
+                    self.assertEqual(artifacts[target][2], "skills.mainframe-testing")
+
     def test_codex_review_commands_are_explicit_and_accept_caller_prose(self):
         source = inventory(ROOT)
         with tempfile.TemporaryDirectory(prefix="mainframe-command-prose-") as directory:
@@ -68,6 +83,8 @@ class DeliveryParityTests(unittest.TestCase):
                                 self.assertTrue(any(method in data.decode() for data in copies))
                             else:
                                 text = re.sub(r"<!-- MAINFRAME OPTIONAL BLOCK: native-primary-memory.*?<!-- END MAINFRAME OPTIONAL BLOCK: native-primary-memory -->\n?", "", text, flags=re.S)
+                                if kind is Codex:
+                                    text = text.replace("](../skills/", "](../")
                             # Metadata/indentation may change, but each canonical body paragraph stays.
                             joined = [normalized(data.decode()) for data in copies]
                             for paragraph in re.split(r"\n\s*\n", text.strip()):

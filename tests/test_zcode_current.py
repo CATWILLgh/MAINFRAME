@@ -416,6 +416,8 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         self.assertNotIn(group, updated["hooks"]["events"]["PostToolUse"])
         self.assertIn(foreign, updated["hooks"]["events"]["PostToolUse"])
         self.assertEqual(self.adapter.plan()[0], [])
+        with self.assertRaisesRegex(Conflict, "Unknown maintained ZCode hook"):
+            self.adapter.control(False, name)
         changes, _ = self.adapter.plan(remove=True)
         transact(changes, self.adapter.journal, self.adapter.allowed)
         self.assertFalse(marker.exists())

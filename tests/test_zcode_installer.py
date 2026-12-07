@@ -83,6 +83,34 @@ class ZCodeInstallationTests(unittest.TestCase):
         self.assertEqual(repeated.index, index)
         self.assertEqual(repeated.plan()[1]["changes"], [])
 
+    def test_uninstall_preserves_shared_helper_updated_by_another_consumer(self):
+        self.apply()
+        helper = self.home / ".local/bin/mainframe-secret"
+        self.assertTrue(self.adapter.receipt()["files"][str(helper)]["owned"])
+        updated = helper.read_bytes() + b"\n# Updated by another consumer.\n"
+        helper.write_bytes(updated)
+
+        changes, _ = self.adapter.plan(remove=True)
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+
+        self.assertFalse(self.adapter.receipt_path.exists())
+        self.assertEqual(helper.read_bytes(), updated)
+        self.assertEqual(helper.stat().st_mode & 0o777, 0o755)
+
+    def test_delivery_reuses_a_compatible_helper_from_another_revision(self):
+        helper = self.home / ".local/bin/mainframe-secret"
+        helper.parent.mkdir(parents=True)
+        canonical = self.source / "shared/credentials/mainframe-secret"
+        existing = canonical.read_bytes() + b"\n# Compatible helper from a different revision.\n"
+        helper.write_bytes(existing)
+        helper.chmod(0o755)
+
+        self.apply()
+
+        self.assertNotIn(str(helper), self.adapter.receipt()["files"])
+        self.assertEqual(helper.read_bytes(), existing)
+        self.assertEqual(self.adapter.plan()[1]["changes"], [])
+
     def test_fresh_delivery_converges_without_native_calls(self):
         _, report = self.adapter.plan()
         self.assertTrue(report['changes'])

@@ -27,6 +27,9 @@ the requested surface.
 | [Codex CLI](docs/installation/codex-installer.md) | Engine `0.153.4` | Read-only native discovery is available on the inspected CLI. |
 | [ZCode Desktop](docs/installation/zcode-installer.md) | Build `3.18.2.10443` | Existing installs support skill updates on `3.17.2.9661` and the project harness skill alone on `4.0.0.10870`. |
 
+Existing Codex Desktop `0.173.0-alpha.4.1` and ZCode Desktop `4.1.2.11125`
+installations have a scoped route for the [dev-server advisory](docs/installation/native-hook-releases.md#dev-server-advisory).
+
 Some hooks have narrower native bindings. Codex retains partial shell guards
 where the host omits the actual tool working directory, and both adapters
 retain useful code-quality and Fallow behavior within their event limits.
