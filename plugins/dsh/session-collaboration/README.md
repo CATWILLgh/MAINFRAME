@@ -1,6 +1,6 @@
 # Session collaboration
 
-MAINFRAME plugin **0.5.3**, pinned to DSH **0.2.2-rc.1**. One parameterized native tool coordinates ordinary conversations across projects, creates independent sessions, selects session-local models, and archives/unarchives sessions. No subagent spawning, global model-default changes, goal activation, forced stop or permission bypass.
+MAINFRAME plugin **0.5.4** targets DSH `0.2.2-rc.1` and `0.2.3-alpha.2`. One parameterized native tool coordinates ordinary conversations across projects, creates independent sessions, selects session-local models, and archives/unarchives sessions. No subagent spawning, global model-default changes, goal activation, forced stop or permission bypass.
 
 ## One tool, progressive actions
 
@@ -77,12 +77,14 @@ The public `storageDomain` service owns one schema-validated domain, `mainframe_
 
 The bundle mounts one Host plugin. Version 0.3.1 owns domain acquisition and sequential asynchronous cleanup through a Cordis effect, including failed setup and unload during initialization. Ordinary `ctx.on('dispose')` listeners are not lifecycle disposers. Upgrading a Host that already leaked an open domain under 0.2.1/0.3.0 requires a Host restart after installing the repair; do not close an unknown shared handle, erase storage, or repeatedly hot-retry. This fix preserves the domain name/version and stored records.
 
-Exact runtime peers: LLM, session-title, storage-domain and Zod. `sessionTitle` is a hard injected dependency (the plugin cannot activate without it); no duplicate native implementation, build script or client code. Use the maintained MAINFRAME DSH installer; do not manually alter profile storage/configuration.
+The LLM, session-title and storage-domain peers use the same exact DSH versions. The matching Zod versions are 4.4.3 and 4.6.6. `sessionTitle` is a hard injected dependency (the plugin cannot activate without it); no duplicate native implementation, build script or client code. Use the maintained MAINFRAME DSH installer; do not manually alter profile storage/configuration.
 
 ```sh
 node --test plugins/dsh/session-collaboration/*.test.js
 node --check plugins/dsh/session-collaboration/index.js
 ```
+
+A disposable `0.2.3-alpha.2` Desktop Host installed the archive. Its registered tool created and titled an ordinary session, listed, read and waited on it, and rejected reads and waits on a child or an unknown session.
 
 The exported `selftest.js` probe uses synthetic in-memory services/Agents only: no models, real sessions or profile mutations. Development tests cover crash boundaries, acknowledgement/claim failures, abort/disposal, duplicate suppression, restart/deadline/TTL, unloaded/replaced caller, ownership and capacity. Model tests cover the public `{agent}|{error}` resolve result, validation before mutation, Auto omission, passive cold reads, target replacement/archive checks, concurrent complete selections, uncertain outcomes and disposal draining. They do not establish native persistence or runtime/model behavior; selection-event persistence is based on the documented public Agent contract, and real-agent acceptance remains separate.
 

@@ -9,3 +9,5 @@ const outbox=await fs.readFile(new URL('outbox.js',root),'utf8');
 if(!template.includes('/* OUTBOX_CORE */'))throw new Error('Missing outbox insertion marker');
 const output=template.replace('/* TIME_CORE */',()=>core.replace(/^export /gm,'')).replace('/* OUTBOX_CORE */',()=>outbox.replace(/^export /gm,''));
 await fs.writeFile(new URL('client.js',root),output);
+
+await fs.copyFile(new URL('../private-ui.mjs', root), new URL('private-ui.js', root));

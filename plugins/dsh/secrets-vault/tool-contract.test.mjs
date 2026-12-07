@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
+import {hasAuthenticationService, isPrivateUiPeer} from './private-ui.js';
 import {ownedEffects} from './test-effects.mjs';
 
 // Pure Host fixture; no clipboard, network, process or credential store access.
@@ -12,7 +13,7 @@ async function fixture({httpOperation=async()=>({status:200})}={}) {
  const rows=Array.from({length:105},(_,i)=>({id:String(i),metadata:{name:`Synthetic ${i}`,kind:'token',allowAgentUse:true,url:'https://synthetic.invalid/',tags:['fixture']},revision:1,updated:String(i),created:String(i)}));
  const store={status:async()=>({exists:true,unlocked:true}),list:async()=>{calls.push('list');return rows;},listPage:async options=>{calls.push(['page',options]);return {records:rows.slice(options.offset||0,(options.offset||0)+(options.limit||100)),total:105,nextOffset:(options.offset||0)+(options.limit||100)<105?(options.offset||0)+(options.limit||100):null};},getMetadata:async id=>{calls.push('metadata');return rows.find(r=>r.id===id);},internalGet:async()=>{calls.push('secret');return {token:'SYNTHETIC-SECRET'};},save:async()=>({id:'saved'}),updateMetadata:async()=>({id:'updated'}),dispose:async()=>{}};
  const ctx={...owner,connection:{browserPeer:peer,admit:()=>({peer}),fetch:{register:value=>{route=value;return()=>{};}}},tools:{register:value=>{tool=value;return()=>{};}},systemPrompt:{section:()=>()=>{}},agents:{get:id=>({inject:message=>notifications.push({id,message})})}};
- vm.runInNewContext('const inject'+source.replace(/export /g,'')+';apply(ctx,{profileDirectory:"/synthetic-unused"});',{ctx,path,process:{env:{}},Response,URL,Buffer,VaultStore:class{constructor(){return store;}},RecoveryStore:class{status(){return {}; }},httpOperation,sshOperation:async()=>({exitCode:0}),importClipboard:async()=>({id:'saved'})});
+ vm.runInNewContext('const inject'+source.replace(/export /g,'')+';apply(ctx,{profileDirectory:"/synthetic-unused"});',{ctx,hasAuthenticationService,isPrivateUiPeer,path,process:{env:{}},Response,URL,Buffer,VaultStore:class{constructor(){return store;}},RecoveryStore:class{status(){return {}; }},httpOperation,sshOperation:async()=>({exitCode:0}),importClipboard:async()=>({id:'saved'})});
  const ui=async args=>(await route.fetch(new Request('http://synthetic.invalid/api/secrets-vault/ui',{method:'POST',headers:{'x-secrets-vault-ui':'1','content-type':'application/json'},body:JSON.stringify(args)}))).json();
  return {tool,calls,ui,notifications,dispose:owner.dispose};
 }

@@ -53,9 +53,12 @@ jobs:
       - name: Validate repository structure
         run: python3 -m unittest discover -s tests -p 'test_*.py'
 
-      - name: Verify ordinary DSH sessions and collaboration waits
-        working-directory: plugins/dsh/session-collaboration
-        run: node --test *.test.js
+      - name: Verify DSH desktop access, plugin UI and ordinary sessions
+        working-directory: plugins/dsh
+        run: >-
+          node --test activity-analytics/host.test.mjs message-time/test.mjs
+          secrets-vault/host.test.mjs secrets-vault/ui-contract.test.mjs
+          session-collaboration/*.test.js ../../tests/probes/dsh_desktop_admission.test.mjs
 
       - name: Test hooks
         run: |

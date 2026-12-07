@@ -1,6 +1,6 @@
 # Message timestamps
 
-Version **1.2.1** targets **DSH 0.2.2-rc.1** only. Wider compatibility is not claimed.
+Version **1.2.3** targets DSH `0.2.2-rc.1` and `0.2.3-alpha.2`.
 The package uses the real `@deepseek-ai/schemastery` dependency (`~3.19.0`) and
 exports a named native `Config` alongside `name` and `apply`.
 
@@ -70,6 +70,6 @@ Native source inspected in the installed DSH 0.2.2-rc.1 archive:
   propagation (334–382), optional/default handling (533–543), and string type
   validation (668–675).
 
-This is bounded source/fixture verification, **not** native activation, native
-Config validation/projection execution, or observed settings-UI acceptance.
-No installation, profile changes, or model probe was performed.
+A disposable Desktop Host at `0.2.3-alpha.2` installed the packed plugin and
+appended a turn-end timestamp to a native session. Settings-screen rendering
+remains unverified. [Desktop Host qualification](../../../docs/installation/dsh-adapter.md#desktop-host-qualification)

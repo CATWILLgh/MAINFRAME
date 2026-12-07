@@ -18,7 +18,7 @@ SOURCE_FILES = {
         'README.md', 'build-client.mjs', 'client.js', 'client.template.js',
         'client.test.mjs', 'cordis.patch.yml', 'delivery.test.mjs', 'host.test.mjs',
         'icon.svg', 'index.js', 'outbox.js', 'outbox.test.mjs', 'package.json',
-        'store.js', 'store.test.mjs', 'time.js', 'time.test.mjs', 'localization.test.mjs',
+        'store.js', 'private-ui.js', 'store.test.mjs', 'time.js', 'time.test.mjs', 'localization.test.mjs',
         'locale/en.json', 'locale/ru.json',
     },
     'message-time': {
@@ -39,7 +39,7 @@ SOURCE_FILES = {
         'index.js', 'legacy-guard.test.mjs', 'operations.js', 'operations.test.mjs', 'package.json',
         'recovery-host.test.mjs', 'recovery-store.js', 'recovery-ui.test.mjs',
         'recovery.test.mjs', 'recovery-durability.test.mjs', 'modal-requests.test.mjs', 'tool-diagnostics.test.mjs',
-        'ssh-askpass', 'ssh-askpass.cjs', 'ui-contract.test.mjs',
+        'ssh-askpass', 'ssh-askpass.cjs', 'private-ui.js', 'ui-contract.test.mjs',
         'discovery-benchmark.mjs', 'http-synthetic.test.mjs', 'tool-contract.test.mjs',
         'vault-store.js', 'core/index.js', 'core/core.test.mjs', 'core/ownership.test.mjs', 'core/README.md',
         'locale/en.json', 'locale/ru.json',
@@ -117,6 +117,9 @@ class DSH:
             raise Conflict(f'Unexpected DSH runtime payload in {name}: {", ".join(sorted(extra))}')
         if missing := runtime - covered:
             raise Conflict(f'Incomplete DSH runtime payload in {name}: {", ".join(sorted(missing))}')
+        if 'private-ui.js' in runtime:
+            if regular_bytes(directory / 'private-ui.js') != regular_bytes(directory.parent / 'private-ui.mjs'):
+                raise Conflict(f'Stale DSH private UI admission module in {name}; run its build-client.mjs.')
         if name == 'secrets-vault' and not (directory / 'ssh-askpass').stat().st_mode & 0o111:
             raise Conflict('DSH vault ssh-askpass must remain executable.')
         requirements = ['Install through the native profile package manager; source execution needs DSH_PROFILE_DIR or an explicit profileDirectory override.'] if name in {'activity-analytics', 'secrets-vault'} else []

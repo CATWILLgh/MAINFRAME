@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hasAuthenticationService, isPrivateUiPeer } from './private-ui.js';
 import { realpathSync } from 'node:fs';
 
 // DSH installs profile bundles below profile/node_modules, including pnpm links.
@@ -18,7 +19,7 @@ function installedProfileDirectory() {
 import { createHash } from 'node:crypto';
 import { ActivityStore, CHECKPOINT_MS, InputError } from './store.js';
 
-export const inject = ['connection', 'agents'];
+export const inject = ['connection', 'agents', ...(hasAuthenticationService ? ['connection.authentication'] : [])];
 export const UI_PATH = '/api/activity-analytics/ui';
 const MAX_BODY_BYTES = 65_536;
 const headers = {
@@ -73,7 +74,7 @@ export async function createHost(ctx, {
     fetch: async request => {
       try {
         const admission = ctx.connection.admit(request);
-        if ('rejection' in admission || admission.peer !== ctx.connection.browserPeer || request.headers.get('x-activity-analytics-ui') !== '1') return failure('FORBIDDEN', 'Browser admission is required.', 403);
+        if ('rejection' in admission || !isPrivateUiPeer(ctx.connection, admission.peer) || request.headers.get('x-activity-analytics-ui') !== '1') return failure('FORBIDDEN', 'Browser admission is required.', 403);
         if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')) return failure('INVALID_CONTENT_TYPE', 'Expected application/json.', 415);
         if (request.method !== 'POST') return failure('METHOD_NOT_ALLOWED', 'Expected POST.', 405);
         const declared = request.headers.get('content-length');

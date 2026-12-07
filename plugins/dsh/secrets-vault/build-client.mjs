@@ -8,5 +8,6 @@ export async function buildClient() {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  await fs.copyFile(new URL('../private-ui.mjs', import.meta.url), new URL('./private-ui.js', import.meta.url));
   await fs.writeFile(new URL('./client.js', import.meta.url), await buildClient());
 }

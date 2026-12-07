@@ -123,8 +123,8 @@ ZCode, select `/mainframe-review-incoming` and add the text after it.
 
 ## DeepSeek Harness plugins
 
-The four packages target DSH `0.2.2-rc.1`. Choose the ones you want for a
-profile.
+The four packages target Host `0.2.2-rc.1` and `0.2.3-alpha.2`.
+Choose the plugins for the selected profile.
 
 | Plugin | Capability |
 | --- | --- |
