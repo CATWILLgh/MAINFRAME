@@ -1150,7 +1150,7 @@ class InstallationTests(unittest.TestCase):
             ("apply", ["--surface", "cli", "--runtime-version", "0.153.4"], "applies only to Desktop"),
             ("apply", ["--surface", "desktop", "--runtime-version", "0.147.0"], "inspected Codex mapping"),
             ("apply", ["--surface", "desktop", "--runtime-version", "0.159.3"], "inspected Codex mapping"),
-            ("verify", ["--surface", "desktop", "--runtime-version", "0.173.0-alpha.4.1"], "inspected Codex mapping"),
+            ("verify", ["--surface", "desktop", "--runtime-version", "0.173.0-alpha.4.2"], "inspected Codex mapping"),
         ]
         for action, options, error in cases:
             with self.subTest(action=action, options=options):
@@ -1163,7 +1163,7 @@ class InstallationTests(unittest.TestCase):
                 self.assertEqual(list(self.home.iterdir()), [])
 
         comparison = subprocess.run(base + ["plan", "--surface", "desktop", "--runtime-version",
-            "0.173.0-alpha.4.1", "--home", str(self.home)], cwd=self.source,
+            "0.173.0-alpha.4.2", "--home", str(self.home)], cwd=self.source,
             text=True, capture_output=True, check=True, timeout=15)
         self.assertIs(json.loads(comparison.stdout)["full_delivery_supported"], False)
         self.assertEqual(list(self.home.iterdir()), [])

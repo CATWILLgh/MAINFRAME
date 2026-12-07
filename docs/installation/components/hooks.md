@@ -8,10 +8,9 @@ active hook section.
 
 ## Reviewed Codex and ZCode events
 
-This table covers Codex Desktop `0.169.0-alpha.11.1` and ZCode Desktop
-`3.18.2.10443`. Evidence and activation details are version-specific.
-[Codex](../native/codex.md#desktop-01690-alpha111-delivery-compatibility)
-[ZCode](../native/zcode-evidence.md#desktop-318210443-hook-contract)
+This table covers Codex Desktop `0.173.0-alpha.4.1` and ZCode Desktop
+`4.1.2.11125`. Evidence and activation details are version-specific.
+[Codex](../native/codex.md) · [ZCode](../native/zcode-evidence.md#desktop-41211125-public-contract)
 
 | Canonical hook | Codex | ZCode |
 | --- | --- | --- |
@@ -25,6 +24,7 @@ This table covers Codex Desktop `0.169.0-alpha.11.1` and ZCode Desktop
 | `mainframe-fallow-quality` | `PreToolUse apply_patch` checks new-file existence. `PostToolUse` emits advice for exact edits. | `PostToolUse Write\|Edit` with exact reconstruction |
 | `mainframe-skill-reminder` | Pre/post `Bash` and `SubagentStart` for known roles | Unsupported because callback payloads lack effective skill policy |
 | `mainframe-subagent-selection` | `PreToolUse collaborationspawn_agent` when both fields are exposed | Unsupported by the ordinary `Agent` tool's per-call input schema |
+| `mainframe-dev-servers` (opt-in) | `SessionStart` resume or compact | Primary `SessionStart` resume or compact |
 
 Fallow advice stays on the successful edit event because neither reviewed
 product offers non-blocking model advice at `Stop`. ZCode ordinary subagents

@@ -430,6 +430,62 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
             self.assertIn("inherits parent permissions", state["components"]["agents"][name]["reason"])
         self.assertEqual(self.adapter.plan()[1]["changes"], [])
 
+    def test_0173_full_upgrade_preserves_split_registrations_user_disables_and_foreign_settings(self):
+        version = "0.173.0-alpha.4.1"
+        detector = self.source / "hooks/mainframe-code-quality.py"
+        current = detector.read_bytes()
+        self.addCleanup(detector.write_bytes, current)
+        detector.write_bytes(current + b"\n# Earlier owned detector\n")
+        # Older installations have independently controllable handler coordinates.
+        self.adapter.version = "0.159.2"
+        self.apply()
+        self.adapter.version = "0.169.0-alpha.11.1"
+        self.apply()
+        hook_path = self.adapter.codex / "hooks.json"
+        hooks = json.loads(hook_path.read_bytes())
+        foreign = {"matcher": "^foreign$", "hooks": [{"type": "command", "command": "true"}]}
+        hooks["hooks"]["PreToolUse"].insert(1, foreign)
+        hooks["hooks"]["UserPromptSubmit"] = []
+        hook_path.write_bytes(encode_json(hooks))
+        old_hooks = observed(hook_path)
+        config_path = self.adapter.codex / "config.toml"
+        disabled_key = json.dumps(f"{hook_path}:pre_tool_use:0:1")
+        native_settings = f'\n[hooks.state.{disabled_key}]\nenabled = false\n'
+        config_path.write_bytes(config_path.read_bytes() + native_settings.encode())
+        config = observed(config_path)
+        disabled = self.adapter.hooks / ".disabled-mainframe-subagent-selection"
+        disabled.write_bytes(b"")
+        disabled_snapshot = observed(disabled)
+        detector.write_bytes(current)
+
+        specification = importlib.util.spec_from_file_location("mainframe_0173_upgrade", self.source / "install.py")
+        entrypoint = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(entrypoint)
+        options = ["--surface", "desktop", "--runtime-version", version, "--home", str(self.home)]
+        output = io.StringIO()
+        def run(action):
+            output.seek(0)
+            output.truncate()
+            self.assertEqual(entrypoint.main(["codex", action, *options]), 0)
+            return json.loads(output.getvalue())
+
+        with (patch.object(Path, "cwd", return_value=self.source),
+              patch.object(entrypoint, "ensure_runtime", return_value={"ready": True}),
+              patch.object(entrypoint, "runtime_status", return_value={"ready": True}),
+              patch("sys.stdout", output)):
+            self.assertIn("hooks.mainframe-code-quality", run("plan")["components_changed"])
+            self.assertEqual(run("apply")["native_selection"], "existing Python binding")
+            verified = run("verify")
+            self.assertTrue(verified["structure_matches"])
+            self.assertEqual(verified["file_change_count"], 0)
+            self.assertEqual(run("apply")["file_change_count"], 0)
+        self.assertEqual(observed(hook_path), old_hooks)
+        self.assertEqual(observed(config_path), config)
+        self.assertEqual(observed(disabled), disabled_snapshot)
+        self.assertEqual((self.adapter.hooks / "detectors" / detector.name).read_bytes(), current)
+        self.assertFalse(codex.mapping_supported(version, "cli"))
+        self.assertFalse(codex.mapping_supported("0.173.0-alpha.4.2", "desktop"))
+
     def test_desktop_tool_cwd_upgrade_changes_only_owned_shell_binding(self):
         self.apply()
         path = self.adapter.codex / "hooks.json"

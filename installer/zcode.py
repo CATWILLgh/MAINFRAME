@@ -13,7 +13,9 @@ import subprocess
 import sys
 import tempfile
 
-from .dev_servers import controlled_hooks, retirement_report, retire_marker, retire_registration
+from .dev_servers import (NAME as DEV_SERVERS, VERSIONS as DEV_SERVER_VERSIONS, controlled_hooks,
+                          dev_servers_handoff, retain_dev_servers, retained_registration,
+                          retirement_report, retire_marker, retire_registration)
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, regular_bytes, reconcile_files, retire_recorded_legacy_file)
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, runtime_bin
@@ -22,8 +24,8 @@ from .shared import (inventory, _instruction, plan_skill_delivery, render_skill_
 from .state import reconcile_state, set_component
 
 KNOWN_RUNTIME = "3.11.2.6792"
-CURRENT_DESKTOP_RUNTIME = "3.18.2.10443"
-EXTENDED_HOOK_RUNTIMES = {"3.17.1.9553", "3.18.0.10300", CURRENT_DESKTOP_RUNTIME}
+CURRENT_DESKTOP_RUNTIME = "4.1.2.11125"
+EXTENDED_HOOK_RUNTIMES = {"3.17.1.9553", "3.18.0.10300", "3.18.2.10443", CURRENT_DESKTOP_RUNTIME}
 FULL_MAPPING_RUNTIMES = {KNOWN_RUNTIME, "3.14.4.7912"} | EXTENDED_HOOK_RUNTIMES
 CONTENT_UPDATE_RUNTIMES = {"3.14.3.7762"}
 SKILL_DELIVERY_RUNTIMES = {"3.14.5.7961"}
@@ -474,7 +476,7 @@ class ZCode:
                     previous["hook_groups"][event] = owned
         return previous
 
-    def merge_config(self, raw, previous, remove):
+    def merge_config(self, raw, previous, remove, keep_dev_servers=False):
         cfg = json.loads(raw) if raw else {}
         if not isinstance(cfg, dict):
             raise Conflict("ZCode config must be a JSON object.")
@@ -490,7 +492,12 @@ class ZCode:
                 raise Conflict("ZCode hook groups have an unsupported shape; preserve the configuration.")
         if "skills" in cfg and not isinstance(cfg["skills"], dict):
             raise Conflict("ZCode skill overrides must be an object.")
-        prior_groups = retire_registration(events, previous, "zcode", self.hooks)
+        dev_group = None
+        if keep_dev_servers:
+            dev_group = retained_registration(events, previous, "zcode", self.hooks)
+            prior_groups = deepcopy(previous["hook_groups"])
+        else:
+            prior_groups = retire_registration(events, previous, "zcode", self.hooks)
         native_toggles = {}
         def callback_key(callback):
             return json.dumps({key: value for key, value in callback.items() if key != "enabled"}, sort_keys=True)
@@ -529,6 +536,8 @@ class ZCode:
                     analyzer_bin=runtime_bin(self.home),
                 )]}],
             }
+            if dev_group is not None:
+                desired_groups["SessionStart"].append(dev_group)
             prior_shell = [group for group in prior_groups.get("PreToolUse", [])
                            if group.get("matcher") == "Bash"
                            and any(hook.get("args", [])[-2:-1] in
@@ -634,7 +643,9 @@ class ZCode:
             cfg.pop("hooks", None)
         if cfg.get("skills") == {} and (raw is None or "skills" not in json.loads(raw)):
             cfg.pop("skills")
-        return (None if not cfg and previous.get("config_created", raw is None) else encode_json(cfg)), owned, enabled_added, overrides
+        config = None if not cfg and previous.get("config_created", raw is None) else encode_json(cfg)
+        dev_servers_enabled = bool(dev_group and hooks.get("enabled") and dev_group["hooks"][0]["enabled"])
+        return config, owned, enabled_added, overrides, dev_servers_enabled
 
     def plan(self, instructions_reviewed=False, remove=False):
         if regular_bytes(self.journal) is not None:
@@ -696,7 +707,8 @@ class ZCode:
         marker_changes = [] if remove else migrate_disabled_markers(
             previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
         )
-        if controlled_hooks((), previous, self.hooks):
+        keep_dev_servers = retain_dev_servers(self, "zcode", previous, artifacts, remove)
+        if not keep_dev_servers and controlled_hooks((), previous, self.hooks):
             marker_changes.extend(retire_marker(previous, self.hooks))
         changes, records = reconcile_files(
             artifacts, previous.get("files", {}), self.allowed,
@@ -731,7 +743,9 @@ class ZCode:
                 review = "Read the existing ZCode AGENTS.md and canonical global instruction; resolve conflicts, then use --instructions-reviewed."
             if irecord: irecord["user_sha256"] = digest(outside or b"")
         changes.append(Change.from_snapshot(ipath, ins_snapshot, instruction, ins_snapshot[1] or 0o600, "instructions.global"))
-        config, groups, enabled_added, overrides = self.merge_config(old_config, previous, remove)
+        config, groups, enabled_added, overrides, dev_servers_enabled = self.merge_config(
+            old_config, previous, remove, keep_dev_servers,
+        )
         changes.append(Change.from_snapshot(self.config, config_snapshot, config, config_snapshot[1] or 0o600, "native registrations"))
         if remove:
             for name, owned in previous.get("disabled_markers", {}).items():
@@ -754,6 +768,8 @@ class ZCode:
                            "config_created": previous.get("config_created", old_config is None), "skill_overrides": overrides,
                            "disabled_markers": previous.get("disabled_markers", {}),
                            "adopted_legacy": previous.get("adopted_legacy", False)}
+            if keep_dev_servers and "dev_servers_created_events" in previous:
+                new_receipt["dev_servers_created_events"] = previous["dev_servers_created_events"]
             directories = set(previous.get("directories", []))
             for p in artifacts:
                 for parent in p.parents:
@@ -781,9 +797,13 @@ class ZCode:
                 **{("hooks", n): why for n, why in limitations.items()},
             } if not remove else {}
             pending = {} if self.version in EXTENDED_HOOK_RUNTIMES else {("hooks", "mainframe-subagent-selection"): "Native subagent-selection binding is pending adapter validation; currently delivered only to Codex."}
+            if not remove and not keep_dev_servers and self.version == DEV_SERVER_VERSIONS["zcode"]:
+                pending[("hooks", DEV_SERVERS)] = "Use --dev-servers with a trusted build to install the scoped advisory."
             delivered = [(cat, n) for cat, group in state_source["components"].items() for n in group
                          if not remove and (cat != "hooks" or n in HOOK_NAMES)
                          and (cat, n) not in unsupported and (cat, n) not in pending]
+            if keep_dev_servers:
+                delivered.append(("hooks", DEV_SERVERS))
             hooks_loaded = bool(
                 unchanged
                 and all(
@@ -817,6 +837,12 @@ class ZCode:
                     if regular_bytes(self.hooks / (".disabled-" + n)) is not None:
                         set_component(state, ("hooks", n), delivery="installed", verification="pending",
                                       next_action="Explicitly disabled; enable before native verification.")
+            if keep_dev_servers:
+                disabled = (not dev_servers_enabled
+                            or regular_bytes(self.hooks / (".disabled-" + DEV_SERVERS)) is not None)
+                if disabled or state["components"]["hooks"][DEV_SERVERS]["verification"] == "pending":
+                    set_component(state, ("hooks", DEV_SERVERS), delivery="installed", verification="pending",
+                                  next_action=dev_servers_handoff("zcode", self.version, disabled))
             changes.append(Change.from_snapshot(self.state_path, old_state, encode_json(state), component="adaptation state"))
         changes.append(Change.from_snapshot(self.receipt_path, receipt_snapshot, encode_json(new_receipt) if new_receipt else None, component="ownership receipt"))
         # Retire old callbacks first; keep all dependencies for in-flight legacy calls.
@@ -837,7 +863,8 @@ class ZCode:
                     planned[row["delivery"]] += 1
                     if row.get("verification") in verified:
                         verified[row["verification"]] += 1
-        return changes, {**retirement_report(previous, remove, "zcode"), "planned_delivery": planned,
+        retirement = {} if keep_dev_servers else retirement_report(previous, remove, "zcode")
+        return changes, {**retirement, "planned_delivery": planned,
                          "planned_verification": verified,
                          "unsupported_full_contracts": ({
                              **limitations,

@@ -18,6 +18,23 @@ parent inheritance and an unavailable Flash model. These cases concern model
 selection in the packaged code; the historical chats do not identify which
 role settings were active.
 
+On December 7, a disposable installation from revision `3d8bd50` using the
+3.18.2 mapping was upgraded through `install.py zcode plan/apply/verify`
+with `--zcode-app /Applications/ZCode.app`. The app plist selected build
+4.1.2.11125. Apply updated nine files. Verify reported zero changes and all
+eleven required executables ready, including Fallow and OpenSpec. With the
+scoped Rust dev-server advisory installed, the resulting inventory had 53
+installed components and eight unsupported full contracts. The repeated
+full plan and scoped dev-server verification also had zero changes.
+
+The fixture preserved a foreign handler, global and per-handler disables,
+a disabled skill, the saved subagent model, effort, color and instruction
+setting, and the native agent-state file. The
+[adapter regression tests](../../../tests/test_zcode_current.py) also exercise
+retired reminder files, separate shell and post-edit disables, and safe
+failure when required runtimes are unavailable. Interactive activation and
+model-visible outcomes require the [Desktop acceptance pass](zcode-acceptance.md).
+
 ## Desktop 4.1.2.11125 goal verification and skill reader
 
 The [source probe](../../../tests/probes/zcode_412_goal_skill.cjs) checks the

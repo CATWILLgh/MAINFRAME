@@ -17,7 +17,8 @@ import tempfile
 import tomllib
 
 from .codex_skill_reminder import ROLE_MATCHER
-from .dev_servers import NAME as DEV_SERVERS, controlled_hooks, retirement_report, retire_marker, retire_registration
+from .dev_servers import (NAME as DEV_SERVERS, controlled_hooks, dev_servers_handoff, retain_dev_servers,
+                          retained_registration, retirement_report, retire_marker, retire_registration)
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, reconcile_files, regular_bytes, retire_recorded_legacy_file)
 from .shared import (BEGIN, END, DSH_PLUGINS, _instruction, inventory, plan_skill_delivery,
@@ -49,8 +50,8 @@ KNOWN_RUNTIME = "0.153.4"
 # Exact Desktop mapping revalidated against the tagged native schemas/sources.
 # This is delivery compatibility, not observed lifecycle/role acceptance.
 TOOL_CWD_DESKTOP_RUNTIME = "0.167.0-alpha.4.1"
-CURRENT_DESKTOP_RUNTIME = "0.169.0-alpha.11.1"
-TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, CURRENT_DESKTOP_RUNTIME}
+CURRENT_DESKTOP_RUNTIME = "0.173.0-alpha.4.1"
+TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, "0.169.0-alpha.11.1", CURRENT_DESKTOP_RUNTIME}
 EXTENDED_DESKTOP_RUNTIMES = {"0.165.0-alpha.1.2"} | TOOL_CWD_DESKTOP_RUNTIMES
 INSPECTED_DESKTOP_RUNTIMES = {"0.159.2", "0.159.0-alpha.12.1"} | EXTENDED_DESKTOP_RUNTIMES
 # Current Desktop PreToolUse command/deny transport was observed unchanged.
@@ -275,12 +276,16 @@ def retire_reminder_pilot(raw: bytes | None, support: Path):
     return encode_json(document), changes
 
 
-def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path):
+def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path, *, keep_dev_servers=False):
     document = json.loads(raw) if raw is not None else {}
     if not isinstance(document, dict) or not isinstance(document.get("hooks", {}), dict):
         raise Conflict("hooks.json is not a native hooks object.")
     hooks = document.setdefault("hooks", {})
-    prior_groups = retire_registration(hooks, prior, "codex", base)
+    if keep_dev_servers:
+        desired.setdefault("SessionStart", []).append(retained_registration(hooks, prior, "codex", base))
+        prior_groups = prior["hook_groups"]
+    else:
+        prior_groups = retire_registration(hooks, prior, "codex", base)
     owned = {}
     for event, groups in list(hooks.items()):
         if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
@@ -309,7 +314,7 @@ def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path):
                     groups = [g for g in groups if g != previous]
         if groups:
             hooks[event] = groups
-        else:
+        elif prior_groups.get(event):
             hooks.pop(event, None)
     for event, groups in desired.items():
         for group in groups:
@@ -805,6 +810,7 @@ class Codex:
         if remove and not previous:
             return [], {"changes": [], "note": "No installer-owned installation to remove."}
         artifacts = {} if remove else self.artifacts(source, previous)
+        keep_dev_servers = retain_dev_servers(self, "codex", previous, artifacts, remove)
         native_sha256 = None
         if not remove:
             native_pin, executable, selection_status = self._selection_release(previous, prepare_native)
@@ -816,7 +822,7 @@ class Codex:
         marker_changes = [] if remove else migrate_disabled_markers(
             previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
         )
-        if controlled_hooks((), previous, self.hooks):
+        if not keep_dev_servers and controlled_hooks((), previous, self.hooks):
             marker_changes.extend(retire_marker(previous, self.hooks))
         changes, records = reconcile_files(
             artifacts, previous.get("files", {}), self.allowed,
@@ -863,7 +869,8 @@ class Codex:
         if not remove:
             old_hooks, retirement = retire_reminder_pilot(old_hooks, self.support)
             changes.extend(retirement)
-        hooks, hook_groups = merge_hooks(old_hooks, desired_hooks, previous, self.hooks)
+        hooks, hook_groups = merge_hooks(old_hooks, desired_hooks, previous, self.hooks,
+                                         keep_dev_servers=keep_dev_servers)
         changes.append(Change.from_snapshot(hook_path, hook_snapshot, hooks,
                        mode=hook_snapshot[1] or 0o600, component="hook registration"))
         config_path = self.codex / "config.toml"
@@ -904,6 +911,8 @@ class Codex:
                        "instruction": instruction_record, "hook_groups": hook_groups,
                        "hook_file_created": previous.get("hook_file_created", old_hooks is None), "permission": permission,
                        "disabled_markers": previous.get("disabled_markers", {})}
+            if keep_dev_servers and "dev_servers_created_events" in previous:
+                receipt["dev_servers_created_events"] = previous["dev_servers_created_events"]
             report["native_selection"] = selection_status
             if native_sha256:
                 receipt["native_selection_sha256"] = native_sha256
@@ -944,7 +953,9 @@ class Codex:
                 and not any(change.needed for change in changes)
             )
             unsupported = unsupported_dsh_plugins(source)
-            pending = {("hooks", "mainframe-dev-servers"): "Use the version-scoped Desktop dev-server installation."}
+            pending = {} if keep_dev_servers else {
+                ("hooks", DEV_SERVERS): "Use the version-scoped Desktop dev-server installation."
+            }
             if self.version not in SELECTION_UPDATE_RUNTIMES | EXTENDED_DESKTOP_RUNTIMES:
                 pending[("hooks", "mainframe-subagent-selection")] = "Subagent-selection controls and binding require runtime validation; tested on Desktop 0.163.0-alpha.11."
             limitations = LIMITATIONS
@@ -977,6 +988,12 @@ class Codex:
                 delivered=delivered, unsupported=unsupported, pending=pending,
                 next_actions=next_actions,
             )
+            if keep_dev_servers:
+                marker = self.hooks / (".disabled-" + DEV_SERVERS)
+                disabled = regular_bytes(marker) is not None
+                if disabled or state["components"]["hooks"][DEV_SERVERS]["verification"] == "pending":
+                    set_component(state, ("hooks", DEV_SERVERS), delivery="installed", verification="pending",
+                                  next_action=dev_servers_handoff("codex", self.version, disabled))
             read_only_pending = False
             for name in READ_ONLY_ROLES:
                 component = ("agents", name)
@@ -1002,7 +1019,8 @@ class Codex:
                     return rank
             raise Conflict("Unmapped installation change category.")
         changes.sort(key=order)
-        report.update(retirement_report(previous, remove, "codex"))
+        if not keep_dev_servers:
+            report.update(retirement_report(previous, remove, "codex"))
         report["changes"] = [change.summary() for change in changes if change.needed]
         if not remove:
             report["unsupported_full_contracts"] = {

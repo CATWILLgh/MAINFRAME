@@ -1,6 +1,6 @@
 # Codex orientation
 
-Last reviewed 2026-11-17 for Desktop engine `0.169.0-alpha.11.1`.
+Last reviewed 2026-12-07 for Desktop engine `0.173.0-alpha.4.1`.
 
 Use the [maintained Codex installer](../codex-installer.md) for its inspected
 runtime mapping. This page owns native evidence and revalidation decisions;
@@ -8,6 +8,56 @@ the installer owns repeatable packaging and lifecycle operations. Recheck the
 version, effective home/configuration layers, and requested Desktop/CLI surface.
 Revisit the relevant official contract when a mapping or observed behavior
 changes instead of repeating full adaptation research for an unchanged runtime.
+
+## Desktop 0.173.0-alpha.4.1 full upgrade
+
+ChatGPT Desktop `26.1123.101703`, build `33106`, bundles engine
+`0.173.0-alpha.4.1`. Its package metadata and the intact executable agree.
+The executable SHA-256 is `07d2b5b341ca6ec990d603d0ad616dfb7722c59e04bdc8bcce0de254ba089f38`.
+The tagged OpenAI source resolves to commit
+`3bfb8fc4d7cc324c5b7cbe30557317ba59fdfbd9`. The source archive SHA-256 is
+`84030030b36feaa0e6caae565f79ec300367295934a5b793ae8fcf4b296195dc`.
+[OpenAI release](https://github.com/openai/codex/releases/tag/rust-v0.173.0-alpha.4.1)
+
+- Comparison with the preceding 0.169 mapping found identical instruction,
+  skill and role parsers, role loader, child permission overrides and
+  multi-agent tool specification. The engine batches repository skill-root
+  lookups and retains the private user root. Seven native role files remain
+  deliverable. Three of them describe read-only roles whose permissions still
+  depend on the parent. [Skill roots](https://github.com/openai/codex/blob/rust-v0.173.0-alpha.4.1/codex-rs/ext/skills/src/host_roots.rs) ·
+  [Child role overrides](https://github.com/openai/codex/blob/rust-v0.173.0-alpha.4.1/codex-rs/core/src/agent/role.rs)
+- The generated command-hook input and output schemas for the installed
+  events and the hook output parser match the preceding release. The new
+  optional `onFailure` policy defaults to continuing on handler failure.
+  MAINFRAME omits the option. Hook discovery still derives user identities
+  from source, event, group index and handler index. The Bash callback still
+  receives a local tool workdir override and falls back to the host directory
+  for remote execution. The shell guards retain that workdir limitation.
+  Quality and Fallow still lack non-blocking advice at completion.
+  [Hook discovery](https://github.com/openai/codex/blob/rust-v0.173.0-alpha.4.1/codex-rs/hooks/src/engine/discovery.rs) ·
+  [Tool workdir](https://github.com/openai/codex/blob/rust-v0.173.0-alpha.4.1/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs#L344-L360)
+
+The public installer upgraded a disposable installation created from
+`46d5599` with the previous split hook registrations and existing Python
+selection binding. The fixture included foreign settings, a foreign role
+and hook, user instructions and a deliberate disable marker. Full apply
+updated 34 payload files and two bookkeeping files. The native registrations
+and configuration retained their exact bytes. Full verification checked all
+11 required tools and reported zero changes. A previously elected dev-server
+advisory keeps its binary, native registration and disable control during
+subsequent full updates of this build.
+[Upgrade regression](../../../tests/test_codex_current.py) ·
+[Scoped advisory](../native-hook-releases.md#dev-server-advisory)
+
+The bundled app-server discovered 27 skills, ten command-shaped skills and
+ten hook identities with zero diagnostics in both fresh and upgraded profiles.
+After scoped delivery in the upgraded profile, it also listed the expected
+`SessionStart` advisory. Newly discovered hooks were untrusted. Repeat the
+fresh-profile catalog probe with
+`python3 -B tests/probes/codex_desktop_contract.py --engine /path/to/CodexCLI.app/Contents/MacOS/codex`.
+Fresh-chat activation, callback execution by Desktop and role enforcement
+require separate observations in the requested profile.
+[Catalog probe](../../../tests/probes/codex_desktop_contract.py)
 
 ## Desktop 0.169.0-alpha.11.1 delivery compatibility
 

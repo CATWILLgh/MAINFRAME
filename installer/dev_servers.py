@@ -34,6 +34,21 @@ def controlled_hooks(names, receipt, hooks_dir):
     return (*names, NAME) if _owned_executable(receipt, hooks_dir)[1] else names
 
 
+def retain_dev_servers(adapter, product, receipt, artifacts, remove):
+    """Keep the elected binary during a full update of its exact Desktop mapping."""
+    if remove or adapter.surface != "desktop" or adapter.version != VERSIONS[product]:
+        return False
+    _, old = _owned_executable(receipt, adapter.hooks)
+    if not old:
+        return False
+    executable = _binary_path(adapter.hooks, old["sha256"])
+    data, mode = observed(executable)
+    if data is None or digest(data) != old["sha256"] or mode != old.get("mode") or mode != 0o700:
+        raise Conflict("The installed development server executable is missing or changed; reconcile it before updating.")
+    artifacts[executable] = (data, mode, COMPONENT, False)
+    return True
+
+
 def retire_marker(receipt, hooks_dir):
     markers = receipt.get("disabled_markers", {})
     if not markers.pop(NAME, False):
@@ -116,8 +131,7 @@ def _find_registrations(events, paths):
     return found
 
 
-def _merge_registration(events, receipt, product, hooks_dir, old, checksum):
-    owned = receipt.setdefault("hook_groups", {})
+def _registration_pair(events, owned, product, hooks_dir, old, checksum):
     previous = _binary_path(hooks_dir, old["sha256"]) if old else None
     executable = _binary_path(hooks_dir, checksum) if checksum else None
     paths = {str(path) for path in (previous, executable, hooks_dir / (".disabled-" + NAME)) if path is not None}
@@ -137,6 +151,21 @@ def _merge_registration(events, receipt, product, hooks_dir, old, checksum):
                 raise Conflict("The development server registration was edited; preserve it for review.")
     elif actual or recorded:
         raise Conflict("An existing development server registration lacks matching installer ownership.")
+    return actual, recorded, enabled
+
+
+def retained_registration(events, receipt, product, hooks_dir):
+    _, old = _owned_executable(receipt, hooks_dir)
+    if not old:
+        raise Conflict("The development server registration has no owned executable.")
+    actual, _, _ = _registration_pair(events, receipt.get("hook_groups", {}), product, hooks_dir, old, old["sha256"])
+    return actual[0][1]
+
+
+def _merge_registration(events, receipt, product, hooks_dir, old, checksum):
+    owned = receipt.setdefault("hook_groups", {})
+    actual, recorded, enabled = _registration_pair(events, owned, product, hooks_dir, old, checksum)
+    executable = _binary_path(hooks_dir, checksum) if checksum else None
     if not old and not checksum:
         return
     if not old:
@@ -173,6 +202,13 @@ def retire_registration(events, receipt, product, hooks_dir):
     if old:
         _merge_registration(events, {**receipt, "hook_groups": groups}, product, hooks_dir, old, None)
     return groups
+
+
+def dev_servers_handoff(product, version, disabled):
+    if disabled:
+        return "The hook is disabled. Preserve the current setting until the user requests activation."
+    return (f"Reload {product} Desktop {version}, review native hook activation, "
+            "and confirm the advisory on a primary local resume or compaction.")
 
 
 def plan_dev_servers(adapter, product, source_binary=None, checksum=None, *, remove=False):
@@ -222,11 +258,9 @@ def plan_dev_servers(adapter, product, source_binary=None, checksum=None, *, rem
     hooks = config.get("hooks") if isinstance(config, dict) else None
     events = hooks.get("events") if product == "zcode" and isinstance(hooks, dict) else hooks
     callback_enabled = _merge_registration(events, receipt, product, adapter.hooks, old, checksum)
-    handoff = (f"Reload {product} Desktop {adapter.version}, review native hook activation, "
-               "and confirm the advisory on a primary local resume or compaction.")
-    if not remove and ((adapter.hooks / (".disabled-" + NAME)).exists()
-                       or (product == "zcode" and (hooks.get("enabled") is False or not callback_enabled))):
-        handoff = "The hook is disabled. Preserve the current setting until the user requests activation."
+    disabled = ((adapter.hooks / (".disabled-" + NAME)).exists()
+                or (product == "zcode" and (hooks.get("enabled") is False or not callback_enabled)))
+    handoff = dev_servers_handoff(product, adapter.version, disabled)
     changes.append(_json_change(config_path, config_snapshot, config, "hook registration"))
     if state is not None and (not remove or old):
         row = source["components"]["hooks"][NAME]

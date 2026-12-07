@@ -207,6 +207,25 @@ class DevServersDeliveryTests(unittest.TestCase):
                 self.assertNotIn(COMPONENT, self.config.read_text())
                 self.assertFalse(self.receipt.exists())
 
+    def test_same_build_full_plan_preserves_scoped_binary_and_rejects_missing_bytes(self):
+        for product, version in VERSIONS.items():
+            with self.subTest(product=product):
+                self.seed(product)
+                self.invoke(product, "apply", *self.flags())
+                executable = next(self.hooks.glob(COMPONENT + "-*"))
+                command = [sys.executable, "-B", "install.py", product, "plan", "--details",
+                           "--surface", "desktop", "--runtime-version", version, "--home", str(self.home)]
+                result = subprocess.run(command, cwd=self.source, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertNotIn("dev_servers_retirement", report)
+                self.assertNotIn(str(executable), [row["path"] for row in report["changes"]])
+
+                executable.unlink()
+                result = subprocess.run(command, cwd=self.source, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("development server executable", result.stderr.lower())
+
     def test_full_uninstall_accepts_a_native_zcode_disable_and_preserves_a_codex_registration_edit(self):
         for product in VERSIONS:
             with self.subTest(product=product):

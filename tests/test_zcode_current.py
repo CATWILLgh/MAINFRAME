@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -21,9 +22,9 @@ from installer.zcode import ZCode, FULL_MAPPING_RUNTIMES, hook_registration
 from installer.runtime import runtime_bin
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT = "3.18.2.10443"
+CURRENT = "4.1.2.11125"
 ZCODE_400 = "4.0.0.10870"
-ZCODE_412 = "4.1.2.11125"
+ZCODE_412 = CURRENT
 PROJECT_HARNESS = "mainframe-project-harness"
 FALLOW = "mainframe-fallow-quality"
 
@@ -47,6 +48,7 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
 
     def test_current_full_delivery_maps_every_component_and_converges(self):
         self.assertIn(CURRENT, FULL_MAPPING_RUNTIMES)
+        self.assertIn("3.18.2.10443", FULL_MAPPING_RUNTIMES)
         self.assertIn("3.18.0.10300", FULL_MAPPING_RUNTIMES)
         from installer.zcode import runtime_tools
         self.assertEqual(runtime_tools(CURRENT, "desktop"), CODE_QUALITY_TOOLS + FALLOW_TOOLS)
@@ -69,6 +71,7 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         )
         self.assertEqual([row["source"] for row in rows if row["delivery"] == "pending"],
                          ["hooks/mainframe-dev-servers.rs"])
+        self.assertIn("--dev-servers", state["components"]["hooks"]["mainframe-dev-servers"]["next_action"])
         selection = state["components"]["hooks"]["mainframe-subagent-selection"]
         self.assertEqual(selection["delivery"], "unsupported")
         self.assertIn("both", selection["reason"])
@@ -281,6 +284,57 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         for value in (b"specific/provider-model", b"thoughtLevel: high", b"color: blue", b"injectAgentsMd: false"):
             self.assertIn(value, role.read_bytes())
         self.assertEqual(self.adapter.plan()[0], [])
+
+    def test_current_full_upgrade_keeps_installed_scoped_advisory_and_both_disable_controls(self):
+        from installer.dev_servers import NAME, plan_dev_servers
+
+        self.adapter.version = "3.18.2.10443"
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.adapter.version = CURRENT
+        crate = Path("native/mainframe-hooks/Cargo.toml")
+        (self.root / crate).parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / crate, self.root / crate)
+        version = tomllib.loads((self.root / crate).read_text())["package"]["version"]
+        binary = self.home / "advisory-fixture"
+        binary.write_text(f'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "mainframe-hooks {version}"; fi\n')
+        binary.chmod(0o700)
+        selected, _ = plan_dev_servers(self.adapter, "zcode", binary, digest(binary.read_bytes()))
+        transact(selected, self.adapter.journal, self.adapter.allowed)
+        transact(self.adapter.control(False, NAME), self.adapter.journal, self.adapter.allowed)
+        config = json.loads(self.adapter.config.read_bytes())
+        group = next(group for group in config["hooks"]["events"]["SessionStart"]
+                     if group["matcher"] == "compact|resume")
+        group["hooks"][0]["enabled"] = False
+        self.adapter.config.write_bytes(encode_json(config))
+        marker = self.adapter.hooks / (".disabled-" + NAME)
+        executable = next(self.adapter.hooks.glob(NAME + "-*"))
+        previous = self.adapter.receipt()
+        changes, report = self.adapter.plan()
+        self.assertNotIn("dev_servers_retirement", report)
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        current = self.adapter.receipt()
+        self.assertEqual(current["dev_servers_created_events"], previous["dev_servers_created_events"])
+        self.assertEqual(current["files"][str(executable)], previous["files"][str(executable)])
+        self.assertTrue(current["disabled_markers"][NAME])
+        self.assertTrue(marker.exists())
+        self.assertEqual(executable.read_bytes(), binary.read_bytes())
+        self.assertIn(group, current["hook_groups"]["SessionStart"])
+        self.assertEqual(json.loads(self.adapter.config.read_bytes()), config)
+        state = json.loads(self.adapter.state_path.read_bytes())
+        self.assertEqual(state["components"]["hooks"][NAME]["delivery"], "installed")
+        self.assertIn("disabled", state["components"]["hooks"][NAME]["next_action"].lower())
+        self.assertEqual(self.adapter.plan()[0], [])
+        self.assertEqual(plan_dev_servers(self.adapter, "zcode")[0], [])
+        transact(self.adapter.control(True, NAME), self.adapter.journal, self.adapter.allowed)
+        group["hooks"][0]["enabled"] = True
+        self.adapter.config.write_bytes(encode_json(config))
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        state = json.loads(self.adapter.state_path.read_bytes())
+        self.assertIn("resume or compaction", state["components"]["hooks"][NAME]["next_action"])
+        self.assertEqual(self.adapter.plan()[0], [])
+
 
     def test_split_post_callbacks_migrate_only_when_all_are_enabled(self):
         for toggles in ((True, True, True), (False, True, True), (False, False, False)):
@@ -678,7 +732,7 @@ class CurrentZCodeBundleTests(unittest.TestCase):
                                    ("4.1.2.11126", "Unreviewed ZCode build"),
                                    (ZCODE_400, "Different bundle for ZCode"),
                                    (ZCODE_412, "Different bundle for ZCode"),
-                                   (CURRENT, "Different bundle for ZCode")):
+                                   ("3.18.2.10443", "Different bundle for ZCode")):
                 with self.subTest(build=build):
                     result = subprocess.run(["node", str(probe), str(bundle), build],
                                             capture_output=True, text=True, timeout=10)

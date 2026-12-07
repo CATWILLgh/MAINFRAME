@@ -140,6 +140,9 @@ copies the verified build into the profile under a digest-specific name.
 Later `verify --surface desktop --dev-servers` uses that receipt without the
 binary options. Use the same observed Codex version option as for the plan.
 A scoped `uninstall --surface desktop --dev-servers` removes the owned binding.
+Full updates on the same supported Desktop build preserve the installed binary,
+its registration and its disable setting. A full plan for a different mapping
+reports retirement of this version-specific hook.
 Scoped delivery checks that existing adaptation state names this checkout and
 Desktop profile. Both scoped and full removal preserve manual callback edits
 for reconciliation and accept ZCode's native per-callback enable switch.

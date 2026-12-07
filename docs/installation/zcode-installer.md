@@ -1,13 +1,16 @@
 # Install MAINFRAME into ZCode Desktop
 
-For the scoped dev-server advisory on build `4.1.2.11125`, use the
-[native hook build and delivery procedure](native-hook-releases.md#dev-server-advisory).
+Full updates on **4.1.2.11125** preserve an installed dev-server advisory,
+including its native callback toggle and disable marker. To add it to an
+existing installation, follow the [native hook delivery procedure](native-hook-releases.md#dev-server-advisory).
 
 Use this maintained route when the installation request is running in ZCode
 Desktop from this MAINFRAME checkout. The original inspected mapping targets macOS
 ZCode build **3.11.2.6792**. Full Desktop delivery is also supported on
-**3.14.4.7912**, **3.17.1.9553**, **3.18.0.10300**, and **3.18.2.10443** after inspection of their
-shipped native contracts. The reviewed 3.17.1 and 3.18 mappings include immediate Fallow advice from exact native
+**3.14.4.7912**, **3.17.1.9553**, **3.18.0.10300**, **3.18.2.10443** and
+**4.1.2.11125**. The [4.1.2 evidence](native/zcode-evidence.md#desktop-41211125-public-contract)
+covers the shipped hook, discovery and subagent contracts. The reviewed 3.17.1,
+3.18 and 4.1.2 mappings include immediate Fallow advice from exact native
 Write/Edit responses. New conversation acceptance remains separate. The older **3.14.3.7762** route permits bounded
 skill updates and the exact validated pre-shell transport consolidation in an
 existing same-source installation; other native-hook changes, roles, commands,
@@ -189,7 +192,7 @@ continuation. The useful mainframe-code-quality core is installed and reported a
 retained partial binding, but it is not the full canonical contract. Do not
 silently change timing or force advice through a completion block.
 
-On **3.17.1.9553**, **3.18.0.10300** and **3.18.2.10443**, `mainframe-fallow-quality` has a retained partial
+On **3.17.1.9553**, **3.18.0.10300**, **3.18.2.10443** and **4.1.2.11125**, `mainframe-fallow-quality` has a retained partial
 binding: an immediate `PostToolUse` advisory for attributed TS/JS `Write|Edit`
 results. Native responses supply the original content and actual replacement;
 the bridge compares the addressed postimage and builds its diff in memory.
