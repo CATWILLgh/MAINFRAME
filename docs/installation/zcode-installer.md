@@ -1,5 +1,8 @@
 # Install MAINFRAME into ZCode Desktop
 
+For the scoped dev-server advisory on build `4.1.2.11125`, use the
+[native hook build and delivery procedure](native-hook-releases.md#dev-server-advisory).
+
 Use this maintained route when the installation request is running in ZCode
 Desktop from this MAINFRAME checkout. The original inspected mapping targets macOS
 ZCode build **3.11.2.6792**. Full Desktop delivery is also supported on

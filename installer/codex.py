@@ -17,6 +17,7 @@ import tempfile
 import tomllib
 
 from .codex_skill_reminder import ROLE_MATCHER
+from .dev_servers import NAME as DEV_SERVERS, controlled_hooks, retirement_report, retire_marker
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, reconcile_files, regular_bytes, retire_recorded_legacy_file)
 from .shared import (BEGIN, END, DSH_PLUGINS, _instruction, inventory, plan_skill_delivery,
@@ -103,7 +104,7 @@ def _validate_mapping(source: dict) -> None:
     if any(name not in DSH_PLUGINS or DSH_PLUGINS[name] != row.get("source")
            for name, row in components["plugins"].items()):
         raise Conflict("The Codex adapter has no mapping for the new plugins inventory.")
-    if set(components["hooks"]) != set(HOOK_NAMES) | set(LIMITATIONS):
+    if set(components["hooks"]) != set(HOOK_NAMES) | set(LIMITATIONS) | {"mainframe-dev-servers"}:
         raise Conflict("A new hook requires a tested Codex event mapping.")
     expected_agents = READ_ONLY_ROLES | {
         "mainframe-typescript-backend-engineer",
@@ -812,6 +813,8 @@ class Codex:
         marker_changes = [] if remove else migrate_disabled_markers(
             previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
         )
+        if controlled_hooks((), previous, self.hooks):
+            marker_changes.extend(retire_marker(previous, self.hooks))
         installed_files = previous.get("files", {})
         if remove:
             # Other products can reuse the shared helper independently of this receipt.
@@ -940,7 +943,7 @@ class Codex:
                 and not any(change.needed for change in changes)
             )
             unsupported = unsupported_dsh_plugins(source)
-            pending = {}
+            pending = {("hooks", "mainframe-dev-servers"): "Use the version-scoped Desktop dev-server installation."}
             if self.version not in SELECTION_UPDATE_RUNTIMES | EXTENDED_DESKTOP_RUNTIMES:
                 pending[("hooks", "mainframe-subagent-selection")] = "Subagent-selection controls and binding require runtime validation; tested on Desktop 0.163.0-alpha.11."
             limitations = LIMITATIONS
@@ -998,6 +1001,7 @@ class Codex:
                     return rank
             raise Conflict("Unmapped installation change category.")
         changes.sort(key=order)
+        report.update(retirement_report(previous, remove, "codex"))
         report["changes"] = [change.summary() for change in changes if change.needed]
         if not remove:
             report["unsupported_full_contracts"] = {
@@ -1153,18 +1157,22 @@ class Codex:
             raise Conflict("Content update cannot change native packaging, executable support, or permissions: " + str(change.path))
 
     def control(self, enabled: bool, name: str | None):
-        if name is not None and name not in HOOK_NAMES:
-            raise Conflict("Unknown maintained Codex hook.")
         receipt_snapshot = observed(self.receipt_path)
         receipt = self.receipt(receipt_snapshot)
+        supported = controlled_hooks(HOOK_NAMES, receipt, self.hooks)
+        if name is not None and name not in supported:
+            raise Conflict("Unknown or uninstalled maintained Codex hook.")
+        names = (name,) if name else supported
         if not receipt:
             raise Conflict("No installer-owned hooks; use the existing adapter's documented disable path.")
         markers = receipt.setdefault("disabled_markers", {})
         changes = []
-        for hook in (name,) if name else HOOK_NAMES:
+        for hook in names:
             path = self.hooks / (".disabled-" + hook)
             marker_snapshot = observed(path)
             before = marker_snapshot[0]
+            if hook == DEV_SERVERS and markers.get(hook) and before is not None and marker_snapshot != (b"", 0o600):
+                raise Conflict("The owned development server disable marker was edited; preserve it for review.")
             if enabled:
                 if before is not None and not markers.get(hook):
                     raise Conflict(f"Preserve the user-owned disable marker: {path}")
@@ -1180,7 +1188,7 @@ class Codex:
         if raw_state:
             state = json.loads(raw_state)
             if state.get("target", {}).get("config_home") == str(self.codex):
-                for hook in (name,) if name else HOOK_NAMES:
+                for hook in names:
                     if hook in LIMITATIONS:
                         continue
                     set_component(

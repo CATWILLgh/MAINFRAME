@@ -4,6 +4,9 @@ Use this maintained route when the user sends the bootstrap from the open
 MAINFRAME repository. It replaces manual per-file adaptation for Codex. Keep
 the user-facing file-only invocation unchanged.
 
+For the scoped dev-server advisory on Desktop `0.173.0-alpha.4.1`, use the
+[native hook build and delivery procedure](native-hook-releases.md#dev-server-advisory).
+
 ## Establish the target and plan
 
 On macOS or Linux, use Python 3.11 or newer and Git. Select the surface running

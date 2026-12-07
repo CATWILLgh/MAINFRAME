@@ -63,12 +63,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -m unittest discover -s shared/credentials/tests -p 'test_*.py'
 
-      - name: Compare native selection with the installed Python bridge
+      - name: Verify native hook behavior
         working-directory: native/mainframe-hooks
         run: |
           cargo test --locked
           cargo build --locked
           python3 -B tests/parity.py target/debug/mainframe-hooks
+          python3 -B tests/dev_servers.py target/debug/mainframe-hooks
+          MAINFRAME_TEST_NATIVE_BINARY="$PWD/target/debug/mainframe-hooks" PYTHONPATH=../../tests:../.. python3 -B -m unittest \
+            test_dev_servers_delivery.DevServersDeliveryTests.test_release_binary_through_both_registered_desktop_callbacks
 
       - name: Check shell syntax
         run: bash -n shared/credentials/mainframe-secret shared/credentials/install.sh

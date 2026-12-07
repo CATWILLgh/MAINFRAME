@@ -64,6 +64,7 @@ removing a registered executable is not a disable mechanism.
 
 | Hook | Class | Trigger and result | State |
 | --- | --- | --- | --- |
+| `mainframe-dev-servers` | `advisory` | When a primary chat recovers context, report recognized development processes with local listening ports in the observed Git worktree | Stateless, up to 224 bytes of model context. [Scope and delivery](../docs/installation/native-hook-releases.md#dev-server-advisory) |
 | `mainframe-todo-limits` | `guard` | Before a supported addressed file edit, reject a changed idea-index row over 500 characters, a note over 5000 characters, malformed record structure/link, or missing rejection reason | Stateless; only addressed content and its index/link dependencies |
 | `mainframe-destructive-operations` | `guard` | Before a shell action, hard-block a recognized catastrophic filesystem deletion or a narrow Git operation that bypasses recovery and safety mechanisms | Stateless |
 | `mainframe-secret-access` | `guard` | Before a shell action, hard-block direct credential output or value-bearing registration through the `mainframe-secret` helper and point to its protected route | Stateless |

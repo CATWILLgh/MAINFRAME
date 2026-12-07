@@ -22,6 +22,7 @@ if os.name != "posix":
 from installer.codex import (Codex, HOOK_NAMES, KNOWN_RUNTIME, CONTENT_UPDATE_RUNTIMES,
                              INSPECTED_DESKTOP_RUNTIMES, EXTENDED_DESKTOP_RUNTIMES, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
                              desktop_version, native_version, mapping_supported, runtime_tools)
+from installer.dev_servers import NAME as DEV_SERVERS, controlled_hooks
 from installer.core import Conflict, installation_lock, restore, transact
 from installer.runtime import OPENSPEC_TOOLS, ensure as ensure_runtime, status as runtime_status, tools_for_hook
 
@@ -75,8 +76,21 @@ def main(argv=None):
     parser.add_argument("--hook", help="One maintained hook for enable/disable; default is all hooks for the selected product")
     parser.add_argument("--skill", help="Deliver only this exact canonical skill into an existing Desktop installation")
     parser.add_argument("--todo", action="store_true", help="Deliver only the project idea command and its addressed guard into an existing Codex or ZCode Desktop installation")
+    parser.add_argument("--dev-servers", action="store_true", help="Deliver or uninstall only the local development server hook")
+    parser.add_argument("--dev-servers-binary", type=Path, help="Absolute path to a trusted local mainframe-hooks build")
+    parser.add_argument("--dev-servers-sha256", help="Expected SHA-256 of that local executable")
     parser.add_argument("--output", type=Path, help="DSH package output directory outside the checkout; must not exist")
     args = parser.parse_args(argv)
+    if args.dev_servers:
+        if (args.product not in ("codex", "zcode") or args.surface != "desktop"
+                or args.action not in ("plan", "apply", "verify", "uninstall")
+                or args.todo or args.skill is not None or args.hook or args.native or args.native_selection
+                or args.adopt_existing or args.instructions_reviewed):
+            parser.error("--dev-servers requires a scoped Codex or ZCode Desktop plan/apply/verify/uninstall")
+    if args.dev_servers_binary is not None or args.dev_servers_sha256 is not None:
+        if (not args.dev_servers or args.action == "uninstall" or args.dev_servers_binary is None
+                or args.dev_servers_sha256 is None):
+            parser.error("--dev-servers-binary and --dev-servers-sha256 go together on a --dev-servers plan/apply/verify")
     if args.native_selection and (args.product != "codex" or args.surface != "desktop"
                                   or args.action not in ("plan", "apply", "verify")
                                   or args.skill is not None or args.todo or args.hook):
@@ -135,7 +149,7 @@ def main(argv=None):
         return zcode_main(args, root, parser)
     if args.adopt_existing or args.zcode_home or args.zcode_app:
         parser.error("Options for another product cannot modify a Codex installation")
-    if args.hook and args.hook not in HOOK_NAMES:
+    if args.hook and args.hook not in (*HOOK_NAMES, DEV_SERVERS):
         parser.error("Unknown maintained Codex hook")
     codex_home = args.codex_home
     if codex_home is None and args.home.resolve() == Path.home().resolve() and os.environ.get("CODEX_HOME"):
@@ -156,6 +170,10 @@ def main(argv=None):
         raise Conflict("--native-selection requires a fully mapped Codex Desktop selection runtime.")
     adapter = Codex(root, args.home, codex_home, version, surface=args.surface,
                     promote_selection=args.native_selection)
+    if args.dev_servers:
+        return scoped_delivery(args, adapter)
+    if args.hook == DEV_SERVERS:
+        return control_dev_servers(args, adapter)
     codex_tools = runtime_tools(version, args.surface)
     if args.action == "enable" and any(
             row.get("component") == "hooks.mainframe-fallow-quality"
@@ -208,7 +226,7 @@ def main(argv=None):
             transact(adapter.control(args.action == "enable", args.hook), adapter.journal, adapter.allowed)
             if args.action == "disable":
                 time.sleep(6)  # Registered synchronous hooks have a five-second native timeout.
-            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else list(HOOK_NAMES)})
+            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else list(controlled_hooks(HOOK_NAMES, adapter.receipt(), adapter.hooks))})
         else:
             remove = args.action == "uninstall"
             changes, report = adapter.plan(args.instructions_reviewed, remove)
@@ -250,12 +268,29 @@ def main(argv=None):
     return 0
 
 
+def control_dev_servers(args, adapter):
+    # Reject an absent component before acquiring a lock in an otherwise untouched home.
+    if DEV_SERVERS not in controlled_hooks((), adapter.receipt(), adapter.hooks):
+        raise Conflict("The development server hook is not installed for this profile.")
+    with installation_lock(adapter.lock_path):
+        changes = adapter.control(args.action == "enable", DEV_SERVERS)
+        transact(changes, adapter.journal, adapter.allowed)
+    show({"hook_control": args.action, "hooks": [DEV_SERVERS]}, args.details)
+    return 0
+
+
 def scoped_delivery(args, adapter):
     def plan():
+        if args.dev_servers:
+            from installer.dev_servers import plan_dev_servers
+            return plan_dev_servers(adapter, args.product, args.dev_servers_binary, args.dev_servers_sha256,
+                                    remove=args.action == "uninstall")
         return adapter.plan_todo() if args.todo else adapter.plan_skill(args.skill)
 
     tools = OPENSPEC_TOOLS if args.skill == "mainframe-openspec" else ()
-    if args.action == "apply":
+    if args.action in ("apply", "uninstall"):
+        if args.dev_servers and not adapter.receipt_path.is_file():
+            raise Conflict("Development server delivery requires an existing same-source Desktop installation.")
         with installation_lock(adapter.lock_path):
             changes, report = plan()
             if tools:
@@ -307,13 +342,18 @@ def zcode_main(args, root, parser):
                      ZCODE_FULL_MAPPING_RUNTIMES | ZCODE_CONTENT_UPDATE_RUNTIMES | ZCODE_SKILL_DELIVERY_RUNTIMES)
         supported = (zcode_supports_single_skill(version, args.skill)
                      if args.skill is not None else version in permitted)
-        if not supported:
+        if not args.dev_servers and not supported:
             raise Conflict("Revalidate the maintained ZCode mapping for this build; supported full mapping is " + ZCODE_RUNTIME)
     from installer.zcode import HOOK_NAMES as ZCODE_HOOK_NAMES
     disabling_legacy_reminder = args.action == "disable" and args.hook == ZCODE_RETIRED_SKILL_REMINDER
-    if args.hook and args.hook not in ZCODE_HOOK_NAMES and not disabling_legacy_reminder:
+    if args.hook and args.hook not in (*ZCODE_HOOK_NAMES, DEV_SERVERS) and not disabling_legacy_reminder:
         parser.error("Unknown maintained ZCode hook")
-    adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing)
+    adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing,
+                    require_credential_index=not (args.dev_servers or args.hook == DEV_SERVERS))
+    if args.dev_servers:
+        return scoped_delivery(args, adapter)
+    if args.hook == DEV_SERVERS:
+        return control_dev_servers(args, adapter)
     zcode_tools = zcode_runtime_tools(version, args.surface)
     if args.action == "enable" and any(
             row.get("component") == "hooks.mainframe-fallow-quality"
@@ -347,7 +387,7 @@ def zcode_main(args, root, parser):
                 provision_runtime(report, adapter, zcode_tools, args.hook)
             transact(adapter.control(args.action == "enable", args.hook), adapter.journal, adapter.allowed)
             if args.action == "disable": time.sleep(6)
-            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else list(ZCODE_HOOK_NAMES)})
+            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else list(controlled_hooks(ZCODE_HOOK_NAMES, adapter.receipt(), adapter.hooks))})
         else:
             remove = args.action == "uninstall"
             changes, report = adapter.plan(args.instructions_reviewed, remove)

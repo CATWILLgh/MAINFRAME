@@ -28,6 +28,11 @@ does not establish native discovery, behavior, or enforcement.
 
 ## Per-component evidence
 
+For dev-server advice the [native hook guide](native-hook-releases.md#dev-server-advisory)
+covers the linked-worktree and server-exit checks and live Desktop acceptance.
+The installer lifecycle suite exercises the exact release executable in both
+products' disposable profiles when `MAINFRAME_TEST_NATIVE_BINARY` is set.
+
 This matrix defines adapter behavior evidence. Apply the reuse and execution
 boundary below before deciding which checks an ordinary installation needs.
 

@@ -71,6 +71,10 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
       - name: Test the exact release binary on its target
         run: |
           cargo test --locked --release --target "$TARGET"
@@ -78,8 +82,10 @@ jobs:
           binary="target/$TARGET/release/mainframe-hooks"
           test "$("./$binary" --version)" = "mainframe-hooks $VERSION"
           python3 -B tests/parity.py "$binary"
+          python3 -B tests/dev_servers.py "$binary"
           MAINFRAME_TEST_NATIVE_BINARY="$PWD/$binary" PYTHONPATH=../../tests:../.. python3 -B -m unittest \
-            test_codex_current.CurrentCodexDeliveryTests.test_pinned_native_selection_through_installer
+            test_codex_current.CurrentCodexDeliveryTests.test_pinned_native_selection_through_installer \
+            test_dev_servers_delivery.DevServersDeliveryTests.test_release_binary_through_both_registered_desktop_callbacks
           mkdir -p dist
           cp "$binary" "dist/mainframe-hooks-$PLATFORM"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

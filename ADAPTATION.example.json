@@ -254,6 +254,11 @@
       }
     },
     "hooks": {
+      "mainframe-dev-servers": {
+        "source": "hooks/mainframe-dev-servers.rs",
+        "delivery": "pending",
+        "verification": "pending"
+      },
       "mainframe-todo-limits": {
         "source": "hooks/mainframe-todo-limits.py",
         "delivery": "pending",

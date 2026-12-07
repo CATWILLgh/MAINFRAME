@@ -1,7 +1,8 @@
 # MAINFRAME native hook releases
 
-The [Rust CLI](../../native/mainframe-hooks/Cargo.toml) accelerates the Codex
-Desktop subagent-selection hook. The Python bridge and detector remain the
+The [Rust CLI](../../native/mainframe-hooks/Cargo.toml) includes the Codex
+subagent-selection accelerator and the [dev-server advisory](#dev-server-advisory).
+For subagent selection, the Python bridge and detector remain the
 reference for decisions and support older registrations. The native process
 checks their installed source identity before taking a shortcut. A newer
 checkout with a changed bridge can therefore use Python until its corresponding
@@ -11,15 +12,16 @@ binary is released. Runtime execution uses local files only.
 
 The [release workflow](../../.github/workflows/native-hooks-release.yml)
 builds one binary on each corresponding architecture. Linux builds use musl.
-Each runner tests the exact release executable against the Python bridge and
-installs it through the Codex adapter in a disposable home. Local development
-can exercise the same behavior on its host:
+Each runner compares the release executable with the Python selection bridge
+and exercises dev-server registrations for both products in disposable profiles.
+Local development can exercise the same behavior on its host:
 
 ```sh
 cd native/mainframe-hooks
 cargo test --locked
 cargo build --locked --release
 python3 -B tests/parity.py target/release/mainframe-hooks
+python3 -B tests/dev_servers.py target/release/mainframe-hooks
 MAINFRAME_TEST_NATIVE_BINARY="$PWD/target/release/mainframe-hooks" \
   PYTHONPATH=../../tests:../.. python3 -B -m unittest \
   test_codex_current.CurrentCodexDeliveryTests.test_pinned_native_selection_through_installer
@@ -58,7 +60,7 @@ creating a GitHub Release. Normal pull requests run the host parity check in CI.
    installation from a clone. With no pin, installations use Python and make
    no release request. The workflow never writes pins to `main`.
 
-## Installation and recovery
+## Subagent-selection installation and recovery
 
 On a supported full Codex Desktop installation, the installer selects the
 pinned file for macOS or Linux on ARM64 or x86-64. It checks the download
@@ -66,8 +68,8 @@ against the source pin and executes its version probe before registering the
 binary. The adapter records the file in the profile's ownership receipt.
 `plan` and `verify` perform no downloads. A cached registered command checks
 its pinned local binary before use and can still dispatch through Python.
-Disabled and removed hooks keep their usual behavior. This binary targets
-the Codex Desktop mapping. ZCode and DSH retain their existing hook mappings.
+Disabled and removed hooks keep their usual behavior. This automatic
+selection-accelerator route targets Codex Desktop.
 
 A fresh offline installation keeps the Python selection check. An existing
 verified native installation keeps its working binary and registration if a
@@ -83,3 +85,73 @@ The native command includes its binary digest and Python interpreter path.
 A new digest or interpreter changes that command's identity. After applying
 the update, review the new command in Codex Desktop, confirm its trust and
 disable settings, and verify an allowed and a denied selection there.
+
+## Dev-server advisory
+
+Codex Desktop engine `0.173.0-alpha.4.1` and ZCode Desktop build
+`4.1.2.11125` support a scoped update to an existing installation from this
+checkout. A single synchronous `SessionStart` registration matches `compact`
+and `resume`. Ordinary prompts, shell commands and new chats incur no callback.
+The [canonical hook](../../hooks/mainframe-dev-servers.rs) observes current
+OS state on demand, with no daemon, session history or project setup.
+
+The observer resolves the actual hook directory's Git worktree. On macOS
+it uses libproc and on Linux it uses procfs. A candidate needs a recognized
+development launch, the same user and worktree, and an owned listening TCP
+socket bound to a loopback or wildcard address. The process identity is checked
+again after reading the socket. Multiple distinct candidate ports on one
+process are ambiguous. A submodule or linked worktree has its own scope.
+Unrecognized launch arguments, opaque supervisors, and container port
+forwarders can be absent from the result.
+
+One line of at most 224 UTF-8 bytes names the observed process types and
+ports. Up to four candidates can contribute. Check the execution target,
+service profile and application readiness before reusing one. A socket can
+belong to a debugger or another facility of the same process. Observation is
+passive. The hook neither changes processes nor participates in permissions.
+
+Codex runs user hooks on its **app-server host**. Its notice explicitly names
+that host even when an agent can select a different execution environment.
+For SSH or container work, verify the service inside that target. ZCode runs
+the hook through its runtime execution port. These bindings address the
+primary chat. Each genuine compaction can restore the hint to the new context.
+[Codex continuation test](https://github.com/openai/codex/blob/rust-v0.173.0-alpha.4.1/codex-rs/core/tests/suite/hooks.rs#L2431-L2462)
+· [ZCode bundled runtime checks](native/zcode-evidence.md#desktop-41211125-public-contract)
+
+### Prepare and apply the scoped update
+
+Build once on the target OS and architecture from the reviewed checkout. Use
+the same file for both products on that machine. From the repository root:
+
+```sh
+(cd native/mainframe-hooks && cargo build --locked --release)
+binary="$PWD/native/mainframe-hooks/target/release/mainframe-hooks"
+checksum=$(shasum -a 256 "$binary" | cut -d ' ' -f 1)
+python3 -B install.py codex plan --surface desktop --dev-servers \
+  --runtime-version 0.173.0-alpha.4.1 --dev-servers-binary "$binary" --dev-servers-sha256 "$checksum"
+python3 -B install.py zcode plan --surface desktop --dev-servers \
+  --dev-servers-binary "$binary" --dev-servers-sha256 "$checksum"
+```
+
+Confirm the Codex engine from the running Desktop app before supplying the
+version. ZCode checks the selected app's build. For an authorized update,
+replace `plan` with `apply` on the selected product's line. The installer
+copies the verified build into the profile under a digest-specific name.
+Later `verify --surface desktop --dev-servers` uses that receipt without the
+binary options. Use the same observed Codex version option as for the plan.
+A scoped `uninstall --surface desktop --dev-servers` removes the owned binding.
+To temporarily silence the hint, use `disable --hook mainframe-dev-servers`
+for the selected product. Use `enable --hook mainframe-dev-servers` to restore it.
+This procedure can be rehearsed before a GitHub Release exists.
+
+### Desktop acceptance after delivery
+
+Reload the selected client, review the new command in its native hook settings
+and activate it under the intended profile. In a disposable worktree, start a
+known frontend and backend on different ports. In a sibling worktree at the
+same commit, start a third server. Resume or compact the primary chat and
+inspect the context delivered before its next decision. The line should name
+only the matching listeners. Stop one fixture and compact again to confirm its
+port disappears. A routine shell command should add no advice, and an explicitly
+requested second instance should follow the product's usual permission path.
+Use scoped removal to roll back the pilot.

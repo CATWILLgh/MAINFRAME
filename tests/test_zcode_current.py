@@ -67,7 +67,8 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
             {category: set(entries) for category, entries in state["components"].items()},
             {category: set(entries) for category, entries in source["components"].items()},
         )
-        self.assertFalse(any(row["delivery"] == "pending" for row in rows))
+        self.assertEqual([row["source"] for row in rows if row["delivery"] == "pending"],
+                         ["hooks/mainframe-dev-servers.rs"])
         selection = state["components"]["hooks"]["mainframe-subagent-selection"]
         self.assertEqual(selection["delivery"], "unsupported")
         self.assertIn("both", selection["reason"])

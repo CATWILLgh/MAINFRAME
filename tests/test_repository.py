@@ -124,7 +124,7 @@ class RepositoryContractTests(unittest.TestCase):
             },
             "hooks": {
                 path.stem: path.relative_to(ROOT).as_posix()
-                for path in (ROOT / "hooks").glob("*.py")
+                for path in (ROOT / "hooks").iterdir() if path.suffix in {".py", ".rs"}
             },
             "plugins": {
                 path.name: path.relative_to(ROOT).as_posix()
@@ -151,7 +151,7 @@ class RepositoryContractTests(unittest.TestCase):
                 if isinstance(component, dict) and "source" in component:
                     sources.append(component["source"])
 
-        self.assertEqual(len(sources), 60, "unexpected payload identity count")
+        self.assertEqual(len(sources), 61, "unexpected payload identity count")
         self.assertEqual(len(sources), len(set(sources)), "duplicate payload source")
 
         forbidden = {

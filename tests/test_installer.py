@@ -348,8 +348,9 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(sum(e["delivery"] == "unsupported" for e in hooks.values()), 4)
         self.assertTrue(all("verification" not in e for e in hooks.values() if e["delivery"] == "unsupported"))
         self.assertEqual(hooks["mainframe-subagent-selection"]["delivery"], "pending")
+        self.assertEqual(hooks["mainframe-dev-servers"]["delivery"], "pending")
         supported = [e for group in state["components"].values() for name, e in group.items()
-                     if e["delivery"] != "unsupported" and name != "mainframe-subagent-selection"]
+                     if e["delivery"] != "unsupported" and name not in {"mainframe-subagent-selection", "mainframe-dev-servers"}]
         self.assertTrue(all(e["delivery"] == "installed" for e in supported))
         self.assertTrue(all(e["verification"] == "pending" for e in supported))
         self.assertEqual(len(state["next_actions"]), 2)

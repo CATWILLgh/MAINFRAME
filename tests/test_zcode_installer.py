@@ -511,7 +511,7 @@ class ZCodeInstallationTests(unittest.TestCase):
         self.assertEqual(reports[2]['file_change_count'], 0)
         manifest = json.loads((self.source / 'ADAPTATION.example.json').read_text())
         component_count = sum(len(group) for group in manifest['components'].values())
-        expected_delivery = {'pending': 1, 'unsupported': 7}
+        expected_delivery = {'pending': 2, 'unsupported': 7}
         expected_delivery['installed'] = component_count - sum(expected_delivery.values())
         self.assertEqual(reports[2]['planned_delivery'], expected_delivery)
         self.assertEqual(reports[2]['planned_verification'], {
@@ -519,6 +519,7 @@ class ZCodeInstallationTests(unittest.TestCase):
         })
         self.assertEqual(len(reports[2]['next_actions']), 1)
         state = json.loads(self.adapter.state_path.read_text())
+        self.assertEqual(state['components']['hooks']['mainframe-dev-servers']['delivery'], 'pending')
         self.assertFalse(any(row.get('verification') == 'passed' for group in state['components'].values() for row in group.values()))
 
     def test_current_build_allows_only_bounded_existing_skill_updates(self):

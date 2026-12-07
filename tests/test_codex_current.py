@@ -466,11 +466,16 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
         for category, rows in state["components"].items():
             for name, row in rows.items():
                 with self.subTest(category=category, name=name):
+                    if (category, name) == ("hooks", "mainframe-dev-servers"):
+                        self.assertEqual(row["delivery"], "pending")
+                        self.assertEqual(row["verification"], "pending")
+                        continue
                     self.assertIn(row["delivery"], {"installed", "unsupported"})
                     if row["delivery"] == "installed":
                         self.assertEqual(row["verification"], "pending")
         for name in source["components"]["hooks"]:
-            self.assertTrue((self.adapter.hooks / "detectors" / (name + ".py")).is_file(), name)
+            self.assertEqual((self.adapter.hooks / "detectors" / (name + ".py")).is_file(),
+                             name != "mainframe-dev-servers", name)
         for name in (*source["components"]["skills"], *source["components"]["commands"]):
             self.assertTrue((self.adapter.skills / name / "SKILL.md").is_file(), name)
         self.assertFalse((self.home / ".agents").exists())

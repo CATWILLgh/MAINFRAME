@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 
+from .dev_servers import controlled_hooks, retirement_report, retire_marker
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, regular_bytes, reconcile_files, retire_recorded_legacy_file)
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, runtime_bin
@@ -299,7 +300,7 @@ def role_body(text: str, name: str, native_settings: dict | None = None) -> byte
 
 class ZCode:
     def __init__(self, root: Path, home: Path, zcode_home: Path | None = None,
-                 version: str | None = None, surface="desktop", adopt_existing=False):
+                 version: str | None = None, surface="desktop", adopt_existing=False, *, require_credential_index=True):
         self.root, self.home = root.resolve(), home.resolve()
         self.zcode = (zcode_home or self.home / ".zcode").resolve()
         self.skills, self.agents, self.commands = [self.zcode / n for n in ("skills", "agents", "commands")]
@@ -325,7 +326,7 @@ class ZCode:
                 index = credential_source / "shared/credentials/credentials-index.md"
                 row = prior.get("files", {}).get(str(index), {})
                 if row.get("retain") is True and row.get("component") == "shared.credentials index":
-                    if not index.is_file() or index.is_symlink():
+                    if require_credential_index and (not index.is_file() or index.is_symlink()):
                         raise Conflict("Retained ZCode credential index is unavailable; reconcile it before updating.")
                     self.index = index
         self.event_state = Path(tempfile.gettempdir()).resolve() / ("mainframe-zcode-rg-" + digest(str(self.zcode).encode())[:24])
@@ -699,6 +700,8 @@ class ZCode:
         marker_changes = [] if remove else migrate_disabled_markers(
             previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
         )
+        if controlled_hooks((), previous, self.hooks):
+            marker_changes.extend(retire_marker(previous, self.hooks))
         changes, records = reconcile_files(artifacts, previous.get("files", {}), self.allowed)
         changes.extend(marker_changes)
         if not remove:
@@ -835,7 +838,7 @@ class ZCode:
                     planned[row["delivery"]] += 1
                     if row.get("verification") in verified:
                         verified[row["verification"]] += 1
-        return changes, {"planned_delivery": planned,
+        return changes, {**retirement_report(previous, remove, "zcode"), "planned_delivery": planned,
                          "planned_verification": verified,
                          "unsupported_full_contracts": ({
                              **limitations,
@@ -1045,11 +1048,12 @@ class ZCode:
         snapshot = observed(self.receipt_path); receipt = self.receipt(snapshot)
         if not receipt: raise Conflict("No maintained ZCode hook installation.")
         changes = []; markers = receipt.setdefault("disabled_markers", {})
-        names = (name,) if name else HOOK_NAMES
+        supported = controlled_hooks(HOOK_NAMES, receipt, self.hooks)
+        names = (name,) if name else supported
         if not enabled and not name and str(self.hooks / "native_skill_reminder.py") in receipt["files"]:
             names += (RETIRED_SKILL_REMINDER,)
         for hook in names:
-            if hook not in HOOK_NAMES and (enabled or hook != RETIRED_SKILL_REMINDER):
+            if hook not in supported and (enabled or hook != RETIRED_SKILL_REMINDER):
                 raise Conflict("Unknown maintained ZCode hook.")
             path = self.hooks / (".disabled-" + hook); old = observed(path)
             if markers.get(hook) and old[0] is not None and old != (b"", 0o600):

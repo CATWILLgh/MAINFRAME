@@ -8,6 +8,10 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
+#[path = "../../../hooks/mainframe-dev-servers.rs"]
+mod dev_servers;
+mod listeners;
+
 const HOOK: &str = "mainframe-subagent-selection";
 const INPUT_LIMIT: usize = 262_144;
 const BRIDGE: &[u8] = include_bytes!("../../../installer/codex_hook.py");
@@ -159,6 +163,44 @@ fn run_selection(python: &OsStr, bridge: &Path, state: &OsStr) -> io::Result<Exi
     })
 }
 
+#[derive(Deserialize)]
+struct SessionStart {
+    hook_event_name: String,
+    session_id: String,
+    source: String,
+    cwd: std::path::PathBuf,
+}
+
+fn server_context(input: &[u8], product: &OsStr) -> Option<Value> {
+    let event: SessionStart = serde_json::from_slice(input).ok()?;
+    if event.hook_event_name != "SessionStart"
+        || !matches!(event.source.as_str(), "compact" | "resume")
+        || event.session_id.is_empty()
+        || !event.cwd.is_absolute()
+    {
+        return None;
+    }
+    // Use the hook's actual directory. Never traverse another directory named
+    // by input alone. For Codex this proves only the app-server host worktree.
+    let directory = env::current_dir().ok()?.canonicalize().ok()?;
+    if directory != event.cwd.canonicalize().ok()? {
+        return None;
+    }
+    let scope = if product == "codex" {
+        "Codex host only, worktree listeners: "
+    } else {
+        "ZCode runtime, worktree listeners: "
+    };
+    let action = " Check target, profile and readiness before reuse.";
+    const CONTEXT_BYTES: usize = 224;
+    let findings =
+        dev_servers::findings(&directory, CONTEXT_BYTES - scope.len() - action.len() - 1)?;
+    let message = format!("{scope}{findings}.{action}");
+    Some(serde_json::json!({"hookSpecificOutput": {
+        "hookEventName":"SessionStart", "additionalContext":message
+    }}))
+}
+
 fn main() -> io::Result<ExitCode> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -168,6 +210,24 @@ fn main() -> io::Result<ExitCode> {
         }
         [mode, python, bridge, state] if mode == "codex-selection" => {
             run_selection(python, Path::new(bridge), state)
+        }
+        [mode, product] if mode == "dev-servers" && (product == "codex" || product == "zcode") => {
+            // Lifecycle payloads may include other native metadata. Oversize or
+            // malformed input is neutral and never requests a retry or blocks.
+            const LIMIT: u64 = 65_536;
+            let mut input = Vec::new();
+            if io::stdin()
+                .lock()
+                .take(LIMIT + 1)
+                .read_to_end(&mut input)
+                .is_ok()
+                && input.len() <= LIMIT as usize
+            {
+                if let Some(output) = server_context(&input, product) {
+                    serde_json::to_writer(io::stdout().lock(), &output)?;
+                }
+            }
+            Ok(ExitCode::SUCCESS)
         }
         _ => Ok(ExitCode::FAILURE),
     }
