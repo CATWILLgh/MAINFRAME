@@ -1,9 +1,22 @@
 ---
 name: mainframe-rust
-description: Develop, debug, or review Rust crates, libraries, CLIs, services, and workers, including Cargo workspaces, async Rust, migrations, and FFI.
+description: Develop, debug or review Rust crates, CLIs, libraries, services and workers (Cargo workspaces, async, migrations, FFI). Assess hot paths or stable code for Rust ports and standalone Rust binaries, even without Cargo.
 ---
 
 # Rust engineering
+
+## Assess or implement a port
+
+For assessment alone, stay read-only. Use existing evidence and identify
+missing checks. Start from the caller and load only relevant methods.
+
+- [Find candidates](references/candidate-discovery.md) for speed or lower upkeep.
+- [Measure performance](references/performance.md) across the actual call path.
+- [Choose the boundary](references/integration.md) for a CLI, library or binding.
+- [Verify behavior](references/behavioral-parity.md) before switching callers.
+- [Plan binary upkeep](references/binary-lifecycle.md) for delivery, rollback and retirement.
+
+## Work on a crate
 
 Find the Cargo package, target and features that exercise the change.
 Check the crate manifest, inherited workspace settings, `rust-toolchain.toml`

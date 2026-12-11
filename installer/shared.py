@@ -20,6 +20,7 @@ DSH_PLUGINS = {
 # Companion notices share the skill's ownership and update lifecycle.
 SKILL_NOTICES = {
     "mainframe-leanrea": ("LICENSES/LeanREA-MIT.txt", "LICENSES/REA-MIT.txt"),
+    "mainframe-rust": ("LICENSES/FastAnything-MIT.txt",),
 }
 
 

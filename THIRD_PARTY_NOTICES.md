@@ -47,6 +47,15 @@ The [LeanREA notice](LICENSES/LeanREA-MIT.txt) and
 [REA notice](LICENSES/REA-MIT.txt) accompany the installed skill.
 MAINFRAME does not bundle the REA server or analysis engines.
 
+## Rust port evaluation
+
+[MAINFRAME's Rust skill](skills/mainframe-rust/SKILL.md) adapts profiling,
+replay and controlled benchmarking guidance from EL4CTEO's
+[fast-anything skill](https://github.com/EL4CTEO/fast-anything/blob/27cb75353acedd90265336cb78297d2052f60275/skills/fast-anything/SKILL.md)
+and [documentation](https://github.com/EL4CTEO/fast-anything/tree/27cb75353acedd90265336cb78297d2052f60275).
+We use the MIT option. The [original notice](LICENSES/FastAnything-MIT.txt)
+accompanies the installed skill. The upstream CLI is optional and is not bundled.
+
 ## Ponytail
 
 The solution-selection guidance in [instructions/global.md](instructions/global.md)

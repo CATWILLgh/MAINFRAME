@@ -52,20 +52,26 @@ class PayloadBoundaryTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
-    def test_only_selected_notices_accompany_leanrea(self):
+    def test_only_selected_notices_accompany_each_skill(self):
         (self.root / "LICENSES/unrelated.txt").write_text("unrelated")
         (self.root / "LICENSES/REA-MIT.txt").write_bytes(b"Unmodified {{MAINFRAME_ROOT}}")
+        notices = {
+            "mainframe-leanrea": ("LeanREA-MIT.txt", "REA-MIT.txt"),
+            "mainframe-rust": ("FastAnything-MIT.txt",),
+        }
         for kind in ADAPTERS:
             with self.subTest(adapter=kind.__name__):
                 artifacts = self.artifacts(kind)
-                package = kind(self.root, self.home).skills / "mainframe-leanrea"
-                self.assertNotIn(package / "LICENSE", artifacts)
-                self.assertEqual({p for p in artifacts if "LICENSES" in p.parts},
-                                 {package / "LICENSES/LeanREA-MIT.txt", package / "LICENSES/REA-MIT.txt"})
-                for name in ("LeanREA-MIT.txt", "REA-MIT.txt"):
-                    data, _, owner, _ = artifacts[package / "LICENSES" / name]
-                    self.assertEqual(owner, "skills.mainframe-leanrea")
-                    self.assertEqual(data, (self.root / "LICENSES" / name).read_bytes())
+                skills = kind(self.root, self.home).skills
+                expected = {skills / skill / "LICENSES" / name: "skills." + skill
+                            for skill, names in notices.items() for name in names}
+                self.assertEqual({p for p in artifacts if "LICENSES" in p.parts}, set(expected))
+                for skill in notices:
+                    self.assertNotIn(skills / skill / "LICENSE", artifacts)
+                for path, component in expected.items():
+                    data, _, owner, _ = artifacts[path]
+                    self.assertEqual(owner, component)
+                    self.assertEqual(data, (self.root / "LICENSES" / path.name).read_bytes())
 
     def test_required_notice_cannot_be_missing_or_redirected(self):
         notice = self.root / "LICENSES/LeanREA-MIT.txt"
