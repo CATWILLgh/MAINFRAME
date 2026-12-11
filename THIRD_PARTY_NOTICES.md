@@ -47,6 +47,14 @@ The [LeanREA notice](LICENSES/LeanREA-MIT.txt) and
 [REA notice](LICENSES/REA-MIT.txt) accompany the installed skill.
 MAINFRAME does not bundle the REA server or analysis engines.
 
+## Go backend migration
+
+[MAINFRAME's Go backend skill](skills/mainframe-go-backend/SKILL.md) adapts
+incremental migration, coverage, replay and cutover practices from
+[go-anything](https://github.com/boracomet/go-anything/blob/b7b60c74eed8a8e7eb8a49435105085ea91a6edb/skills/go-anything/SKILL.md).
+The [MIT notice](LICENSES/GoAnything-MIT.txt) accompanies the installed skill
+and retains both upstream copyright notices. No upstream tools are bundled.
+
 ## Rust port evaluation
 
 [MAINFRAME's Rust skill](skills/mainframe-rust/SKILL.md) adapts profiling,

@@ -10,6 +10,8 @@ trigger semantics, exclusions, relative links, and progressive disclosure.
 Nested resources belong to the skill; they are not separate components.
 Copy only the assigned notices from the repository's `LICENSES/` into each
 installed skill's `LICENSES/`, byte for byte. Include
+[go-anything](../../../THIRD_PARTY_NOTICES.md#go-backend-migration)
+for `mainframe-go-backend`,
 [LeanREA and REA](../../../THIRD_PARTY_NOTICES.md#shipped-software-analysis)
 for `mainframe-leanrea` and [fast-anything](../../../THIRD_PARTY_NOTICES.md#rust-port-evaluation)
 for `mainframe-rust`. Adding or moving notices requires a supported package

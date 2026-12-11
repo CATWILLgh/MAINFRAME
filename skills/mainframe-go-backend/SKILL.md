@@ -1,9 +1,15 @@
 ---
 name: mainframe-go-backend
-description: Design, change, debug, or review Go APIs, services and workers, including transactions, locks, concurrency, retries, migrations and tests.
+description: Design, change, debug or review Go APIs, services and workers, including migration to Go, Air live reload, transactions, locks, concurrency, retries, schema migrations and tests.
 ---
 
 # Go backend engineering
+
+For a [migration to Go](references/porting-to-go.md), start from existing
+behavior even without a Go module. For a new service, derive success,
+rejection and failure cases from the agreed contract. Default to Air when
+setting up [local reload](references/local-reload.md) without an established
+reloader.
 
 Trace the request or job from the running command through registration,
 middleware, business rules, persistence, external effects and the result
