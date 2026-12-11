@@ -1,10 +1,13 @@
 # Flows and accessibility
 
-Map the changed journey from entry and prerequisites through the states a real person can reach: loading or pending, useful empty state, validation or recoverable error, unavailable or forbidden state, offline state when relevant, success, cancellation, retry, undo, and destructive confirmation.
+Map entry and prerequisites to reachable states. Include loading, useful empty
+states, validation, recoverable failure, unavailability, denial, offline use,
+success, cancellation, retry, undo and destructive confirmation as applicable.
 
-Keep feedback near the responsible action and specific enough to guide recovery. Preserve entered data and context after recoverable failure. Do not use a toast as the only evidence of a durable change when the surface can show the authoritative result.
+Place feedback near its action. Preserve input and context after recoverable
+failure. Show the authoritative result on the surface whenever possible.
 
-Show the product state in language the user can act on. Keep provider errors,
+Say what happened and what the user can do in the product's own terms. Keep provider errors,
 stack traces and internal workflow diagnostics in redacted developer telemetry.
 Give the user a choice only when each offered action is available and changes
 the outcome. Recover automatically when the system can do so safely. While

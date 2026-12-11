@@ -1,8 +1,8 @@
 # Signals and collection
 
 Keep application liveness, readiness, dependency health and user-facing function
-separate. A successful database ping is not transaction correctness; a running
-container is not a healthy service. A diagnostics endpoint may return a partial
+separate. A database ping cannot verify transactions, and a running container
+can be unhealthy. A diagnostics endpoint may return a partial
 successful envelope while one collector failed, but authentication failures and
 invalid requests retain their normal error semantics. Do not reuse that envelope
 as a readiness/liveness response without the deployment's explicit contract.
@@ -38,8 +38,8 @@ results by environment and authorization; do not share privileged samples with a
 less privileged viewer. Authentication and authorization also apply to downloads
 and streaming endpoints.
 
-Platform-specific metric and health semantics must be verified against the deployed
-versions. Useful primary references (reviewed 2026-10-04):
+Check metric and health semantics against deployed versions. Sources reviewed
+2026-10-04.
 
 - [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/)
 - [Kubernetes probe distinctions](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)

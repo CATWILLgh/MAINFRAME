@@ -2,9 +2,9 @@
 
 Use Bot API credentials on the server. Token-bearing URL errors must be redacted;
 never return the bot token in settings reads. Bind destinations to authorized
-users/tenants and distinguish private chats, groups and topic/thread IDs. A bot
-cannot initiate a private conversation with an arbitrary user: establish contact
-or group membership through the supported onboarding flow.
+users/tenants and distinguish private chats, groups and topic/thread IDs. Verify
+membership or prior contact during onboarding. Bots cannot initiate private
+chats with arbitrary users.
 
 `sendMessage` accepts 1–4096 characters after entity parsing. Prefer plain text
 unless formatting is needed; otherwise escape dynamic content for the selected
@@ -12,10 +12,9 @@ HTML/Markdown mode and split without breaking entities. Persist stable part IDs
 so a failed later part does not resend earlier successful ones.
 
 Inspect HTTP and JSON `ok`, `result`, `error_code` and `parameters`. Store the
-returned Message identity as provider acceptance, not a read receipt. There is
-no documented `sendMessage` idempotency parameter: timeouts after dispatch can
-have an unknown outcome, and retries can duplicate messages. Resolve policy for
-that risk rather than promise exactly-once delivery.
+returned Message identity as provider acceptance, not a read receipt. Without
+documented `sendMessage` idempotency, treat post-dispatch timeouts as unknown
+and apply the agreed duplicate policy.
 
 Honor `retry_after`, coordinate per-chat and overall rate budgets, and handle
 `migrate_to_chat_id` using a signed 64-bit-safe representation. Validate destination

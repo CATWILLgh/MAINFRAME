@@ -187,7 +187,7 @@ def command_body(text: str, legacy=False) -> bytes:
 
 def command_skill_body(text: str, name: str) -> bytes:
     description = (
-        "Load this workflow only when the current user or automation instructions "
+        "Load only when the user or automation instructions "
         f"explicitly request /{name} or ${name}."
     )
     return (
@@ -278,8 +278,8 @@ def role_body(text: str, name: str, native_settings: dict | None = None) -> byte
     description = re.search(r"^Description: (.+)$", text, re.M).group(1)
     method = re.search(r"^Required method: \[([^]]+)\]", text, re.M).group(1)
     body = text[text.index("Required method:"):]
-    body = re.sub(r"^Required method: .+$", lambda _: "Required method: the native skill `" + method +
-                  "` — load it through the skill mechanism before substantive work.", body, flags=re.M)
+    body = re.sub(r"^Required method: .+$", lambda _: "Required method: load `" + method +
+                  "` via native skills before substantive work.", body, flags=re.M)
     native_settings = native_settings or {}
     quoted = bool(native_settings)
     header = "---\nname: " + (json.dumps(name) if quoted else name) + "\ndescription: " + (

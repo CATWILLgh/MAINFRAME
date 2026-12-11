@@ -170,7 +170,7 @@ async function discovery(context, run, value, asyncValue, { source, region, fn, 
   includes(source, ['(0,nk.join)(t,".zcode","cli","config.json")']);
   includes(fn('rCi', 'function oCi('), ['(0,ID.join)(e.storageRoot,"agents")', 'source:"user"', '(0,ID.join)(e.workingDirectory,".zcode","agents")']);
   run(`
-    const B0s=new Set(["inherit","main","sonnet","opus","haiku"]),XMe="custom:";
+    const B0s=new Set(["inherit","main","fixture-alias"]),XMe="custom:";
     ${fn('kot', 'function Yon(')}
     ${fn('eq', 'var XMe,')}
     ${fn('woe', 'function jwr(')}

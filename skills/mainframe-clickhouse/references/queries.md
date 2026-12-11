@@ -11,10 +11,9 @@ perform metadata or external-source work, so keep it within the established scop
 
 `LIMIT` constrains returned rows, not necessarily scanned rows or aggregation,
 sort, join, or `FINAL` work. Avoid unrestricted counts, broad text searches,
-`SELECT *`, and whole-history aggregates as exploratory defaults. A bounded
-representative interval is preferable to a succession of speculative heavy
-queries. Do not silently replace an exact answer with a sample or approximate
-aggregate; label approximation and confirm it meets the requested result.
+`SELECT *`, and whole-history aggregates as exploratory defaults. Start with a bounded
+representative interval. Label samples and approximations. Confirm they meet
+the request and preserve exact results when required.
 
 Use the effective profile or permitted query settings to bound execution time,
 read rows/bytes, memory, result size, and concurrency as relevant. Set values

@@ -1,9 +1,8 @@
 # Self-hosted lifecycle
 
-Verified against official sources on **2026-10-29**. Requirements, hard stops,
-storage layout, and helper behavior change with releases. Re-read the linked
-pages and the source for the selected release before proposing commands for a
-real instance; this reference does not identify an installed version.
+Sources checked **2026-10-29**. Verify requirements, hard stops, storage and
+helper behavior against the selected tag and linked docs before proposing
+commands.
 
 ## Install and size
 
@@ -67,13 +66,11 @@ distinct from checking out older code: migrations may require restoring compatib
 data. Nightly builds carry no guarantee of later clean upgrades without data loss.
 [Upgrade procedure and nightly boundary](https://develop.sentry.dev/self-hosted/releases/)
 
-Example of why release notes remain necessary after the hard-stop check: the
-latest release found during this research was `26.10.0`, published 2026-10-16.
-It upgrades PostgreSQL 14 to 18, changes the PostgreSQL data layout and warns to
-take a server snapshot before upgrading. Its installer replaces the old database
-volume after migration; a code checkout cannot undo that. The same release notes
-call out a `SENTRY_BUCKET_PROFILES` change for external Vroom storage. Apply these
-checks when crossing this release, without assuming `26.10.0` remains latest.
+When crossing `26.10.0` (2026-10-16), account for PostgreSQL 14 → 18 and
+the changed data layout. Follow the release's pre-upgrade server snapshot
+warning. The installer replaces the old volume after migration, so a code
+checkout cannot reverse it. Check `SENTRY_BUCKET_PROFILES` for external Vroom
+storage.
 [26.10.0 release](https://github.com/getsentry/self-hosted/releases/tag/26.10.0),
 [tagged PostgreSQL migration](https://github.com/getsentry/self-hosted/blob/26.10.0/install/upgrade-postgres.sh)
 
@@ -113,13 +110,10 @@ strongly recommend restoring on a fresh, migrated empty database at the same
 Sentry version. Confirm the target and replace/delete effects before restore.
 [Export scopes, encryption and restore warning](https://develop.sentry.dev/self-hosted/backup/)
 
-The docs describe volume backup as an **unsupported** full-backup approach. They
-name persistent `sentry-` volumes and separately mention Compose-created volumes
-for in-flight data. Inventory the selected deployment's actual volumes, external
-stores, local configuration and secret dependencies; do not turn the prose list
-into an exhaustive current storage inventory. Plan consistent capture and prove
-recovery in an isolated compatible target before calling a backup recoverable.
-Documentation of a method does not prove this instance's recovery point or time.
+Upstream calls full volume backup **unsupported**. Inventory actual persistent
+`sentry-` and Compose in-flight volumes, external stores, local configuration
+and secret dependencies. Plan consistent capture and verify recovery point
+and time in an authorized isolated compatible target.
 [Full-backup coverage and limits](https://develop.sentry.dev/self-hosted/backup/)
 
 The prose inventory already differs from tagged source: the backup page omits

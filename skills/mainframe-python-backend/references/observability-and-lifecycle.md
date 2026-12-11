@@ -4,9 +4,12 @@ Use the shared [logging baseline](../../mainframe-logging/SKILL.md) with the
 project's existing logger and error reporting. Keep metric labels bounded and
 propagate correlation across requests, jobs, outbound calls and realtime events.
 
-Make failure reasons actionable at the owning boundary. Do not swallow exceptions, convert every failure into a generic success, or log the same exception repeatedly at multiple layers. Keep expected domain failures distinct from dependency, programming, and cancellation failures.
+Distinguish domain, dependency, programming and cancellation failures.
+Propagate them with actionable context and record each once.
 
-Distinguish liveness from readiness. Readiness should reflect only dependencies required to accept meaningful work and should not perform destructive or unbounded checks. A process responding to HTTP does not prove migrations, workers, queues, or external integrations are usable.
+Keep liveness separate from readiness. Check only dependencies required to
+accept work using bounded, nondestructive probes. Verify migrations, workers,
+queues and integrations separately from HTTP availability.
 
 Own long-lived resources at the process or application lifecycle that creates them. Initialize them once per intended process, close them during graceful shutdown, and avoid duplicate startup work under reloaders, prefork servers, tests, or repeated application-factory calls.
 

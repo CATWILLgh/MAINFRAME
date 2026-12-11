@@ -5,19 +5,15 @@ description: Application notification routing, settings, templates, and delivery
 
 # Application notifications
 
-Deliver the working event-to-recipient flow and its administrative controls in
-the receiving application's stack and design system. Use only the channels the
-project needs; do not introduce a broker, new framework, chatbot agent or all
-five channels just because this method describes them. A settings screenshot
-or successful HTTP call is not end-to-end acceptance.
+Connect committed events to authorized recipients and administrative controls
+using the project's stack, design and job system. Select only required channels.
+Do not add brokers, frameworks or bot agents by default.
 
-Inspect existing events, transactions, jobs, identities/tenants, settings,
-authorization, session/CSRF controls, secrets, UI and tests. Establish which events
-reach which recipients, content sensitivity, acceptable loss/duplication/delay,
-and actual provider capability. Reuse established decisions; ask for unresolved
-policy that changes access, external disclosure or delivery guarantees.
-Development authority does not itself authorize messages to real recipients,
-registration of external bots or production credential rotation.
+Trace existing events, transactions, jobs, recipients, tenants, settings,
+authorization, CSRF, secrets, UI and tests. Verify provider capabilities.
+Resolve only outstanding policy affecting access, disclosure, loss, duplication
+or delay. Verify separate authority for real sends, external registration or
+production credential rotation.
 
 ## Load by current decision
 
@@ -39,21 +35,18 @@ Use the appropriate engineering method for code and `mainframe-testing` for test
 boundaries. Use `mainframe-secrets` for actual credential delivery. Infrastructure
 changes belong to `mainframe-infrastructure`, within the existing task authority.
 
-## Complete the slice
+## Verify delivery
 
-Wire committed application events to the selected channels, persistence and
-recipient authorization. Separate pure formatting from provider transport and
-from administrative external actions. Keep important enqueue failures visible;
-network delivery must not hold a business transaction open. Add the settings and
-login-independent subscription UI only where appropriate to those roles.
+Separate formatting, transport and administrative actions. Persist important
+events, expose enqueue failures and keep provider calls outside business
+transactions. Keep personal subscriptions tied to authenticated users.
 
-Preserve source event identity across retries. Store bounded delivery evidence,
-not unnecessary message bodies or credentials. Provide retry/recovery controls
-that reflect the duplicate risk and prevent re-sending successful destinations.
-Apply and invalidate versioned settings across replicas without wiping secrets
-or silently moving queued messages to a newly configured recipient.
+Preserve event identity across retries. Retain bounded evidence without excess
+content or credentials. Prevent replay to successful destinations. Propagate
+settings revisions across replicas without wiping secrets or redirecting
+queued messages.
 
-Exercise real controls, stored settings, worker failures and each enabled
-channel's contract. Report mock, CI, provider acceptance and observed recipient
-receipt separately. Leave exact operator steps for unperformed external actions;
-do not label an untested channel ready or silently route it through another one.
+Exercise controls, persistence, worker failures and each enabled channel.
+Distinguish mocks, CI, provider acceptance and observed receipt. Report any
+untested channel and remaining operator steps. Never substitute channels
+silently. SMTP deployment belongs to infrastructure.

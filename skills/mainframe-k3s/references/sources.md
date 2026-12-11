@@ -1,10 +1,7 @@
 # Official source map
 
-Research baseline: 2026-10-01. The linked documentation evolves; this date is
-not proof for a different installed release. Follow the relevant version gates,
-release notes and binary help before using flags or changing components. The
-procedures in this skill are distilled operational guidance; the links below
-own product syntax and compatibility facts.
+Reviewed 2026-10-01. Verify syntax and compatibility against the installed
+release's version gates, release notes and binary help.
 
 | Question | Primary source |
 | --- | --- |

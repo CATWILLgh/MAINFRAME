@@ -1,9 +1,7 @@
 # Official source map
 
-Reviewed 2026-10-09 against upstream stable documentation. The stable alias and
-master schema move; neither establishes a particular installation's version.
-Use the release matching the observed server, installed CLI help and the
-server's Swagger UI before applying a flag or building a request.
+Reviewed 2026-10-09. Stable and master move. Verify flags and requests with
+the observed server release, installed CLI help and server Swagger UI.
 
 | Question | Primary source |
 | --- | --- |
@@ -18,7 +16,5 @@ server's Swagger UI before applying a flag or building a request.
 | Generated-app ownership | [ApplicationSet modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/), [deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/) |
 | Ordering and partial-sync limits | [Phases and waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/), [selective sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/) |
 
-No endpoint, credential name, cluster, repository, project or CLI release is
-preselected by this skill. Examples describe syntax, not an installed target or
-authority. Argo Workflows, Rollouts and Events are separate products; do not infer
-their command/API contracts from Argo CD.
+Resolve targets and authority independently of examples. Argo Workflows,
+Rollouts and Events have separate CLI and API contracts.

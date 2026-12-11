@@ -6,14 +6,14 @@ method before changing ingress.
 
 Verify the current domain schema and certificate workflow for the target
 version. Confirm DNS records and externally relevant reachability before
-requesting certificate issuance. Do not assume one ACME challenge type or
-certificate provider applies to every configuration.
+requesting certificate issuance. Check the actual provider and ACME
+challenge type.
 
 Treat the configured target as a container or service port unless the current
 platform contract explicitly says otherwise. Avoid exposing a database,
 administrative port, or internal service merely to make a health check pass.
 
-Certificate issuance and routing reconciliation may be asynchronous. Verify:
+Track asynchronous issuance and routing through these checks.
 
 - authoritative and client-visible DNS;
 - expected HTTP and HTTPS routing;

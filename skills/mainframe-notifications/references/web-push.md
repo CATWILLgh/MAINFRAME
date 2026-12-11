@@ -1,9 +1,7 @@
 # Browser Web Push
 
-Web Push is a browser subscription channel, not a generic webhook or an in-page
-toast. Separate administrators' channel settings from each user's consent and
-device subscription. Reuse the app's service worker; do not replace its caching,
-update or offline behavior unconditionally.
+Separate admin settings from personal consent and device subscriptions.
+Reuse the app's service worker and preserve caching, updates and offline behavior.
 
 ## Identity and lifecycle
 
@@ -14,10 +12,9 @@ permission without repeated prompts. Browser support can depend on platform and
 installation mode; verify the project's actual target browsers.
 
 Bind create/read/delete and delivery to authenticated user, tenant and device
-ownership on the server. Permission in a browser is not backend account
-ownership. A subscription existing locally does not prove successful server
-registration. Reconcile both sides, avoid needless re-subscription, and clean up
-obsolete server records. On logout/account switch prevent notifications for the
+ownership on the server. Browser permission proves neither account ownership nor
+server registration. Reconcile both sides, avoid needless re-subscription and
+remove obsolete server records. On logout/account switch prevent notifications for the
 previous identity, including pending deliveries; do not let a failed backend
 cleanup leave the UI falsely claiming unsubscribe succeeded. Provide an explicit
 recovery state for a partially completed unsubscribe.

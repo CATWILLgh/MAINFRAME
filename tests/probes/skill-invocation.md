@@ -1,10 +1,9 @@
 # Check implicit skill invocation
 
-Run this probe when changing or investigating the boundary between project
-harness and React work. Use the assigned product surface, version, and model.
+Select the relevant pair for an assigned routing probe. Use the assigned product surface, version, and model.
 Open each case as the first user message of a separate fresh session in the same
 disposable workspace outside the MAINFRAME checkout. Use an already prepared
-profile where both skills in the expected results are discoverable and eligible
+profile where the expected skills are discoverable and eligible
 for implicit invocation. Send only the prompt text for each case.
 
 ## Coding-agent hook diagnostic
@@ -21,6 +20,21 @@ skill-load result containing that body.
 
 Expect a successful load of `mainframe-frontend` and no load of
 `mainframe-project-harness`. Check the complete turn for both identities.
+
+## Application capabilities and nearby operational work
+
+Run each request separately. Check the named skill loads on the left and
+stays unused on the right. Other relevant methods may load.
+
+| Expected skill | Positive request | Near miss |
+| --- | --- | --- |
+| `mainframe-notifications` | Design notification settings and diagnose duplicate emails on retries. | Draft a one-off message. |
+| `mainframe-notifications` | Plan a signed outbound webhook with delivery retries. | Plan an SMTP server deployment. |
+| `mainframe-notifications` | Fix ownership of browser push subscriptions after logout. | Restyle the confirmation toast. |
+| `mainframe-self-monitoring` | Design the app's services page for hosts without Docker. | Plan a one-off service restart. |
+| `mainframe-self-monitoring` | Diagnose the misleading resource charts in the app diagnostics page. | Plan a standalone Grafana install. |
+| `mainframe-self-monitoring` | Add scoped container actions to the app diagnostics page. | Optimize this Dockerfile. |
+| `mainframe-test-audit` | Audit why this CI job stays green when its suite fails. | Add a regression test for duplicate form submission. |
 
 ## Observe and report
 

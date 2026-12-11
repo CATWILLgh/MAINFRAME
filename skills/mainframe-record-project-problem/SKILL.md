@@ -1,56 +1,47 @@
 ---
 name: mainframe-record-project-problem
-description: File evidenced, unresolved project problems outside the assigned result. Reuse or establish the local ticket queue.
+description: Record evidenced project problems left outside the assigned result. Reuse the project tracker or establish a missing local queue.
 ---
 
 # Record a project problem
 
-Operate in the current project: the repository named by the task or, absent that, the active working repository. An explicit request to use this skill means apply the recording method there. Keep discovery and ticket writes inside that project and its explicitly configured issue routes.
+Use [the recording boundary](references/surface-ticket.md) for a concrete
+finding the work will leave unresolved. Keep defects blocking delivery or
+verification in the active task. A recording request alone starts no search
+campaign. Route agent-harness faults to `mainframe-harness-feedback`.
 
-Use this skill when work exposes a concrete problem in the receiving project and resolving it is outside the assigned result. Preserve the finding without silently expanding scope, then continue the assigned work when the problem does not prevent a valid or safe result.
+## Choose one queue
 
-First decide whether the problem belongs to the active work. If it prevents achieving or verifying the assigned result, return it to that work instead of deferring it to a ticket. Do not use a ticket to make unfinished in-scope work appear complete.
+Use the repository named by the task, otherwise the active project. Inspect
+only its instructions and configured issue locations.
 
-When the work will deliberately leave an evidenced problem unresolved, read [references/surface-ticket.md](references/surface-ticket.md) and apply its surfacing boundary before recording or returning the finding.
+- Read `docs/tickets/AGENTS.md` where present. Follow its YAML and Evidence
+  requirements for new observations in `open/observations/`.
+- Respect other established local queues or external trackers, including their
+  identity, schema, lifecycle and duplicate rules. External mutations need
+  explicit authority. Leave any legacy migration to `mainframe-tickets-init`.
+- Only if no route exists, [set up the local queue](references/new-queue.md)
+  under `docs/tickets/`. An explicit request to apply this skill authorizes
+  local setup unless the project or task forbids it. Automatic use requires
+  existing local documentation authority.
 
-If no concrete project finding exists yet, keep this method ready for the assigned work; do not fabricate tickets or start a random search campaign.
+If the route, capability or authority is missing, return the ticket-ready
+record and exact next action to the caller. Never substitute another queue.
 
-## Use the project's queue
+## Preserve evidence and identity
 
-When the project uses `docs/tickets/AGENTS.md`, read that contract and create observations with its required YAML fields and Evidence section. Preserve matching open records; recording does not perform campaign investigation or lifecycle transitions.
+Give a factual title, affected component and location, trigger, actual behavior,
+direct evidence, known effects, uncertainty, originating task and reason the
+fix is outside scope. Cite a defined expectation or mark it unknown. Inspect
+only the immediate source or output needed for accuracy. Avoid unassigned
+investigation, speculative causes, priorities, solutions or acceptance criteria.
+Exclude secrets, protected data, transcripts and unrelated diagnostics.
 
-Otherwise inspect only the current project's effective instructions and configured issue locations. Honor an established local queue or external tracker; do not establish a competing source of truth. Existing noncanonical tickets require the explicit `mainframe-tickets-init` migration workflow, not silent normalization by this skill.
+Search open records narrowly by behavior, location and evidence. Add only
+material new evidence to a clear match, preserving identity, history and state.
+Otherwise create one record per distinct finding. Note uncertain relationships
+without merging. Follow the project lifecycle for recurrences and preserve
+closed records. A repeat with identical evidence changes nothing.
 
-If no issue route exists and local documentation writes are authorized, establish `docs/tickets/` using [references/new-queue.md](references/new-queue.md), then record the evidenced finding in `open/observations/`. An explicit request to apply this skill authorizes this local setup unless the task or project forbids it; automatic use stays within existing write authority. Create the rule files and directories, not an audit campaign or artificial records. Preserve the project's tracked/ignored ownership and do not change ignore rules without a settled choice.
-
-If the configured route is unavailable or write authority is absent, return a ticket-ready record with the exact missing capability or authority. Do not substitute another repository's queue for the project's queue.
-
-Creating or changing an external issue is an external mutation. Perform it only when the assigned authority includes that action.
-
-## Preserve the evidence level
-
-Use only evidence already produced by the assigned work. You may inspect the immediate location or output needed to identify the observation accurately, but do not start a separate root-cause, impact, priority, or blast-radius investigation unless it was assigned.
-
-Record:
-
-- a concise factual title;
-- the affected project location or component;
-- the observed behavior and the action or condition that exposed it;
-- direct evidence available from the current work;
-- required or expected behavior only when a project source or assigned requirement defines it;
-- relevant uncertainty and what has not been established;
-- the active work during which it was found and why resolution remains outside its result.
-
-Do not invent a cause, severity, business impact, proposed solution, acceptance criteria, or certainty stronger than the evidence. Keep secrets, protected data, raw transcripts, and unrelated diagnostic output out of the record.
-
-## Reconcile instead of duplicating
-
-Before creating a record, search the configured open-project queue narrowly for the same concrete problem. Treat shared keywords alone as insufficient; compare the affected behavior, location, and evidence.
-
-- If a clear open match exists, add only material new evidence permitted by the queue and preserve its existing identity and history.
-- If no clear match exists, create one record for one concrete problem using the queue's native identity mechanism.
-- If the match remains uncertain, do not merge unrelated findings. Create a distinct record when authorized and note the possible relationship without claiming duplication.
-
-Repeating the same recording operation with the same evidence must converge on one effective open record and must not append the same evidence twice. Never alter an archived or closed record merely to reuse its identity; follow the configured project lifecycle for a recurrence.
-
-After recording, return the record identity or link and state whether it was created or reconciled. If no write occurred, return the ticket-ready content and the exact next action instead.
+Return the record ID or link and whether it was created, updated or unchanged.
+Continue the assigned work wherever its result remains valid and safe.

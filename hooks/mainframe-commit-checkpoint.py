@@ -24,11 +24,10 @@ MAX_EVENTS = 4096
 MAX_SCOPES = 128
 
 MESSAGE = (
-    "Commit checkpoint: substantial editing has accumulated since the last observed Git HEAD. "
-    "At the next coherent boundary, verify the completed part and make a local Conventional "
-    "Commit if your task/project permits it: <type>(<scope>): <summary> (scope optional). "
-    "Commit only your intended changes; preserve unrelated work and do not push. "
-    "Do not commit unfinished work merely to satisfy this reminder."
+    "Commit checkpoint: substantial edits since the last observed HEAD. "
+    "If permitted, verify the next coherent result and make a local Conventional "
+    "Commit: <type>(<scope>): <summary> (scope optional). Include only your "
+    "completed changes. Preserve unrelated work. Do not push for this reminder."
 )
 
 

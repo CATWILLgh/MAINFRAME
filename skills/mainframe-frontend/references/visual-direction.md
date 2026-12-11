@@ -1,8 +1,6 @@
 # Unslop visual direction
 
-Start here for web UI design. Work from the audience, the task, and what the
-product actually does. A screen needs a clear first read and a character that
-fits its purpose.
+Design for the audience, task and actual product.
 
 ## Read the screen before changing it
 
@@ -14,10 +12,9 @@ that needs attention. A weak hierarchy can justify a redesign even when every
 control works. For a new screen, use real content and its intended reading
 order to anticipate the same problems.
 
-Match the size of the change to the evidence. Polish a sound screen where it
-breaks. When the hierarchy or composition is the problem, rethink the grouping
-and reading order within the assigned scope. A discussion or review can stop
-at a concrete recommendation.
+Test feedback against the rendered evidence. Polish localized issues.
+For a weak hierarchy or composition, rethink grouping and reading order
+within scope. Give concrete recommendations in a review.
 
 ## Give the design a reason to look that way
 
@@ -35,8 +32,7 @@ its users. Reuse existing brand and semantic roles.
 
 ## Refine the visible result
 
-Choose the checks that change the result. Use the project's tokens and real
-content as constraints.
+Use project tokens and representative content.
 
 - **Composition and spacing.** Give related content shared edges and tighter
   internal spacing. Use scale, placement, and density to separate primary and
@@ -65,7 +61,7 @@ For an implemented redesign, compare the rendered baseline and candidate
 using the same task, representative content, viewport, and theme. Look for an
 easier first read, a clearer next action, and fewer distractions. Revise or
 discard a candidate that fares worse. Use [browser verification](browser-verification.md)
-and describe gains you observed without claiming measured user performance.
+and distinguish observed visual improvements from measured user performance.
 
 Adapted from [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop/tree/a6f121eee5f29c2f74976b75456feae8b66afb3a)
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). MAINFRAME

@@ -534,7 +534,7 @@ class Codex:
                 if name in {"todo", "mainframe-review-branch", "mainframe-review-incoming"}
                 else "takes no arguments"
             )
-            description = "Explicit user command: " + body.splitlines()[0].lstrip("# ") + ". User invocation only; " + arguments + "."
+            description = "Explicit user command only: " + body.splitlines()[0].lstrip("# ") + ". It " + arguments + "."
             packaged = "---\nname: " + name + "\ndescription: " + json.dumps(description) + "\n---\n\n" + body
             artifacts[self.skills / name / "SKILL.md"] = (packaged.encode(), 0o600, "commands." + name, False)
             artifacts[self.skills / name / "agents/openai.yaml"] = (b"policy:\n  allow_implicit_invocation: false\n", 0o600, "commands." + name, False)

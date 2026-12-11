@@ -1,7 +1,5 @@
 # GitOps operations and recovery
 
-Read before deployment, configuration changes, drift repair or removal.
-
 ## Keep one declarative owner
 
 Inspect the Application spec, owner references, parent app and ApplicationSet
@@ -89,8 +87,7 @@ handoff. Exercise a representative read-only user journey as well as any
 necessary readiness check. Record HTTP and content failures, maximum gap
 between probes and affected revision. Verify serving endpoint overlap and the
 final operation result, revision, image identities and resource readiness.
-Argo operation duration measures controller work. User-facing outage is
-measured at the external route.
+Measure outage at the external route. Controller duration alone cannot show it.
 
 ## Rollback and removal are different operations
 

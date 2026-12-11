@@ -1,10 +1,7 @@
 # Operational data stores
 
-Application schema and query implementation belongs with the application
-change. This reference covers operational topology, capacity, connections,
-locking, maintenance, persistence, replication, backups, restore, and failover.
-
-Before an operation that can affect shared data, establish:
+Keep application schema and queries with the application change. For shared
+data, resolve these operational risks before acting.
 
 - exact instance, environment, engine version, endpoint, and server role;
 - whether the resource is local test, shared development, staging, or
@@ -27,9 +24,8 @@ test boundary.
 
 For Redis, establish whether the data is cache, queue, coordination state, or a
 durable record. Verify memory pressure, eviction, persistence, replication,
-restart behavior, and client expectations before changing policy. Do not treat
-a cache and durable store as interchangeable because they currently contain
-similar data.
+restart behavior, and client expectations before changing policy. Respect required
+durability even for similar data.
 
 ## Own the backup lifecycle
 

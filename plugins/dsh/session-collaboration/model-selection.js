@@ -9,7 +9,7 @@ export function requestedSelection(args, required = false) {
   if (!supplied && !required) return undefined;
   if (!text(args.provider, 200) || !text(args.model) ||
       (args.reasoning_effort !== undefined && !text(args.reasoning_effort, 128)))
-    fail('invalid-input', 'Supply exact provider and model together; reasoning_effort is optional. Discover IDs with collaboration action models.');
+    fail('invalid-input', 'Pair exact provider and model IDs from collaboration action models. Optional reasoning_effort.');
   return { provider: args.provider, model: args.model,
     ...(args.reasoning_effort === undefined ? {} : { reasoningEffort: args.reasoning_effort }) };
 }
@@ -28,14 +28,14 @@ export function createModelSelection(ctx) {
   async function validate(selection, signal) {
     try {
       if (!(await catalog(selection.provider, signal)).some(item => item.id === selection.model))
-        fail('model-unavailable', 'Model is not in the current provider catalog. Refresh collaboration action models.');
+        fail('model-unavailable', 'Model absent from provider catalog. Refresh collaboration action models.');
       await readBeforeAdmission(() => ctx.llm.resolveCallConfig(selection, signal), signal);
       signal?.throwIfAborted();
       return selection;
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof CollaborationError) throw error;
-      fail('model-unavailable', 'The exact route or reasoning effort is unavailable. Refresh collaboration action models before selecting.');
+      fail('model-unavailable', 'Route or effort unavailable. Refresh collaboration action models before selecting.');
     }
   }
   async function models(args = {}, signal) {
@@ -53,7 +53,7 @@ export function createModelSelection(ctx) {
       else {
         entries = await catalog(provider, signal); kind = 'models'; extra.provider = provider;
         if (model !== undefined) {
-          if (!entries.some(item => item.id === model)) fail('model-unavailable', 'Model is not in the current provider catalog.');
+          if (!entries.some(item => item.id === model)) fail('model-unavailable', 'Model absent from provider catalog.');
           const info = await readBeforeAdmission(() => ctx.llm.resolveModelInfo(provider, model, signal), signal);
           signal?.throwIfAborted();
           entries = info.reasoning?.efforts ?? []; kind = 'efforts';

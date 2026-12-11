@@ -5,8 +5,8 @@ description: Start, stop, or restart local app servers, managed services, or Com
 
 # Local application server safety
 
-Discovery does not grant authority to start, stop, restart, or reconfigure a
-process. Use only the target and lifecycle requested by the active task.
+Limit lifecycle changes to the requested local target. Discovery grants no
+permission to start, stop, restart or reconfigure services.
 
 ## Establish identity and lifecycle
 
@@ -23,15 +23,14 @@ For a local preview, use the project's fixture mode when it exercises the
 requested behavior. Pass live provider credentials only when that behavior
 requires the provider and the task authorizes its use.
 
-For a native process or managed service, read
-[native-processes.md](references/native-processes.md). For Docker Compose or a
-compatible Compose runtime, read [compose.md](references/compose.md). Do not
-apply one branch's lifecycle commands to the other.
+Use [native lifecycle controls](references/native-processes.md) for processes
+and managed services, or [Compose controls](references/compose.md) for a
+verified local Compose project.
 
 ## Decide from observed state
 
-- If the exact intended instance is running and healthy, reuse it unless the
-  task requires a restart or configuration change.
+- For a start request reuse the exact healthy instance unless a restart or
+  configuration change is required.
 - If a similar process is visible but ownership is not proven, do not stop it
   or start a conflicting instance. Report the missing identity evidence.
 - If the intended instance exists but is unhealthy, do not create a duplicate.
@@ -44,20 +43,17 @@ apply one branch's lifecycle commands to the other.
 A matching name, occupied port, live PID, or running container is only one
 signal. It does not alone prove project ownership, health, or readiness.
 
-## Start or restart
+## Change the resolved instance
 
-Immediately before a signal or lifecycle command, revalidate the exact target.
-Prefer its documented process manager or graceful shutdown path. A restart
-request covers only the resolved instance, not similarly named processes,
-sibling services, or a broader stack.
+Revalidate identity immediately before each signal or lifecycle command.
+Use the documented manager or graceful shutdown path. A restart covers only
+the resolved instance. Wait the documented shutdown window and recheck the
+process tree, listener and manager. If shutdown fails, report survivors and
+escalation consequences. Force requires explicit authority.
 
-After graceful shutdown, wait for the project-configured or documented window
-and check the process tree, listener, and manager state again. Do not use force
-termination by default. If shutdown fails, report the surviving target and the
-consequence of escalation; use force only when that escalation is explicitly
-authorized.
-
-Launch or reconcile once. Do not enter an automatic restart loop.
+When starting or restarting, launch or reconcile once. Verify requested stops
+and preserve unrelated resources.
+Check readiness only for services expected to run.
 
 ## Verify readiness
 
@@ -71,7 +67,6 @@ and log source in active task context.
 
 ## Bind race
 
-There is a race between preflight and the server binding its socket. A generic
-shell lock cannot reserve a port for an arbitrary application. On
-`EADDRINUSE`, do not retry in a loop: identify the new listener, prove its
-ownership, then reuse the intended instance or report the conflict.
+A generic shell lock cannot reserve the socket between preflight and bind.
+On `EADDRINUSE`, identify the new listener before deciding whether to reuse
+the intended instance or report a conflict. Avoid restart loops.

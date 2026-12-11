@@ -22,9 +22,9 @@ Source: [safe drain](https://kubernetes.io/docs/tasks/administer-cluster/safely-
 
 ## Diagnose from the failing surface
 
-Start with a bounded read-only observation on the verified cluster. Specify
-context/namespace rather than changing global kubectl context implicitly.
-Useful initial queries, selected for the symptom:
+Select a bounded read for the symptom. Pass verified context and namespace
+explicitly. Preserve the global kubectl context. Limit and redact output before
+inspection, especially events.
 
 ```sh
 kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" get nodes -o wide

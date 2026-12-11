@@ -1,6 +1,6 @@
 # Runtime and packaging
 
-Work from the owning module, not automatically the repository root. Inspect
+In the owning module inspect
 `go.mod`, the effective `go.work`, `toolchain` and `go` directives, vendoring,
 `replace` or `exclude` entries, build tags, embedded assets, generated sources,
 and the real build or process command. Preserve the established module and
@@ -9,7 +9,7 @@ workspace topology.
 Keep package direction and visibility coherent. Avoid import cycles, dumping
 unrelated behavior into a shared package, or widening an interface solely to
 fit a test. Define interfaces at a consumer boundary when substitution is
-useful; do not create one for every concrete type. Preserve zero-value and
+useful. Preserve zero-value and
 nil semantics that callers rely on.
 
 Treat `//go:generate`, protobuf/OpenAPI clients, mocks, SQL generators, and
@@ -18,7 +18,7 @@ the project's generator when regeneration is in scope. Do not hand-edit derived
 files or upgrade generators and their output as incidental cleanup.
 
 Use the project's existing formatting, linting, vetting, static analysis, and
-test commands. `gofmt` is required for changed Go source; use `goimports` only
+test commands. `gofmt` is required for changed Go source. Use `goimports` only
 when the project already owns that convention. Do not run `go mod tidy`, vendor
 rewrites, broad dependency upgrades, or workspace changes unless the resulting
 module-graph mutation belongs to the task.

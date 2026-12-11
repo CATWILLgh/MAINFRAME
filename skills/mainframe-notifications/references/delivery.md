@@ -19,11 +19,11 @@ fail validation, never fall back to Telegram or a default broadcast.
 ## Durability proportionate to consequence
 
 Reuse the existing job system. For events that must survive restart, commit an
-outbox/job alongside the business change and dispatch asynchronously. An existing
-relational database can be sufficient; do not add infrastructure reflexively.
+outbox/job alongside the business change and dispatch asynchronously. Reuse the app's
+relational database where sufficient.
 A background in-memory queue is acceptable only for explicitly disposable/best-
 effort notifications with documented loss, visible dropped counts and bounded
-memory. A warning log does not turn a dropped critical event into reliable delivery.
+memory. Logging alone cannot recover lost critical events.
 
 Workers claim bounded batches with leases/ownership and recover abandoned work.
 Fence stale workers when updating state; a database lease alone cannot stop a
@@ -55,7 +55,7 @@ the event's agreed duplicate-versus-loss policy, reconcile if possible, and show
 unknown outcomes. Exactly-once end-to-end is not guaranteed by a queue unique key,
 Message-ID, lease or provider message ID learned only after the response.
 
-Retry known transient/retryable failures with bounded exponential backoff and
+Retry known transient failures with bounded exponential backoff and
 jitter, respecting provider retry delays, job age and attempt limits. Do not
 retry bad credentials, invalid recipients/content or unsupported operations as
 ordinary transient errors. Re-enqueue delays rather than sleeping inside scarce

@@ -1,24 +1,15 @@
 ---
 name: mainframe-test-audit
-description: Audit existing tests or CI for missed regressions, false greens, flakiness, or excessive cost. Read-only. Test changes use the testing skill.
+description: Assess existing tests or CI for missed regressions, misleading passes, flakiness or excessive cost. Keep the audit read-only.
 ---
 
-# Test-system audit
+# Audit existing tests and CI
 
-Audit the bounded existing test or CI system when its evidence, reliability,
-or cost is in question. Use `mainframe-testing` to write or repair checks.
-When assigned both audit and repair, establish findings first and keep any
-audit-only delegate read-only.
-
-## Apply the shared standard
-
-Use the relevant [testing references](../mainframe-testing/SKILL.md#load-the-method-needed-now)
-as evaluation criteria. Choose the shared strategy for test levels and the
-verification map, TDD for sensitivity, local boundaries for fixtures and real
-dependencies, tooling for analyzers, and the CI/platform guidance for
-triggers, trust, required checks, and cost. For speed, resource cost, or
-contention, use [performance and database checks](../mainframe-testing/references/performance.md).
-If a method is unavailable, state the limit and continue the supported audit.
+Use the relevant [shared testing method](../mainframe-testing/SKILL.md#load-the-method-needed-now)
+as the standard, including [performance and database checks](../mainframe-testing/references/performance.md)
+for speed, cost or contention. State any unavailable criteria and continue
+the supported assessment. Establish findings before authorized repairs
+with `mainframe-testing`. Keep audit-only delegates read-only.
 
 ## Examine the evidence path
 
@@ -35,7 +26,7 @@ If a method is unavailable, state the limit and continue the supported audit.
   setup or maintenance cost.
 - Challenge the strongest alternative explanation. Use the owning source and
   repeatable observations for local claims, and current primary documentation
-  for load-bearing external contracts. Missing historical red output alone is
+  for material external contracts. Missing historical red output alone is
   insufficient to conclude a test is weak.
 
 | Finding | Evidence needed |
@@ -50,13 +41,13 @@ are insufficient evidence on their own.
 
 ## Keep the audit read-only
 
-Keep product code, tests, fixtures, snapshots, configuration, and the
-verification map read-only. Run an existing focused check only when it supplies
-needed evidence. First inspect unknown command side effects, environment, and
-fixtures. Installation, services, fix modes, deployed targets, and broad or
-expensive checks require the relevant assigned authority and prepared boundary.
-Do not retry until green. Keep an out-of-scope observation bounded and use the
-authorized project problem route or return it to the caller.
+Leave code, tests, fixtures, snapshots, configuration and verification maps
+unchanged. Run existing focused checks only for needed evidence, inspecting
+unknown commands, side effects, environment and fixtures first. No fix modes
+or installations during audit. Services, deployed targets and costly or broad
+checks need assigned authority and a prepared environment. Preserve failures
+and use the authorized issue route for out-of-scope findings, otherwise return
+them to the caller.
 
 ## Return actionable findings
 
@@ -64,6 +55,5 @@ Lead with scope and conclusion. For each confirmed issue, give the guarantee,
 evidence path, reproduced failure or false-green mechanism, consequence, and
 smallest acceptance condition. Keep distinct causes independently actionable.
 Report observed commands and durations, disproved hypotheses, primary sources
-for material external claims, and limits. Use concise evidence and keep product
-acceptance and implementation with their owners. Record a durable finding only
-when that authority and route are available.
+for material external claims, and limits. Leave implementation
+and product acceptance with their owners.

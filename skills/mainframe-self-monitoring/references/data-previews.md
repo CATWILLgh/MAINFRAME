@@ -1,9 +1,8 @@
 # Optional data previews
 
-Enable each browser only for an explicit operator need. Prefer safe metadata and
-aggregates before raw records. Read-only does not mean cheap or non-sensitive:
-logs, query text, Redis values and Kafka messages can contain credentials and
-personal data. Separate metadata permission from content permission; enforce tenant,
+Enable previews only for explicit operator needs. Prefer metadata and aggregates.
+Even read-only logs, SQL, Redis values and Kafka messages can expose credentials
+or personal data. Separate metadata and content permissions. Enforce tenant,
 resource and field policy before returning or caching data. Masking column names
 matching 'password' is insufficient for nested JSON, arbitrary values or innocently
 named sensitive fields. Prefer approved field projections and omit unknown content.
@@ -72,4 +71,4 @@ Reviewed 2026-10-04:
 - [Kafka consumer configuration](https://kafka.apache.org/43/configuration/consumer-configs/)
 
 Check actual library/version behavior before selecting cancellation, iteration or
-consumer APIs. The method does not require deploying any of these services.
+consumer APIs. Do not deploy services solely for previews.

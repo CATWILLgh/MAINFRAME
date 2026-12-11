@@ -2821,9 +2821,8 @@ def _bounded_row(value: str, limit: int = MAX_ROW_CHARS) -> str:
 def _unavailable(stage: str) -> QualityResult:
     return QualityResult(
         advisory=(
-            f"Code-quality protection unavailable during {stage}; this is not "
-            "evidence that the edit or completion is clean. Continue without a "
-            "hook block and verify the changed code directly."
+            f"Code-quality protection unavailable during {stage}. "
+            "No block or clean result. Verify the changed code directly."
         )
     )
 
@@ -3003,7 +3002,7 @@ def _advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
     if len(locations) > MAX_MESSAGE_ROWS:
         body += f"\n  - … {len(locations) - MAX_MESSAGE_ROWS} more"
     return (
-        "Code quality — new findings; fix behavior and verify:\n"
+        "Code quality — fix and verify new findings:\n"
         + body
     )
 
@@ -3052,7 +3051,7 @@ def _growth_advisory(rows: list[GrowthFinding], workspace: Path) -> str:
     return (
         "Code structure review (no forced split):\n"
         + body
-        + "\nReview the affected responsibilities for cohesion."
+        + "\nCheck whether these responsibilities belong together."
     )
 
 
@@ -3292,10 +3291,9 @@ def _block(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
     count = len(rows)
     heading = (
         f"Completion blocked: {count} unfinished, suppressed, or security-sensitive code finding"
-        f"{'s' if count != 1 else ''} introduced in this execution scope remain:\n"
-        "Complete or secure the underlying implementation and run relevant "
-        "verification before stopping. Do not remove a marker or suppress a "
-        "diagnostic when it represents required work.\n"
+        f"{'s' if count != 1 else ''} in this scope.\n"
+        "Complete or secure the implementation and verify it before stopping. "
+        "Never hide required work by deleting markers or suppressing diagnostics.\n"
     )
     shown = rows[:MAX_MESSAGE_ROWS]
     more = f"\n  - … {count - len(shown)} more" if count > len(shown) else ""

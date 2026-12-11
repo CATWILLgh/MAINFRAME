@@ -5,16 +5,12 @@ description: Bounded HTTP(S) requests with curl when a narrower client cannot pr
 
 # Bounded curl requests
 
-Use curl as a transport tool, not as authority to mutate an external system.
-Before sending a request, establish the intended target and environment, the
-endpoint contract, the operation's actual side effects, and the evidence the
-response must provide. A diagnostic task does not authorize deployment, data
-mutation, or another external side effect. Do not infer safety from the HTTP
-method alone.
-
-When a URL originates in untrusted content, validate its scheme, host, port,
-and redirect boundary before requesting it. Prefer a purpose-built client when
-it provides the required evidence with narrower access or safer authentication.
+Prefer a purpose-built client with narrower access or safer authentication
+when it supplies the required evidence. Before sending, verify the target,
+environment, endpoint contract, actual effects and evidence needed. A method
+name cannot establish safety. Diagnostic authority excludes deployment,
+mutation and other external effects. For untrusted URLs, validate scheme,
+host, port and redirect boundary.
 
 ## Safe request defaults
 
@@ -43,20 +39,20 @@ it provides the required evidence with narrower access or safer authentication.
 - Remember that `-I` changes an HTTP request to HEAD, while `-i` keeps the
   selected method and includes response headers in output.
 
-Example for a bounded HTTPS read:
+This HTTPS read reports status and discards the body.
 
 ```bash
 curl --disable -sS --fail \
   --connect-timeout 3 \
   --max-time 15 \
   --proto '=https' \
+  --output /dev/null \
   --write-out '\nHTTP_CODE:%{http_code}\n' \
   'https://example.invalid/resource'
 ```
 
-Treat the process exit status, HTTP status, and expected response structure as
-separate evidence. A successful transfer alone does not prove correct
-application behavior.
+Check process exit, HTTP status and any required response structure separately.
+For body checks, replace the discard destination with protected output.
 
 The official [failure](https://curl.se/docs/manpage.html#--fail) and
 [output](https://curl.se/docs/manpage.html#--output) contracts distinguish
@@ -64,24 +60,16 @@ HTTP error handling from response-body suppression.
 
 ## Authentication and output
 
-When authentication is needed, use `mainframe-secrets` for credential resolution
-and protected delivery. Public unauthenticated requests need no credential lookup.
-Follow the exact authentication scheme recorded for the resolved
-service; never assume Bearer authentication.
+Public requests need no credential lookup. For authenticated calls, use
+`mainframe-secrets` and the service's exact scheme. Never assume Bearer.
+Prefer native authentication or process-scoped `mainframe-secret run`. Never
+read credential files such as `.netrc` yourself, even when curl consumes them.
 
-Prefer native authentication or process-scoped `mainframe-secret run` delivery. Do not
-show the expanded secret-bearing command. Never read a credential file such as
-`.netrc`, even when curl may consume it natively.
-
-With authenticated requests, do not expose request headers, cookies,
-environment dumps, authenticated URLs, or command traces. Do not use
-`--verbose`, `--trace`, or `--trace-ascii` unless their output is kept outside
-model context and safely redacted before inspection. Do not return an
-unreviewed response body that may contain credentials or private data.
-
-If the available consumer interface cannot accept a credential without
-exposing it, report that exact limitation instead of improvising a new storage
-or delivery mechanism.
+Keep expanded commands, headers, cookies, environments, authenticated URLs,
+traces and unreviewed bodies out of output. Use `--verbose`, `--trace` or
+`--trace-ascii` only outside model context with redaction before inspection.
+If delivery would expose credentials, report that interface limitation and
+avoid improvised storage or transfer.
 
 ## Redirects
 
@@ -90,8 +78,7 @@ another sensitive custom header. Inspect the redirect target first. Curl can
 send headers supplied with `--header`, including custom API-key headers, on
 redirected requests to another host.
 
-When redirects are required and every destination is trusted, bound their
-count and allowed protocols, for example:
+When following verified trusted destinations, bound count and protocols.
 
 ```bash
 --max-redirs 3 --proto-redir '=https'
@@ -103,14 +90,11 @@ verified.
 
 ## Retries
 
-Retry only when the operation is safe to repeat or the API provides a verified
-idempotency mechanism. Check the installed curl manual for the actual transient
-error set instead of relying on a fixed remembered list.
-
-Bound retry time with `--retry-max-time` as well as bounding each attempt with
-`--max-time`. Do not use `--retry-all-errors` by default. Do not retry an upload
-or state-changing request when it is unknown whether the server accepted the
-first attempt.
+Retry only repeat-safe operations or those with verified API idempotency.
+Do not retry uploads or mutations after uncertain submission. Reconcile
+server state first. Check the installed manual's transient errors. Bound
+the retry window with `--retry-max-time` and each attempt with `--max-time`.
+Avoid `--retry-all-errors` by default.
 
 ## TLS and local files
 

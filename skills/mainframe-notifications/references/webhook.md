@@ -1,9 +1,7 @@
 # Generic outbound webhooks
 
-This is an application-to-receiver HTTP event contract, not a synonym for the
-Bitrix24 incoming webhook used to authorize REST calls. Establish the receiver's
-schema, authentication, acknowledgement and idempotency semantics before coding.
-Reuse an existing contract; do not force a new signing scheme on an existing API.
+Use the receiver's schema, authentication, acknowledgement and idempotency
+contract. Keep outbound delivery separate from Bitrix24 incoming REST credentials.
 
 For a new controlled receiver, prefer a documented established scheme such as
 [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md).
@@ -40,8 +38,7 @@ retry automatically only under the agreed dedup/duplicate policy.
 
 Test byte-exact signatures, body mutation, stale timestamps, overlap rotation,
 repeat IDs, accepted-but-response-lost, redirects/DNS changes, size limits and
-unauthorized tenant destinations. Public webhook standards do not verify a
-particular receiver: its actual contract and authorized acceptance still matter.
+unauthorized tenant destinations. Verify the receiver within scope.
 
-Sources reviewed 2026-10-03. Standard Webhooks is a community specification,
-not universal behavior imposed by HTTP or every webhook provider.
+Sources reviewed 2026-10-03. Standard Webhooks is an optional community
+specification.

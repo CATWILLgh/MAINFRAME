@@ -797,24 +797,23 @@ def _block_reason(findings: list[tuple[str, str, int | None]]) -> str:
     )
     return (
         "Commit blocked: high-confidence secret material would be newly recorded: "
-        f"{listed}. Remove it or replace it with an explicit placeholder. The matched "
-        "value is intentionally not shown."
+        f"{listed}. Remove it or use an explicit placeholder. Value withheld."
     )
 
 
 def _advisory(code: str) -> str:
     if code == "stdin_commit_metadata":
         return (
-            "MAINFRAME could not inspect the commit message from standard input for secrets "
-            "(stdin_commit_metadata). The commit was not blocked by this check. Verify the "
-            "commit message before continuing."
+            "MAINFRAME could not scan the stdin commit message for secrets "
+            "(stdin_commit_metadata). This commit was not blocked by this check. "
+            "Verify the message before proceeding."
         )
     if code == "metadata_file_read_failed":
         return (
-            "MAINFRAME could not read the commit message file (metadata_file_read_failed). "
+            "MAINFRAME secret scan incomplete (metadata_file_read_failed). "
             "The commit was not blocked by this check. Make the commit message file readable "
             "and finish any staging the chosen commit requires in an earlier tool call. "
-            "Then invoke the commit separately so this check can inspect the prepared content."
+            "Then invoke the commit separately for inspection."
         )
     return (
         "MAINFRAME could not inspect the prospective commit for secrets "
@@ -877,10 +876,9 @@ def _recorded_reason(findings: list[tuple[str, str, int | None]]) -> str:
         for kind, location, line in unique
     )
     return (
-        "Post-commit review found high-confidence secret material newly recorded in "
-        f"the current HEAD: {listed}. Stop before sharing it, remove the material from "
-        "the commit safely, and rotate any credential that may have been exposed. The "
-        "matched value is intentionally not shown."
+        f"Post-commit review found high-confidence secret material newly recorded in HEAD: {listed}. "
+        "Do not share. Arrange safe removal from the commit and rotation of any "
+        "potentially exposed credential within authority. Value withheld."
     )
 
 

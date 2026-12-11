@@ -13,8 +13,8 @@ Bind them to the initiating browser, expected issuer/client, exact callback URI,
 configuration revision, bounded expiry and an allowlisted return path. Validate
 and atomically consume the transaction once. Support concurrent tabs and multiple
 instances with a shared transaction store, or an authenticated/encrypted cookie
-with a demonstrated replay/consumption mechanism. Unsigned state/verifier cookies
-and per-process state without routing guarantees are not interchangeable solutions.
+with a demonstrated replay/consumption mechanism. Reject unsigned state/verifier
+cookies and per-process state without routing guarantees.
 Set Secure, HttpOnly and an appropriate SameSite policy for the actual callback
 response mode; test cross-site behavior rather than assuming every mode uses GET.
 
@@ -66,8 +66,7 @@ existing policy instead of inventing an implicit privilege union.
 Keep a separately managed, tested local break-glass route when the app has one.
 A password hash plus an admin role is not sufficient evidence to exempt an
 SSO-linked account from role revocation. Never auto-link an IAM identity to a
-recovery admin by username. Preserve recovery access without laundering its
-privileges into ordinary SSO sessions.
+recovery admin by username. Keep recovery privileges out of ordinary SSO sessions.
 
 Specify what happens to existing sessions when SSO is disabled, a mapping changes,
 a user is removed from IAM or a local account is deactivated. Updating on next

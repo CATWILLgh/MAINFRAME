@@ -24,7 +24,7 @@ large payload and partial data. Use authorized isolated local PostgreSQL only
 when its actual semantics are needed; other service integration and broad browser
 matrices belong to the established CI route by default.
 
-Required cases for selected capabilities:
+Test the enabled capabilities.
 
 - Unsupported runtime and failed metric fetch remain unknown, not healthy zero.
 - Multiple viewers do not multiply unbounded collection; cancellation stops IO.
@@ -44,9 +44,4 @@ API payloads and persisted permissions as well as screenshots. Real Engine
 reads, browser sessions and mutations establish different evidence. Perform live
 operations only against explicitly authorized targets, with recovery and bounded
 blast radius. Never stop a production dependency merely to demonstrate degradation.
-A mocked dashboard or skill-plan evaluation is not live integration acceptance.
-
-Selection probes should include building a services page without Docker, repairing
-misleading resource charts and adding scoped container actions. A one-off restart,
-Dockerfile optimization or standalone Grafana installation belongs to existing
-infrastructure methods rather than this implementation skill alone.
+Record mock results separately from live integration.

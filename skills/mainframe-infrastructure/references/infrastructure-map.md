@@ -21,13 +21,11 @@ checks or grants authority.
   the active task. It neither grants authority nor requires asking twice when
   the task already supplies it.
 - `lastVerified` is an ISO date or `null`. Update it only after every material
-  fact in the environment entry has been verified.
+  fact in the environment entry has been verified. A partial check may correct
+  individual facts but must preserve the date.
 - `notes` contains concise exceptional facts, not procedures or chronology.
 
-Use the JSON asset as a structural starting point and replace every example
-value. If an older infrastructure map already exists at this same path, preserve and
-validate it instead of recreating it.
-
-When reality and the map disagree, use reality for the active task. Repair the
-map only when project edits are within scope; otherwise return the exact stale
-fact. Keep long procedures in project runbooks and history in Git.
+Validate and preserve an existing map. For a new one, replace every example
+value. After a verified change, update only affected facts within editing
+authority and validate new reference paths. Otherwise return exact proposed
+corrections. Keep procedures in project runbooks and history in Git.

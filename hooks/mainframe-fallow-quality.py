@@ -50,9 +50,8 @@ class FallowResult(NamedTuple):
 def _unavailable() -> FallowResult:
     return FallowResult(
         unavailable=(
-            "Fallow structural review was unavailable for the current TS/JS "
-            "edit scope. Completion was not blocked; do not treat this missing "
-            "advisory as proof that the change is structurally clean."
+            "Fallow structural review was unavailable for this TS/JS edit. "
+            "Completion was not blocked. Structural quality remains unverified."
         )
     )
 
@@ -185,9 +184,8 @@ def _bounded_advice(rows: list[str], introduction: str) -> str | None:
     remainder = len(rows) - len(shown)
     more = f"\n  - ...and {remainder} more" if remainder else ""
     return (
-        "Fallow advisory (non-blocking). Verify findings before acting; resolve "
-        "in-scope findings and report evidenced out-of-scope issues via the "
-        "project's configured issue route.\n"
+        "Fallow advisory (non-blocking). Verify findings before acting. Fix in-scope "
+        "issues. Report evidenced out-of-scope issues via the configured issue route.\n"
         + introduction + ":\n  - " + "\n  - ".join(shown) + more
     )
 

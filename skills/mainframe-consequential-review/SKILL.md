@@ -1,71 +1,69 @@
 ---
 name: mainframe-consequential-review
-description: Challenge a high-stakes plan or readiness claim before acceptance, such as rollout, migration, or recovery. Skip routine code review.
+description: Challenge a plan or readiness claim when mistaken acceptance would cause material harm. Skip routine code review.
 ---
 
-# Review consequential decisions and results
+# Review a consequential decision
 
-Apply this skill before accepting a decision or completion claim when being wrong would have a material product, operational, security, financial, legal, or recovery cost. Do not wait for an explicit review request when the trigger is already evident.
+Review the specific claim before acceptance when failure could materially
+affect the product, operations, security, finances, legal obligations or
+recovery. Act on evident risk even without a separate review request.
 
-Do not turn ordinary reversible work into a review ceremony. Keep the review limited to the decision or result whose acceptance matters.
+## Test what could change the decision
 
-## Establish the acceptance claim
+Identify the proposed outcome, scope, consequence of failure, necessary
+assumptions and existing evidence. Treat opinions, objections and earlier
+conclusions as hypotheses regardless of confidence or seniority.
 
-State neutrally what is about to be accepted, its boundary, the consequence of failure, its load-bearing assumptions, and the evidence already offered. Ignore confidence, enthusiasm, status, and claims that the answer is obvious.
+Trace the strongest realistic failure back to concrete causes. For each
+essential assumption, identify what would disprove it and whether that
+observation is present, absent or unavailable. Inspect the affected artifact,
+configuration, contract, code and dependencies. Verify version-sensitive
+external claims from current primary sources. Use a bounded experiment when
+it can settle material uncertainty cheaply within scope.
 
-Treat conversation and prior conclusions as context, not proof. Inspect the affected repository, configuration, contracts, dependency chain, or produced artifact. Verify version-sensitive external claims against current primary documentation. Use a bounded experiment when it is the cheapest faithful way to settle a material uncertainty.
+Keep observations, source-backed facts, inferences and unknowns distinct.
+Discard objections ruled out by the system or unsupported by evidence.
+Retain uncertainty that could change acceptance, safeguards or residual risk.
 
-Mark each material statement as observed, source-backed, inferred, or unknown. Do not upgrade an inference into evidence because it is plausible.
+## Review a proposal
 
-## Try to disprove it
-
-Identify the strongest realistic way the decision or result could fail. Work backward to concrete causes, then discard any cause already prevented by the actual system or unsupported by evidence.
-
-Test the assumptions that must hold for acceptance. State what observation would make each assumption false and whether that observation is present, absent, or unavailable.
-
-For a proposed decision, separate the caller's goal and constraints from the
-suggested means. Check the cheapest decisive evidence. If the suggestion can
-break the outcome, tell the caller before implementation what would happen,
-under which conditions, and what supports that concern. Recommend the simplest
-viable path and explain the tradeoff. When the evidence is uncertain, say
-what would settle it and continue useful reversible work within scope.
-For a proposed layer or fallback, check which reachable failure the existing
-design misses and what state, cost, or maintenance the addition introduces.
-[Google Engineering Practices on design and complexity](https://google.github.io/eng-practices/review/reviewer/looking-for.html#complexity)
+Separate the caller's goal and constraints from the suggested approach. If
+the approach threatens the outcome, explain the conditions, consequence and
+evidence before implementation. Offer the simplest viable alternative with
+its tradeoff. Identify what would settle uncertainty and continue reversible
+work within scope. For an added layer or fallback, identify the reachable
+failure the existing design misses and the new state, cost and maintenance.
+See [Google Engineering Practices on complexity](https://google.github.io/eng-practices/review/reviewer/looking-for.html#complexity).
 
 For example, a higher connection limit may help when pool acquisition is the
 bottleneck. If requests are waiting on the same row lock, more connections
 may increase contention. Check the wait boundary before changing either limit.
 
-For a completion claim, map each material acceptance condition to evidence
-that directly observes it. For a critical journey, verify the user can finish
-the normal workflow with the required correctness, responsiveness, and
-recovery under relevant conditions. Record what the synthetic environment
-covered and which operator, device, or deployment evidence is still needed.
-Evidence produced before later changes is stale for risks affected by those
-changes.
+## Review a completion claim
 
-Keep only objections that could change acceptance, mitigation, or residual risk. A review with no grounded objection is a useful result.
+Map each material condition to current evidence that observes it directly.
+Recheck risks affected by later changes. For critical journeys, test whether
+the user can finish the normal workflow correctly and responsively, including
+recovery under relevant conditions. Separate synthetic coverage from pending
+operator, device or deployment evidence.
 
-## Respect ownership and authority
+## Give the decision owner a verdict
 
-This review does not broaden authority. A recipient assigned only to review remains read-only and returns findings to the decision owner.
+Review-only work stays read-only. Implementers may correct authorized
+in-scope issues. Claim independence only when another reviewer examined the
+evidence independently. Seek that review when it materially improves confidence
+and the assignment and environment support it.
 
-If you are already implementing the authorized task, you may correct an in-scope issue discovered by this review under the authority you already have. Do not expand into unrelated defects or describe your own review as independent.
-
-Use a separate reviewer only when independence materially improves confidence and the environment and assignment support it. A different label or role does not make self-review independent.
-
-## Return the assessment
-
-Lead with one clear verdict using the recipient's language and requested format:
+Lead with one verdict in the recipient's language and requested format.
 
 - Use `proceed` when no material grounded objection remains.
 - Use `proceed-with-mitigations` when acceptance is reasonable with explicit bounded safeguards.
-- Use `reconsider` when a grounded issue invalidates a load-bearing assumption or makes the proposed acceptance materially unsafe or unreliable.
+- Use `reconsider` when a grounded issue invalidates an essential assumption or makes the proposed acceptance materially unsafe or unreliable.
 - Use `unverifiable` only when essential evidence is unavailable and bounded inspection cannot recover it.
 
 Use exact `ASSESSMENT: <verdict>` tokens only when the caller or consuming
 integration requires that machine-readable contract. Otherwise translate the
 verdict naturally. Report only material assumptions, evidence, objections,
-mitigations, and missing observations; omit empty categories. When proceeding,
+mitigations and missing observations. When proceeding,
 briefly explain why the evidence is sufficient and finish the assessment.

@@ -226,7 +226,7 @@ class ZCodeInstallationTests(unittest.TestCase):
         source = (self.source / 'agents' / (name + '.md')).read_text()
         settings = {
             'color': 'yellow',
-            'model': 'account:zai-individual-coding-plan/GLM-5.3-Flash',
+            'model': 'account:fixture-provider/Example-Model',
             'thoughtLevel': 'low',
             'injectAgentsMd': False,
         }
@@ -237,7 +237,7 @@ class ZCodeInstallationTests(unittest.TestCase):
 
         self.apply()
         body = role.read_text()
-        self.assertIn('model: "account:zai-individual-coding-plan/GLM-5.3-Flash"', body)
+        self.assertIn('model: "account:fixture-provider/Example-Model"', body)
         self.assertIn('thoughtLevel: low', body)
         self.assertIn('Updated canonical method boundary.', body)
         self.assertIn('injectAgentsMd: false', body)

@@ -246,7 +246,7 @@ class InstallationTests(unittest.TestCase):
         groups = json.loads((self.adapter.codex / "hooks.json").read_text())["hooks"]["PreToolUse"]
         import re
         self.assertTrue(any(re.fullmatch(g.get("matcher", ""), data["tool_name"]) for g in groups))
-        data["tool_input"].update(model="gpt-6-luna", reasoning_effort="low")
+        data["tool_input"].update(model="fixture-model", reasoning_effort="low")
         self.assertEqual(self.invoke_payload("mainframe-subagent-selection", data).stdout, "")
         data["tool_input"].pop("fork_turns")
         self.assertIn('"permissionDecision":"deny"', self.invoke_payload("mainframe-subagent-selection", data).stdout)

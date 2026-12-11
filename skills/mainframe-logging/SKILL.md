@@ -5,21 +5,17 @@ description: Application logging and error diagnostics. Define or repair structu
 
 # Application logging
 
-Start with the operation someone needs to diagnose and the decision the log
-should support. Find the existing logger, access logs, error reporting, and
-correlation at the affected boundary. Apply the baseline to the new or changed
-events. Reuse existing fields and sinks. If a project uses different names,
-types, or formatting, map the common meanings at its existing boundary and
-keep the mapping with the project's logging guidance. For example, map
-`ts`, `severity`, and `msg` to `timestamp`, `level`, and `message` while
-preserving the names consumed by existing tools. Resolve material conflicts
-with the project owner.
+Identify the decision an operator needs to make. Find the existing logger,
+access logs, error reporting, sinks and correlation for that operation.
+Map these defaults to existing field names, types and formats. For example,
+keep `ts`, `severity` and `msg` where consumers expect them and document their
+mapping to `timestamp`, `level` and `message` in the project's logging guidance.
+Resolve material conflicts with the project owner.
 
 ## Common event fields
 
-Use structured fields for new events. Existing serializers may provide
-equivalent fields, and trusted deployment or collector metadata may supply the
-emitter identity.
+Structure new events. Reuse fields supplied by serializers and emitter
+identity supplied by trusted deployment or collector metadata.
 
 | Field | Meaning |
 | --- | --- |
@@ -42,11 +38,11 @@ observed. A database timeout alone does not identify the lock holder.
 ## Cover the operation
 
 Record significant lifecycle and operation outcomes, actionable dependency
-degradation or recovery, and the project's required security events. At the
-boundary that knows the outcome, record a failure once with causal context.
+degradation or recovery, and the project's required security events.
+Record each failure once with causal context where the outcome is known.
 Keep separately useful retry or recovery events correlated and bounded. Reuse
-existing request or job summaries. Use aggregate metrics for routine volume
-and timing where available, with IDs in logs or traces rather than metric labels.
+existing request or job summaries. Use available aggregate metrics for routine volume
+and timing. Keep IDs in logs or traces and out of metric labels.
 
 For asynchronous work, distinguish acceptance, queue delay, and completion.
 Record an ambiguous external result as `unknown` until reconciled.
@@ -70,8 +66,8 @@ requirements to mandatory audit records separately.
 
 ## Verify the emitted records
 
-Capture records through the real logger on a representative success and
-failure. Check the event, outcome, safe phase and correlation. Exercise the
+Capture a success and failure through the real logger. Check the event,
+outcome, phase where known and correlation for each record. Exercise the
 async or retry boundary if changed. Pass a synthetic sensitive value and
 verify it is absent from the emitted record, including error context. If
 changing the logging delivery, check sink failure and resource bounds.
@@ -80,4 +76,3 @@ This baseline maps to the stable [OpenTelemetry Logs Data Model](https://opentel
 and [trace context compatibility](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/#json-formats).
 Event coverage, safe fields and delivery checks follow the
 [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
-The field names above are MAINFRAME defaults for application logs.

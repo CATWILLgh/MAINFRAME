@@ -1,8 +1,8 @@
 # Bitrix24 notification channel
 
-Use the target portal's documented API revision. Chat Bots 2.0 is not the legacy
-`imbot.*` contract: inspect Revision.get before relying on newer fields. Do not
-add inbound event processing or token rotation merely to send notifications.
+Check `Revision.get` and the target portal's docs. Chat Bots 2.0 differs from
+legacy `imbot.*`. Outbound sends alone require neither inbound event processing
+nor token rotation.
 
 ## Credentials and registration
 
@@ -40,7 +40,7 @@ Inspect both HTTP status and the bounded JSON error envelope. Rate-limit
 classification must consider provider codes: the dedicated limits page lists
 503 `QUERY_LIMIT_EXCEEDED` and 429 `OPERATION_TIME_LIMIT` with
 `operating_reset_at`; overview guidance also describes 429 for rate exhaustion.
-Preserve that documentation discrepancy instead of hardcoding a single status.
+Handle both documented statuses using the provider code.
 Use the target plan's limits and coordinate workers sharing the portal/IP.
 Permission, recipient and malformed-request failures need correction, not blind
 retries. Do not upgrade a bot to supervisor solely to bypass permissions.

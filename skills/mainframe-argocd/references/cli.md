@@ -1,8 +1,7 @@
 # CLI connection and bounded commands
 
-Read for CLI operations. Check the installed `argocd ... --help` and the
-matching release docs before relying on these examples. Do not install or
-upgrade a client silently; prefer a client compatible with the observed server.
+Verify examples with installed `argocd ... --help` and matching release docs.
+Use a compatible client. Never install or upgrade it silently.
 
 ## Connection and credentials
 
@@ -64,7 +63,7 @@ Sources: [get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argo
 ## Sync and wait after authorization
 
 For a reviewed **single-source** app with a resolved immutable Git revision,
-the minimal non-pruning example is:
+this example omits explicit pruning. Check effective app and resource options.
 
 ```sh
 argocd app sync "$APP_NAME" --server "$ARGOCD_ENDPOINT" \

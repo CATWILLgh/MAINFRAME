@@ -1,30 +1,22 @@
 # Capture or update a project idea
 
-Run only on explicit user invocation. Accept the user's text following the command
-as the idea or requested update. If no text was supplied, ask what to record;
-do not convert unrelated conversation, operating instructions or the command's
-own setup into a task. Recording an idea does not authorize its implementation.
-When the idea is to investigate a symptom, record the question for later.
-Start diagnosis only when the user also requests it.
+Run only on explicit user invocation. Record the supplied idea or update.
+Ask for missing text. Ignore unrelated conversation, instructions and command
+setup. Capture alone authorizes neither implementation nor diagnosis. Record
+investigation questions for later unless diagnosis is also requested.
 
-## Resolve and preserve the receiving project
+## Resolve the receiving project
 
-Use the active project's root, including its actual Git worktree boundary. Write
-only that worktree's `.docs/todo` index and `.docs/todos/` notes. Create missing
-directories/files as needed. Keep both in version control; do not add ignore
-rules or silently force-add through an existing exclusion. Surface a conflicting
-project policy when it prevents tracked storage. Preserve unrelated changes and
-partial staging. Separate worktrees keep their own Git versions of these files;
-do not write into another checkout or invent a shared external store.
+Write only the active project worktree's `.docs/todo` and `.docs/todos/`.
+Create missing paths and keep them versioned per worktree. No external
+store, other checkout, new exclusions or silent force-add. Surface conflicting
+tracking policy. Preserve unrelated edits and partial staging.
 
 ## Decide what to capture
 
-Read the index and only candidate notes relevant to the user's idea. Update an
-existing semantic match when the new text concerns the same work; create a new
-entry for independently useful work. Do not merge ideas merely because they
-share keywords. Consolidate repeated information and preserve the user's meaning.
-
-Choose the group from the user's expressed intent:
+Read the index and relevant candidate notes. Update semantic matches and
+separate independently useful ideas even with shared keywords. Consolidate
+repetition. Choose the group from expressed user intent.
 
 | Index heading | Meaning |
 | --- | --- |
@@ -33,11 +25,9 @@ Choose the group from the user's expressed intent:
 | `## Отложено` | Retained for later, with no current commitment to work on it |
 | `## Отказались` | The user decided against it; explain the actual reason in the note |
 
-Distinguish a date for doing the work from a date for reconsidering the idea.
-If the intended meaning or group cannot be inferred without guessing, ask the
-smallest useful clarification before writing that record. Missing implementation
-detail alone need not prevent capture: label consequential unknowns explicitly.
-Never invent requirements, agreement, a rejection reason or completed work.
+Distinguish work dates from reconsideration dates. Clarify unclear meaning
+or group before writing. Mark missing details without blocking capture.
+Never invent requirements, agreement, rejection reasons or completion.
 
 ## Write a compact, self-contained record
 
@@ -72,31 +62,23 @@ nonempty sections, adapting the content rather than inventing detail:
 так и укажи; не придумывай их.
 ```
 
-Keep the group in the index only. A declined idea also requires a nonempty
-`## Решение` section explaining why the user decided against it. Preserve useful
-rationale when a decision changes without turning the note into a chat log.
-When explicitly recording an evidenced completion, remove the entry from the
-active index, retain its note, and add a short `## Результат` with the observed
-result and completion date. Do not treat disappearance from the index as proof
-of completion. Do not delete a note merely because the task was completed.
+Keep group only in the index. Declined ideas require a nonempty `## Решение`
+with the actual reason. Preserve useful rationale across changes. On explicit,
+evidenced completion add observed result and date under `## Результат`, keep
+the note and remove its index entry. Absence alone proves no completion.
 
-Maintain one current description. Rewrite and consolidate on updates instead of
-appending every message. If the content will not fit, shorten it without losing
-requirements; if distinct work genuinely needs separate records, make the split
-explicit. Do not truncate text or create continuation notes to evade the limit.
+Maintain one current description without chat history. Compress without
+losing requirements or explicitly split independent work. Never truncate
+or use continuation notes to evade limits.
 
 ## Verify the addressed change
 
-Write or update the note before adding or moving its index entry, so that links
-and rejection rationale are present when the index is checked. Re-read the
-latest files immediately before applying an edit and preserve other writers'
-changes. Verify only changed rows, their links and changed notes: summary length,
-whole-note length, required structure, correct group and self-contained meaning.
-Use the available native file-edit path protected by `mainframe-todo-limits`;
-shell writes may not be intercepted. The hook checks formal invariants, not
-semantic clarity. Do not treat a silent or unavailable hook as proof of a valid
-record, and do not scan every note to verify one edit.
+Re-read immediately before editing to preserve concurrent work. Write the
+note before adding or moving its row so links and rationale are available.
+Use native edits covered by `mainframe-todo-limits` when available. Shell
+writes may escape it. A silent or unavailable hook proves nothing. Verify
+only changed rows, links and notes for lengths, structure, group and
+self-contained meaning.
 
-Return the captured summary, group and a link to the note. For a completed item,
-link its retained result note. Local checkpoints follow the receiving project's
-existing rules; this command does not authorize push or publication.
+Return summary, group and note link or link the retained result for completed
+work. Follow project checkpoint rules. No push or publication authority.

@@ -142,7 +142,7 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
             self.assertIn('"permissionDecision":"deny"', canonical)
             if native_artifact:
                 count = python_calls.stat().st_size
-                valid = {"model": "gpt-6-sol", "reasoning_effort": "high", "fork_turns": "none"}
+                valid = {"model": "fixture-model", "reasoning_effort": "high", "fork_turns": "none"}
                 self.assertEqual(self.invoke_selection(command, valid), "")
                 self.assertEqual(python_calls.stat().st_size, count)
             self.assertEqual(self.invoke_selection(command), canonical)

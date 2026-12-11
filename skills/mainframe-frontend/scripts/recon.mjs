@@ -213,9 +213,9 @@ const report = {
   signals,
   limitations,
   evidence_limits: [
-    "declared dependencies are not installed-version or active-use proof",
-    "dependency versions, sources, URLs, package names, and script bodies are intentionally omitted",
-    "directory and configuration presence do not prove the served route, renderer, or component owner",
+    "verify installed versions and active imports separately",
+    "dependency versions, sources, URLs, package names, and script bodies omitted",
+    "confirm the served route, renderer and component owner in the app",
     "source files were not scanned and application code was not imported or executed",
     "environment variables, secrets, network resources, browsers, and runtime services were not inspected",
   ],

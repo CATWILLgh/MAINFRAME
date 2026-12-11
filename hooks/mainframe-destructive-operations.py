@@ -65,7 +65,7 @@ PUSH_OPTIONS_WITH_VALUE = {
     "--repo",
 }
 MANUAL_GIT_SUFFIX = (
-    "Run it manually outside the agent if this operation is genuinely intended."
+    "If intended, only a human should run it manually outside the agent."
 )
 
 

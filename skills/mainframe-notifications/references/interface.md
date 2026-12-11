@@ -1,9 +1,8 @@
 # Settings page and user outcome
 
-Implement the controls in the receiving application's visual language, with
-its localization and native components. The core hierarchy is a master switch,
-channel tabs/cards and an Events tab. Show only implemented channels, plus clear
-unsupported/not-configured states when they help an operator choose an action.
+Use native components and localization for the master switch, channel cards
+or tabs and Events tab. Show implemented channels. Explain unavailable options
+when that helps the operator decide.
 
 ## Visible controls
 
@@ -41,8 +40,8 @@ unsupported/not-configured states when they help an operator choose an action.
 Templates are bounded data transformations, not shell/code or arbitrary object
 access. Escape for each channel's syntax, reject invalid variables and validate
 length/encoding after rendering. Offer a useful fallback only when it cannot
-hide a broken critical template. Build message content for its reader: what
-happened, affected object, when, severity and safe next action. Include tenant
+hide a broken critical template. Tell the reader what happened, to which
+object, when, how serious it is and what they can safely do next. Include tenant
 context when needed; link to a trusted app origin, with authorization checked on
 open. Do not put confidential detail into public chats, email subjects or lock-
 screen notifications. Keep IDs/timestamps useful without flooding routine alerts.

@@ -1,7 +1,7 @@
 # REST API without guessed contracts
 
-Read for REST integration or CLI-unavailable operations. Prefer the CLI when it
-provides the same evidence safely. REST is not a bypass for RBAC or release authority.
+Prefer the CLI when equally safe and informative. REST requires the same
+RBAC and release authority.
 
 ## Resolve the contract and transport
 
@@ -24,7 +24,7 @@ Source: [API documentation](https://argo-cd.readthedocs.io/en/stable/developer-g
 
 ## Application identity and endpoint families
 
-Typical routes below are an orientation map; the target schema controls:
+Verify each route against the target schema.
 
 | Operation | REST route | Namespace/project placement |
 | --- | --- | --- |
@@ -44,8 +44,9 @@ other apps. A 403 is not proof that the app exists or that the token needs admin
 a 404 can also indicate the wrong namespace or proxy path. Resolve identity and
 contract before recreating an app or widening access.
 
-Source: [release schema](https://github.com/argoproj/argo-cd/blob/v3.2.0/assets/swagger.json),
-checked as orientation only; use the installed release for requests.
+The [release schema](https://github.com/argoproj/argo-cd/blob/v3.2.0/assets/swagger.json)
+illustrates one release.
+Use the installed schema for requests.
 The general API prose describes `project` as a query parameter for all app
 endpoints; sync's operation-specific schema instead places it in the body.
 Prefer that schema when the descriptions conflict.

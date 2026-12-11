@@ -1,8 +1,7 @@
 # Primary sources
 
-Reviewed 2026-10-03. These are protocol/implementation references, not evidence
-that a receiving application's deployment passes acceptance. Check the installed
-Keycloak and chosen OIDC library versions when a behavior or option matters.
+Reviewed 2026-10-03. Check installed Keycloak and OIDC library versions.
+Verify the deployed app separately.
 
 - [OpenID Connect Core, errata set 2](https://openid.net/specs/openid-connect-core-1_0.html):
   ID-token validation §3.1.3.7, UserInfo subject validation §5.3.2 and stable

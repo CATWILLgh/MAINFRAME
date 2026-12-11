@@ -1,9 +1,9 @@
 # Verification boundaries
 
-Use the project's testing strategy; keep the ordinary local loop in-process.
-Use a fake OIDC provider and isolated local PostgreSQL only when relational
-semantics matter. Real Keycloak/container and browser integration belong in CI
-or an explicitly authorized test environment; never probe production by default.
+Keep local tests in-process with a fake OIDC provider. Add verified isolated
+local PostgreSQL only for relational behavior. Use CI or an authorized test
+environment for real Keycloak, containers and browser integration. Never probe
+production by default.
 
 | Guarantee | Evidence to obtain |
 | --- | --- |

@@ -1,8 +1,13 @@
 # Background work and realtime
 
-Identify the project's actual execution system and delivery guarantee before changing a task, scheduler, consumer, or realtime path. Preserve queue, worker, scheduler, retry, routing, serialization, and observability conventions rather than introducing a second mechanism.
+Trace the actual delivery guarantee. Preserve the existing queue, worker,
+scheduler, retry, routing, serialization and observability conventions.
 
-Persist business state before enqueueing dependent work, or use the project's outbox or after-commit mechanism. Design handlers for duplicate delivery and partial completion. Give retries a bounded policy, classify permanent failures, preserve stable identities, and avoid repeating irreversible side effects.
+Coordinate enqueueing with commit through the existing outbox or after-commit
+path. Check recovery if enqueue fails after commit. Acknowledge only after
+the required durable outcome. Bound retries, distinguish permanent failures
+and use stable identities to prevent repeated irreversible effects on replay
+or partial completion.
 
 Trace what the caller waits for and what the worker owns. Verify that terminal
 outcomes, including a no-op, release capacity for the next eligible item.
@@ -12,4 +17,4 @@ Pass identifiers and minimal durable data across process boundaries. Re-load cur
 
 Own database sessions, clients, context variables, and event loops per worker or task as required. Clean them up after success, failure, cancellation, and retry. Verify graceful shutdown and what happens to in-flight work.
 
-For WebSockets, server-sent events, and socket libraries, authenticate the connection, authorize each subscription and action, validate messages, bound size and rate, handle reconnect and duplicate events, and define behavior across multiple instances. Process-local connection maps or broadcasts are not cluster-wide delivery proof.
+For WebSockets, server-sent events, and socket libraries, authenticate the connection, authorize each subscription and action, validate messages, bound size and rate, handle reconnect and duplicate events, and define behavior across multiple instances. Verify multi-instance delivery beyond process-local connection maps.

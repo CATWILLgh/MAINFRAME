@@ -18,10 +18,9 @@ remaining privileges. An application allowlist does not limit what a compromised
 process can do through a directly mounted unrestricted socket. Deployment of that
 privilege requires an explicit scope decision, not a routine page implementation.
 
-Use the actual Engine API capability/version; negotiate or validate supported
-versions instead of hardcoding a supposedly universal minimum. Unix sockets,
-Windows named pipes and authenticated remote transports are distinct implementations.
-Do not advertise support for a transport only because its path is configurable.
+Negotiate or validate the actual Engine API version. Verify support for each
+transport separately, including Unix sockets, Windows named pipes and remote
+authentication. A configurable path alone proves no transport support.
 
 ## Resource scope and actions
 
@@ -35,10 +34,9 @@ are not an authorization system independent of who can create those labels.
 Keep start/stop/restart disabled unless required. Define per-action permissions,
 CSRF/origin controls, allowed targets, critical-service policy and bounded timeouts.
 Protect the console's own service and shared dependencies from accidental lockout.
-A confirmation dialog is not server authorization. Serialize conflicting actions;
-a timeout after submission means unknown outcome, requiring reread/reconciliation
-rather than an automatic repeat restart. An accepted action is not confirmed
-readiness: observe the requested state and applicable health separately.
+Enforce permissions on the server. Serialize conflicting
+actions. Reconcile timeouts against current state before any retry. Verify
+state and health separately from command acceptance.
 
 Audit actor, environment, stable target, action, time and bounded outcome without
 secret-bearing errors. Do not expose arbitrary Engine passthrough, exec, archive,

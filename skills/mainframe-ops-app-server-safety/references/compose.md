@@ -1,8 +1,7 @@
 # Compose projects
 
-Use the installed Compose-compatible runtime's current documentation and
-project-native command. Do not assume Docker Compose syntax for another
-runtime.
+Check the project command against the installed runtime's current documentation.
+Docker Compose syntax may differ from other runtimes.
 
 ## Resolve the project
 
@@ -29,8 +28,6 @@ Compose files, or profiles.
 
 ## Choose the matching lifecycle operation
 
-- Reuse healthy running services when no lifecycle or configuration change was
-  requested.
 - Use the runtime's restart operation only when configuration, environment,
   image, mounts, and topology are unchanged. Restart does not apply most
   configuration changes.

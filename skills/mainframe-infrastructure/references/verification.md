@@ -1,10 +1,8 @@
 # Infrastructure verification
 
-Select the smallest observation that proves the changed infrastructure
-contract. Do not start infrastructure, install validators, deploy, contact
-production, update snapshots, or widen scope solely to satisfy a ritual.
-
-Use the applicable layers:
+Choose the smallest checks that prove the affected guarantee. Start services,
+install validators, deploy, contact production or update snapshots only when
+required and authorized.
 
 - parse or validate edited configuration with the provider's native tool;
 - render configuration, plan, diff, or dry-run before mutation when faithful;
@@ -36,7 +34,5 @@ behavior, artifact publication, or deployment. A health endpoint does not by
 itself prove the product workflow. A deployment rollback does not restore
 deleted data.
 
-If required evidence is unavailable within scope, report the exact unverified
-guarantee. After verified topology changes, update only checked map facts and
-validate every newly referenced runbook path. Preserve `lastVerified` when the
-environment entry was only partially checked.
+Report each unverified guarantee and the missing evidence. Follow the
+[map contract](infrastructure-map.md) after verified topology changes.

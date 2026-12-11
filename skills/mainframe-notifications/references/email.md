@@ -16,18 +16,15 @@ fail closed. Verify hostname/certificate, use supported TLS, and never silently
 fall back to plaintext. Do not confuse local relay policy with arbitrary remote
 submission. A local address alone does not prove a disposable test service.
 
-Apply connection, handshake, command and whole-operation deadlines to the actual
-socket. Returning from a context wrapper while a goroutine continues SMTP is not
-cancellation and can produce late sends or duplicates. Close the transport on
-cancellation and classify the last known protocol stage.
+Apply connection, handshake, command and whole-operation deadlines to the socket.
+Close it on cancellation and classify the last known protocol stage. A background
+send can outlive a caller timeout and cause late or duplicate delivery.
 
 ## Acceptance and retry
 
-Track RCPT results per recipient and DATA completion. RCPT acceptance alone does
-not mean the message was sent. If the transaction aborts before DATA, earlier
-accepted RCPTs have not received that message. If policy allows proceeding with
-some recipients, retain their individual outcomes and retry only appropriate
-failed recipients; do not resend successful recipients indiscriminately.
+Track RCPT results per recipient and DATA completion. Aborting before DATA
+sends nothing, even to accepted RCPTs. If policy permits partial delivery,
+retain individual outcomes and retry only eligible failures.
 
 A final positive response after DATA means the server accepted responsibility,
 not inbox delivery. Failure of QUIT **after that response** must not turn the

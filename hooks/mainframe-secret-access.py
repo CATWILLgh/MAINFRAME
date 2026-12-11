@@ -117,9 +117,9 @@ def decision_reason(command: str) -> str | None:
 
     if len(tokens) == 3 and tokens[1] == "get" and tokens[2]:
         return (
-            "A standalone `mainframe-secret get NAME` would print a credential into the "
-            "agent context. Use `mainframe-secret copy NAME` for the recipient's clipboard "
-            "or `mainframe-secret run NAME -- COMMAND` for process-scoped delivery."
+            "Standalone `mainframe-secret get NAME` exposes the credential to the agent. "
+            "Use `mainframe-secret copy NAME` for the recipient’s clipboard or "
+            "`mainframe-secret run NAME -- COMMAND` for one process."
         )
 
     if len(tokens) >= 4 and tokens[1] == "set" and tokens[2]:
@@ -129,9 +129,9 @@ def decision_reason(command: str) -> str | None:
         if len(tokens) == 4 and tokens[3] in SAFE_SET_MODES:
             return None
         return (
-            "Passing a credential through `mainframe-secret set NAME VALUE` exposes it as "
-            "a command argument. Copy the value and use `mainframe-secret set NAME "
-            "--clipboard`, or use the protected `--prompt` fallback."
+            "`mainframe-secret set NAME VALUE` exposes the value in arguments. "
+            "Use `mainframe-secret set NAME --clipboard` with the copied value "
+            "or fall back to protected `--prompt`."
         )
 
     return None

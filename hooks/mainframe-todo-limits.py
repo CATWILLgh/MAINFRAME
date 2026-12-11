@@ -59,7 +59,7 @@ def _section(text, title):
 
 def _note_problem(text):
     if len(text) > 5000:
-        return 'note exceeds 5000 characters; consolidate its content without losing requirements'
+        return 'note exceeds 5000 characters. Shorten it without losing requirements'
     if not re.search(r'(?m)^# \S[^\n]*$', text):
         return 'note needs a self-contained title'
     if any(not _section(text, name) for name in SECTIONS):
@@ -114,7 +114,7 @@ def _check(root, path, relative, before, after, overlay):
         if note is None and note_path not in overlay:
             continue
         if not note:
-            return locus + ': linked note is missing or unreadable; write the note before its index entry'
+            return locus + ': linked note missing or unreadable. Write it before its index entry'
         problem = _note_problem(note)
         if problem:
             return locus + ': linked ' + problem
@@ -157,7 +157,7 @@ def check_edit(workspace, path, old, new, replace_all=False, *, blank_characters
             if size > MAX_BYTES:
                 return None
         elif len(before) + count * (len(new) - len(old)) > 5000:
-            return f'{relative}: note exceeds 5000 characters; consolidate its content without losing requirements'
+            return f'{relative}: note exceeds 5000 characters. Shorten it without losing requirements'
         after = before.replace(old, new, -1 if replace_all else 1)
     else:
         # A verified native empty-old form writes the whole blank or absent file.

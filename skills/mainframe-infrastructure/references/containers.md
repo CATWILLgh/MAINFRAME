@@ -1,8 +1,8 @@
 # Containers
 
-Identify the actual runtime and version before acting. Docker Engine, Docker
-Compose, Podman, Apple Container, and platform-managed runtimes are not
-interchangeable merely because they run OCI images.
+Identify the runtime and version. OCI images can run under Docker Engine,
+Compose, Podman, Apple Container and managed platforms with different lifecycle
+commands. Check the installed runtime's primary documentation.
 
 Inspect the project Dockerfile or Containerfile, ignore rules, Compose or stack
 files, build context, image source, runtime user, mounts, networks, ports,
@@ -31,6 +31,3 @@ For failures, inspect runtime state, health, logs, events, dependencies, and
 resource pressure before cycling or rebuilding. Test the concrete hypothesis
 and target only the resolved project instance; do not use broad process-kill or
 system-wide prune commands.
-
-Use the installed runtime's primary documentation because commands and
-lifecycle behavior are versioned.

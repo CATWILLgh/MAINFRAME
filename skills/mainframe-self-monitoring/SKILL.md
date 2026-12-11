@@ -5,19 +5,16 @@ description: Build or repair an application's System/Diagnostics console for hea
 
 # Embedded system diagnostics
 
-Build a useful operator view in the receiving application's stack and design
-system. Start with observation; add container mutations and data browsing only
-where the requested product needs them and their separate permissions are defined.
-Do not automatically install Docker access, database explorers, a metrics platform
-or a different frontend/backend framework. This method is not a replacement for
-external monitoring: a failed application cannot reliably report its own outage.
+Build the operator view in the application's stack and design system. Reuse
+existing checks, telemetry, identities, clients and authorization. Resolve
+environment, deployment, tenant and resource ownership and each operator's
+information needs. A failed app may lose its own diagnostics. Keep external
+monitoring independent.
 
-Inspect existing health checks, telemetry, identities, tenants, resource ownership,
-deployment and operator workflows. Establish the exact target environment and
-which users may see each class of information. Reuse current instrumentation,
-clients and authorization. Development authority does not grant permission to
-restart production resources, delete images, browse unrelated data or expose a
-privileged daemon socket.
+Start with observation. Require a product need and separate permissions for
+container actions, privileged sockets or data previews. Development authority
+alone excludes production restarts, image deletion and unrelated data access.
+Do not install Docker, a metrics platform or a new framework by default.
 
 ## Read for the current decision
 
@@ -36,22 +33,18 @@ or changes, `mainframe-k3s` for Kubernetes operations and `mainframe-clickhouse`
 for that database's query safety. Use `mainframe-notifications` only if this work
 also requires event-driven outbound alerts.
 
-## Complete the slice
+## Prove what operators can observe and control
 
-Define a small typed server contract for each enabled capability: authorized
-resource identity, observation time, freshness, status, optional value/unit and
-safe error. Enforce authorization and resource scope server-side for every
-request, including direct IDs and background jobs. UI visibility is not a guard.
-Separate metadata, logs/data and mutations; an authenticated account is not
-sufficient permission for host-wide information.
+Define typed server responses with authorized resource identity, observation
+time, freshness, status, optional value/unit and safe error. Check server-side
+scope for every request, direct ID and job. Separate metadata, logs, data and
+mutations. Authentication alone cannot grant host-wide access.
 
-Implement bounded collectors and safe projections, then the native page and its
-loading, unavailable, stale, forbidden and partial-failure states. Keep unknown
-measurements unknown. Prevent the page's polling from amplifying an outage.
-Use operator actions that name the target/environment and report observed outcomes.
+Bound collection and polling. Show loading, unavailable, stale, forbidden
+and partial states. Keep missing samples unknown. Name action targets and
+environments and report observed outcomes.
 
-Verify hostile resource IDs, sensitive fields, unavailable dependencies, collection
-limits and action races. Render and exercise the actual application with synthetic
-data; distinguish mocked checks, authorized live reads and actual mutation proof.
-Report missing acceptance explicitly. Do not copy example source or claims of
-production readiness without adapting and validating their contracts.
+Exercise the page with synthetic data, hostile IDs, sensitive fields,
+unavailable dependencies, collection limits and action races. Distinguish mock
+results, authorized live reads, observed mutations and gaps. Route one-off
+restarts, Dockerfile optimization and standalone monitoring to operations.

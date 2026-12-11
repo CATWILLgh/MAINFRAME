@@ -1,13 +1,9 @@
 # Credentials index
 
-This is the centralized local credential catalog for MAINFRAME. The working
-copy is `shared/credentials/credentials-index.md` and must remain ignored by
-Git.
-
-This file contains service metadata and credential references only. Never put
-passwords, tokens, private keys, cookies, recovery codes, or other secret values
-here. Actual values live outside the repository and are delivered through the
-`mainframe-secret` command or a native credential mechanism.
+Keep the local catalog `shared/credentials/credentials-index.md` ignored by Git.
+Store only service metadata and credential references here. Keep all values
+(passwords, tokens, private keys, cookies, recovery codes) outside the repository.
+Use `mainframe-secret` or native authentication for delivery.
 
 Credential names used with `mainframe-secret` must match `[A-Z_][A-Z0-9_]*`.
 

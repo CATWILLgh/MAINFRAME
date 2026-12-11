@@ -1,6 +1,6 @@
 # Settings and API boundary
 
-Adapt routes and persistence to the app; these are contracts, not mandated paths.
+Use the app's routing and storage conventions.
 
 | Operation | Required behavior |
 | --- | --- |
@@ -56,6 +56,7 @@ Discovery success proves neither credentials nor usable login. Do not enable
 service accounts just to test SSO. Client-credentials success, where separately
 configured, proves only that grant. An `invalid_grant` from an intentionally bad
 authorization code is not sufficient proof of valid client authentication.
-When a safe credential check is unavailable, say not-tested and complete an
-actual authorization-code login in the designated test environment. Expose
-sanitized error categories rather than raw provider payloads.
+When a safe credential check is unavailable, mark it not-tested. Complete an
+actual authorization-code login in the designated test environment when
+authorized. Otherwise identify that gap. Return sanitized error categories
+and withhold raw provider payloads.

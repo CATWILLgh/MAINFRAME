@@ -7,7 +7,9 @@
 - Treat middleware, proxy redirects, hidden controls, and action identifiers as coarse gates rather than sole authorization for a privileged operation.
 - Derive caching, revalidation, and invalidation from the required freshness and mutation contract. Verify the exact APIs and defaults against the installed major.
 - Select Node or edge runtime from dependency compatibility and required behavior. Do not move database or Node-native code to edge by assumption.
-- Keep small client changes required by a server contract in scope when appropriate; route substantial client-only UI and browser interaction to frontend work.
-- When testing asynchronous Server Components or complete server-rendered journeys, verify what the installed tools can faithfully observe and use a browser boundary when lower-level tools cannot represent the behavior.
+- Include authorized client changes required by the server contract.
+  Use `mainframe-frontend` for React UI and browser interaction.
+- Check what installed tools can observe for async Server Components and
+  server-rendered journeys. Use a [browser](testing.md) where needed.
 
-Current owning references: [Next.js data security](https://nextjs.org/docs/app/guides/data-security), [Next.js authentication](https://nextjs.org/docs/app/guides/authentication), and [Next.js testing](https://nextjs.org/docs/app/guides/testing).
+See [Next.js data security](https://nextjs.org/docs/app/guides/data-security), [Next.js authentication](https://nextjs.org/docs/app/guides/authentication), and [Next.js testing](https://nextjs.org/docs/app/guides/testing).

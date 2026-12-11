@@ -3,12 +3,12 @@ import { createModelSelection, requestedSelection } from './model-selection.js';
 import { readBeforeAdmission } from './lifecycle-reads.js';
 
 const fail = (code, message) => { throw new CollaborationError(code, message); };
-const UNKNOWN = 'The native operation may have committed. Inspect collaboration action list_sessions before deciding what to do; never automatically retry creation.';
+const UNKNOWN = 'Creation uncertain. Inspect collaboration action list_sessions and never automatically retry creation.';
 const ARCHIVE_NOTE = 'No stop request is sent. Native snapshot is not an atomic lock; a racing turn/input can be blocked or consumed before commitment. Already-archived targets skip the native inactivity check.';
 const ACTIVITY_KINDS = new Set(['turn', 'job', 'subagent', 'schedule']);
 const busyArchive = (sessionId, activityKinds) => ({ action: 'archive', outcome: 'busy', sessionId,
   activityKinds: [...new Set(activityKinds)],
-  note: 'This operation did not archive the session or request stopping. Finish active work explicitly before retrying.' });
+  note: 'No archive or stop requested. Finish active work explicitly before retrying.' });
 
 // Mutations are native-owned and cannot be cancelled once entered. Track the
 // actual promise through disposal instead of abandoning it on tool cancellation.
@@ -163,7 +163,7 @@ export function createLifecycleManagement(ctx, { normalizeTitle } = {}) {
         return { action, outcome: 'selected', sessionId, selection, appliedFrom: 'next-unprepared-step', defaultChanged: false };
       } catch {
         return { action, outcome: 'unknown', sessionId,
-          warning: 'Selection may have committed. Use get_model before deciding whether to retry; no global default was changed.' };
+          warning: 'Selection uncertain. Check get_model before retrying. Global defaults unchanged.' };
       }
     }
     if (action === 'archive') {

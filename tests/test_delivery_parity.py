@@ -33,16 +33,22 @@ class DeliveryParityTests(unittest.TestCase):
                     self.assertEqual(target, adapter.skills / "mainframe-testing/references/performance.md")
                     self.assertEqual(artifacts[target][2], "skills.mainframe-testing")
 
-    def test_codex_review_commands_are_explicit_and_accept_caller_prose(self):
+    def test_all_codex_commands_are_explicit_with_their_own_argument_policy(self):
         source = inventory(ROOT)
         with tempfile.TemporaryDirectory(prefix="mainframe-command-prose-") as directory:
             adapter = Codex(ROOT, Path(directory))
             artifacts = adapter.command_artifacts(source)
-            for name in ("mainframe-review-branch", "mainframe-review-incoming"):
+            for name in source["components"]["commands"]:
                 with self.subTest(name=name):
                     root = adapter.skills / name
                     skill = artifacts[root / "SKILL.md"][0].decode()
-                    self.assertIn("accepts the caller's prose as arguments", skill.split("---", 2)[1])
+                    header = skill.split("---", 2)[1]
+                    if name in {"todo", "mainframe-review-branch", "mainframe-review-incoming"}:
+                        self.assertIn("accepts the caller's prose as arguments", header)
+                        self.assertNotIn("takes no arguments", header)
+                    else:
+                        self.assertIn("takes no arguments", header)
+                        self.assertNotIn("accepts the caller's prose as arguments", header)
                     self.assertEqual(artifacts[root / "agents/openai.yaml"][0],
                                      b"policy:\n  allow_implicit_invocation: false\n")
 
@@ -70,23 +76,27 @@ class DeliveryParityTests(unittest.TestCase):
                 for category in ("agents", "commands"):
                     for name, row in source["components"][category].items():
                         with self.subTest(adapter=kind.__name__, component=name):
-                            copies = [data for _, (data, _, component, _) in artifacts.items()
-                                      if component == category + "." + name]
+                            copies = [data for path, (data, _, component, _) in artifacts.items()
+                                      if component == category + "." + name and path.suffix in {".md", ".toml"}]
                             self.assertTrue(copies, name)
                             text = (ROOT / row["source"]).read_text()
                             if category == "agents":
                                 method = re.search(r"^Required method: \[([^]]+)\]", text, re.M).group(1)
                                 text = text[text.index("## Role"):]
                                 if kind is Codex:
-                                    copies = [tomllib.loads(data.decode())["developer_instructions"].encode()
-                                              for data in copies]
+                                    raw_role, = copies
+                                    role = tomllib.loads(raw_role.decode())
+                                    self.assertTrue({"model", "model_reasoning_effort"}.isdisjoint(role))
+                                    copies = [role["developer_instructions"].encode()]
+                                else:
+                                    role, = copies
+                                    self.assertNotRegex(role.decode().split("---", 2)[1],
+                                                        r"(?m)^(?:model|thoughtLevel):")
                                 self.assertTrue(any(method in data.decode() for data in copies))
                             else:
                                 text = re.sub(r"<!-- MAINFRAME OPTIONAL BLOCK: native-primary-memory.*?<!-- END MAINFRAME OPTIONAL BLOCK: native-primary-memory -->\n?", "", text, flags=re.S)
                                 if kind is Codex:
                                     text = text.replace("](../skills/", "](../")
-                            # Metadata/indentation may change, but each canonical body paragraph stays.
-                            joined = [normalized(data.decode()) for data in copies]
-                            for paragraph in re.split(r"\n\s*\n", text.strip()):
-                                self.assertTrue(any(normalized(paragraph) in value for value in joined),
-                                                paragraph[:100])
+                            # Check every representation, including ZCode automation skills.
+                            for data in copies:
+                                self.assertTrue(normalized(text) in normalized(data.decode()), name)

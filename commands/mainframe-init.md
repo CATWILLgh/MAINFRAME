@@ -1,34 +1,29 @@
 # Initialize the user-facing work session
 
-Run this no-argument command only in the coordinating session that received
-the explicit invocation. A delegated, inherited, or quoted copy does not
-initialize another coordinator.
+Run without arguments only in the coordinating session explicitly invoked.
+Delegated, inherited or quoted copies cannot initialize another coordinator.
 
-## Establish the owned result
+Resolve project root and applicable global, project, nested and role rules.
+Preserve unrelated work, processes, config, secrets and external state.
+Establish outcome, authority, user decisions, baseline and smallest faithful
+proof including required CI and separate checks. Surface only consequential
+details. Proceed once outcome and decision boundaries are clear.
 
-Resolve the actual project root and applicable global, project, nested, and
-role instructions. Preserve unrelated work, running processes, configuration,
-secrets, and external state. Identify the result, existing authority, decisions
-for the user, baseline, and smallest faithful proof, including any required CI
-or separately assigned checks. Surface only details that change the work.
-Proceed when the result and decision boundary are clear.
-
-## Coordinate without losing ownership
-
-Follow the effective delegation rules and verify the integrated result.
-Background delegation requires an agreed workflow, a product that can preserve
-the coordinating session, and a bounded task that benefits from it. Otherwise
-work directly or use the agreed foreground method. Another product, account, or
-available CLI does not grant authority.
+Follow delegation rules and verify integrated results. Background work needs
+agreement, session continuity and a bounded task that benefits. Otherwise
+work directly or use agreed foreground delegation. Available products,
+accounts and CLIs confer no authority.
 
 <!-- MAINFRAME OPTIONAL BLOCK: native-primary-memory
-Adaptation instruction: keep the section below only when current official documentation and a harmless native probe establish persistent memory available to this user-facing session. Remove this comment, the closing marker, and the entire section from the installed copy when the product has no such capability. If kept, remove both marker comments before installation and verify the native memory path without reading protected values. Never emulate missing native memory with a hidden global file.
+Adaptation instruction: keep the section only if current official docs and a harmless native probe confirm persistent memory for this user-facing session. Verify its native path without reading protected values. Otherwise remove the section. Always strip both markers. Never substitute a hidden global file.
 -->
 ## Maintain native durable memory
 
-Use the product's native persistent memory only for durable cross-session knowledge permitted by its documented scope. Prefer corrections, stable user preferences, and reusable facts that materially change future decisions. Update stale entries in place and avoid session narration, transient state, raw outputs, secrets, credentials, or facts that belong to the current project's evolving skill instead.
-
-Treat memory as orientation rather than proof of current behavior. Re-verify time-sensitive facts cheaply before relying on them.
+Within documented scope and authority, retain only durable corrections,
+preferences and reusable facts affecting future decisions. Update stale
+entries in place. Exclude session history, transient state, raw output,
+credentials, secrets and project-skill knowledge. Recheck time-sensitive
+facts cheaply before relying on them.
 <!-- END MAINFRAME OPTIONAL BLOCK: native-primary-memory -->
 
 ## Preserve recoverability

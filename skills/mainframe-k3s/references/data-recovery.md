@@ -19,9 +19,10 @@ Apply the shared [backup lifecycle](../../mainframe-infrastructure/references/da
 to additional snapshots and temporary recovery copies.
 
 Identify SQLite, embedded etcd or external datastore first. Back up the server
-token associated with the database backup: it decrypts bootstrap data. Preserve
-relevant configuration securely. Use the datastore's proper consistent backup
-method: embedded-etcd snapshots, external DB tooling, or a consistent copy of the
+token that decrypts the backup's bootstrap data. Rotation cannot replace that
+historical token. See [token rotation](https://docs.k3s.io/cli/token).
+Preserve relevant configuration securely. Use a consistent backup method,
+such as embedded-etcd snapshots, external DB tooling, or a consistent copy of the
 SQLite DB directory. Coordinate live-copy consistency instead of assuming a
 random directory copy is recoverable.
 Source: [backup types and token](https://docs.k3s.io/datastore/backup-restore).
@@ -43,18 +44,12 @@ it during routine diagnosis. Resolve restore-version compatibility from current
 docs; do not claim every restore requires an identical binary version.
 Source: [snapshot and restore procedure](https://docs.k3s.io/cli/etcd-snapshot).
 
-Before starting workloads from restored cluster state, reconcile its recovery
-point with persistent volumes and external databases. Older objects can resume
-controllers, jobs or writers against newer external state. Establish which
-writers must stay fenced until application consistency is checked; a restored
-API is not permission to replay external effects. Establish the external-effect
-barrier before restored controllers can run: suspending a CronJob after API
-startup can race, and suspension does not stop its already-started Jobs.
+Before restored controllers can run, fence writers and external effects.
+Suspending a CronJob after startup can race and leaves existing Jobs running.
+Reconcile restored cluster state with volumes and external databases before
+allowing workloads to resume against newer data. Verify application consistency
+and authority before replaying any effects.
 Source: [CronJob suspension](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/).
-
-A rotated token does not
-replace the snapshot's historical token.
-Source: [token rotation](https://docs.k3s.io/cli/token).
 
 ## Prove recovery
 

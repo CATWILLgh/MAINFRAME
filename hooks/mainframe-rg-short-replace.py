@@ -182,7 +182,6 @@ def advisory_message(command: str) -> str | None:
     if not short_replace_options(command):
         return None
     return (
-        "ripgrep option check: short `-r` replaces matched output; recursion is "
-        "already the default. Use explicit `--replace=...` when replacement is "
-        "intended, otherwise remove `r`. The command was not blocked."
+        "ripgrep option check: `-r` replaces matched output and recursion is already the default. "
+        "Use `--replace=...` for replacement or remove `r`. The command was not blocked."
     )

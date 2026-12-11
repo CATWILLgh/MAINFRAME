@@ -2,8 +2,7 @@
 
 Identify the exact engine, version, environment, database resource, storage,
 network consumers, backup configuration, and generated internal endpoint.
-Engine lifecycle and required credential fields differ; retrieve the current
-schema instead of copying another engine's payload.
+Check the engine-specific lifecycle and credential fields in the current schema.
 
 For creation or configuration, pass registered values directly through the
 approved secret-delivery mechanism. Never put passwords, connection strings

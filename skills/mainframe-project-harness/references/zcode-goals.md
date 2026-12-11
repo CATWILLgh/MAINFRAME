@@ -1,14 +1,12 @@
 # When a blocked ZCode Desktop goal keeps running
 
-Use this route in the primary Desktop session when every remaining action
-depends on an external change. Finish independent work first. A repairable
-failed check, a running job you agreed to monitor, or a newly available input
-gives the goal a next action.
+Use this route in the primary Desktop session when an unchanged external
+blocker prevents all remaining work. First finish independent work, fix
+repairable failures, use new inputs and follow jobs you agreed to monitor.
 
-Before any interruption, tell the caller what is complete, which condition
-is unmet, what you checked, and what would allow resumption.
-Preserve existing progress within the task's write authority.
-Keep the required verification outstanding.
+Before interruption, report progress, checks, the unmet condition and what
+allows resumption. Save progress within write authority. Leave required
+verification pending.
 
 **Pause on the goal card** preserves the goal for the caller. Resume on the
 same card or with `/goal resume` after the prerequisite changes. A textual
@@ -39,8 +37,7 @@ Input can arrive between the summary and the stop. The execution check does
 not compare the goal ID or queue revision, and the summary does not establish
 an empty queue. An accepted stop can hold queued input, and cancellation
 can prevent the agent from receiving its own receipt.
-Even an `applied` receipt alone cannot prove the goal status was saved.
-Use the card's paused state as confirmation. On resume, recheck the
-prerequisite and pick up the remaining work.
+Confirm the card shows paused. An `applied` receipt alone cannot prove it.
+On resume, recheck the prerequisite and pick up the remaining work.
 
 [ZCode Desktop goal controls](https://zcode.z.ai/en/docs/goal)

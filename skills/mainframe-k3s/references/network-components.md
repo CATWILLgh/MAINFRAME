@@ -14,9 +14,8 @@ cluster networks. With the selected backend, permit only required peers:
 | Flannel WireGuard | UDP 51820; 51821 for IPv6, between nodes |
 | Kubelet metrics/API | TCP 10250 between appropriate cluster nodes |
 
-These are not a universal firewall recipe. Custom CNI, registry mirrors,
-application ingress and optional components have their own needs. Check live
-interfaces and the release-specific requirements.
+Adjust for live interfaces, release requirements, custom CNI, registry
+mirrors, ingress and optional components.
 Sources: [requirements](https://docs.k3s.io/installation/requirements),
 [network options](https://docs.k3s.io/networking/basic-network-options).
 

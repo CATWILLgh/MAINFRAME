@@ -5,17 +5,13 @@ description: K3s cluster design, install, troubleshooting, security, upgrade, or
 
 # Operate K3s with evidence
 
-Establish the requested result, exact cluster and environment, current K3s
-versions, datastore, node roles, and relevant workload before choosing an
-operation. Reuse verified project context and caller authority. A local
-kubeconfig, loopback address, SSH tunnel, or local CLI does not establish a local
-or disposable cluster. Verify the API endpoint and node/host identities without
-printing credentials. If a missing fact changes the safe decision, resolve it
-rather than assuming a default installation.
+Resolve the intended outcome, environment, cluster, versions, datastore, node
+roles and affected workload. Verify the API endpoint and node identities without
+printing credentials. Local CLI, kubeconfig, loopback and SSH tunnels can target
+shared clusters. Resolve material gaps before acting.
 
-Use `mainframe-infrastructure` for broader infrastructure coordination and its
-project map; keep K3s-specific decisions here. Use `mainframe-secrets` when
-credentials are required. This skill does not grant cluster write authority.
+Use `mainframe-infrastructure` for the project map and cross-service work,
+`mainframe-secrets` for credentials. Reuse verified authority for the target.
 
 ## Load the relevant method
 
@@ -28,10 +24,8 @@ credentials are required. This skill does not grant cluster write authority.
 | Upgrade, drain, capacity or incident investigation | [Operations](references/operations.md) |
 | A flag, version gate, compatibility decision or missing detail | [Official source map](references/sources.md), then the applicable live documentation |
 
-Load only references needed by the current decision. Check version-sensitive
-syntax against the installed binary's help and official documentation for that
-release. Do not treat a documentation example, latest channel, or remembered
-component version as the target's actual configuration.
+Verify flags and compatibility against the installed binary and matching release
+docs. Inspect actual configuration before applying examples or channel defaults.
 
 ## Make the result reviewable
 
@@ -41,14 +35,11 @@ risk. For a change, identify its configuration owner, exact targets, expected
 impact, recovery path and bounded verification. Preserve unrelated settings and
 existing GitOps or configuration-management ownership.
 
-Do the authorized operation and relevant verification. Stop only the action
-whose target, authority, or necessary recovery boundary is missing; continue
-useful independent work. Do not use uninstall, killall, cluster reset, forced
-eviction, or data-directory deletion as generic troubleshooting.
+Withhold actions missing target identity, permission or necessary recovery.
+Continue authorized work. Never use uninstall, killall, cluster reset, forced
+eviction or data-directory deletion for routine troubleshooting.
 
-Prove the requested outcome at the right level: API readiness, node health,
-DNS/network reachability, ingress and application behavior, and persistent data
-are different observations. Choose only the checks relevant to the change.
-Report observed evidence, remaining uncertainty and the exact next action when
-blocked. A snapshot listing or Ready node alone does not prove recoverability or
-application availability.
+Verify the affected path across API, nodes, DNS, networking, ingress, application
+and persistent data as relevant. A snapshot listing cannot prove recovery, and
+node readiness cannot establish application availability. Report observations,
+gaps and the exact next action for any blocker.

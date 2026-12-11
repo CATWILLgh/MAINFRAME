@@ -346,7 +346,7 @@ def read_targets(command: str, cwd: str | None) -> list[str]:
 MAX_OPERATION_DEPTH = 6
 _HELP_VERSION = {"--help", "-h", "--version", "-V"}
 _BACKUP_NOTE = (
-    "Reuse an adequate recovery point. For a needed, authorized backup, set a protected "
+    "Reuse adequate recovery points. For necessary authorized backups specify protected "
     "destination, restore check, retention and cleanup owner."
 )
 OPERATION_ADVISORIES = {
@@ -354,18 +354,18 @@ OPERATION_ADVISORIES = {
     "k3s-backup": ("backup", "mainframe-k3s", _BACKUP_NOTE),
     "argo-release": (
         "rollout", "mainframe-argocd",
-        "Check old/new compatibility and serving endpoint overlap. Probe a real user route "
-        "before, during and after the rollout. Account for any necessary maintenance window.",
+        "Check version compatibility and serving overlap. Probe a real user route "
+        "before, during and after rollout. Allow for required maintenance.",
     ),
     "scale-to-zero": (
         "rollout", "mainframe-infrastructure",
-        "Scaling to zero can remove all serving endpoints. Confirm the maintenance impact "
+        "Scaling to zero can remove all endpoints. Check maintenance impact "
         "and recovery path. Probe a real user route across the change.",
     ),
     "openspec-apply": (
         "openspec-apply", "mainframe-openspec",
         "Check evidence for the agreed outcome. Raise material risks before implementation. "
-        "Confirm scope for new live accounts or external effects.",
+        "Check authority for new live accounts or external effects.",
     ),
 }
 _BACKUP_ROUTES = {"postgres-backup", "k3s-backup"}

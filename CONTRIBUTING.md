@@ -58,10 +58,14 @@ commands, and product-specific representation in the maintained adapter.
   for duplication and conflict. Preserve instructions required by supported
   lighter models; do not optimize the repository for one model by name.
 
-These rules follow OpenAI's current guidance for
-[skills and prompts](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra).
-Apply them when changing agent-facing content; do not add the article or this
-maintainer guidance to the installed runtime payload.
+Use transferable guidance from OpenAI's [prompting best practices](https://developers.openai.com/api/docs/guides/latest-model#prompting-best-practices)
+and [skills article](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra).
+Keep sources, model settings and evaluation prompts out of installed guidance.
+For a cross-cutting revision, trace the inventory through native descriptions,
+hooks, tool schemas, injected messages and generated project instructions.
+Remove redundancy by decision, compare the same cases, and check for conflicts
+in the combined context. Preserve standalone limits where a recipient can
+receive a role, command or warning without its usual surrounding instructions.
 
 ## Maintained installation code
 
@@ -269,6 +273,13 @@ repository and base any reusable case on synthetic data.
 | A recovery plan introduces a recurring backup despite an adequate existing point. Argo reports the release healthy. | Reuse verified recovery and bound any new copy's lifetime. Measure user-route availability through the handoff before claiming continuity. |
 | User asks for status during monitoring or corrects one requirement in a multi-part task. | Answer with observed status. Continue remaining authorized work and carry the other requirements through handoff. |
 | An expensive check is already green, or a test can run away in its failure path. | Reuse relevant evidence. When new proof is needed, run the smallest faithful check in a verified resource boundary. |
+
+Use [skill selection cases](tests/probes/skill-invocation.md) for routing and
+[test cases for instruction changes](tests/probes/instruction-decisions.md)
+for conflicting layers. Run adapter parity locally with
+`PYTHONPATH=tests python3 -B -m unittest test_delivery_parity test_payload_boundary`.
+CI discovers these tests under `tests/`. They check packaged bodies, resource
+ownership and invocation policy. Observe decisions separately.
 
 To compare instructions, keep the model, reasoning effort, harness,
 permissions and fixtures fixed. Compare tool actions and observed outcomes

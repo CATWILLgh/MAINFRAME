@@ -338,9 +338,9 @@ def main() -> int:
         "manifest_errors": manifest_errors,
         "limitations": sorted(set(limitations)),
         "evidence_limits": [
-            "declared dependencies are not installed-version or active-use proof",
-            "dependency versions, URLs, requirement lines, and script bodies are intentionally omitted",
-            "filenames and tool tables do not prove the served entrypoint or effective configuration",
+            "verify installed versions and active imports separately",
+            "dependency versions, URLs, requirement lines, and script bodies omitted",
+            "verify the served entrypoint and effective configuration separately",
             "application code was not imported or executed",
             "environment variables, secrets, network resources, and runtime services were not inspected",
         ],
