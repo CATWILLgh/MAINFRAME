@@ -24,19 +24,22 @@ Source: [safe drain](https://kubernetes.io/docs/tasks/administer-cluster/safely-
 
 Select a bounded read for the symptom. Pass verified context and namespace
 explicitly. Preserve the global kubectl context. Limit and redact output before
-inspection, especially events.
+inspection. Run the relevant [kubectl get](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/)
+example only when these fields are safe to display and diagnostics are
+filtered. Preserve command failures through output filters.
 
-```sh
-kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" get nodes -o wide
-kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" -n "$K3S_NAMESPACE" get pods -o wide
-kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" -n "$K3S_NAMESPACE" get events --sort-by=.metadata.creationTimestamp
+```bash
+set -eo pipefail
+kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" get nodes -o custom-columns=NAME:.metadata.name,UNSCHEDULABLE:.spec.unschedulable | sed -n '1,21p'
+kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" -n "$K3S_NAMESPACE" get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.phase | sed -n '1,21p'
+kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" -n "$K3S_NAMESPACE" get events --sort-by=.metadata.creationTimestamp -o custom-columns=TIME:.metadata.creationTimestamp,TYPE:.type,KIND:.involvedObject.kind | tail -n 20
 ```
 
 Define context/namespace from verified target metadata and a finite timeout
 from the task's observation budget (a duration such as `10s`); these contain no secrets.
-Use timeouts and bounded output where supported. Events, pod descriptions and
-logs can contain sensitive application values: inspect only needed fields and
-redact before sharing. Do not dump Secrets, raw kubeconfigs or service env files.
+Output limits do not bound API work or prove completeness. Scope large reads
+at the server. Filter errors, event details, descriptions and logs before
+display. Never dump Secrets, raw kubeconfigs or service env files.
 
 | Symptom | Next evidence |
 | --- | --- |

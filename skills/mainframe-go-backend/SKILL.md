@@ -1,6 +1,6 @@
 ---
 name: mainframe-go-backend
-description: Design, change, debug, or review Go APIs, services and workers, including locks, concurrency, retries, migrations and tests.
+description: Design, change, debug, or review Go APIs, services and workers, including transactions, locks, concurrency, retries, migrations and tests.
 ---
 
 # Go backend engineering

@@ -1,6 +1,6 @@
 ---
 name: mainframe-secrets
-description: Resolve credentials, deliver secrets to processes or manage entries through the MAINFRAME index and helper.
+description: Resolve credential names, deliver secrets to processes or manage entries through the MAINFRAME index and helper.
 ---
 
 # Credential handling

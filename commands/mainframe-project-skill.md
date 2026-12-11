@@ -16,8 +16,8 @@ discovery, metadata, precedence, reload or validation.
 Preserve tracked, ignored and split ownership. Edit canonical sources. Keep
 focused skills distinct. Use instructions, tracked files, ignore rules and
 native roots to establish policy for new skills and instructions. If Git
-sharing remains undecided, resolve that choice before changing ignore rules,
-instructions or ownership. Never guess or change global config.
+sharing remains undecided, ask before creating the skill or instruction or
+changing ignore rules. Continue independent work in scope. Never guess or change global config.
 
 Keep compatible IDs. For new skills use a stable native identifier based on
 project identity, normally `<project-id>-engineering`.

@@ -43,9 +43,9 @@ are insufficient evidence on their own.
 
 Leave code, tests, fixtures, snapshots, configuration and verification maps
 unchanged. Run existing focused checks only for needed evidence, inspecting
-unknown commands, side effects, environment and fixtures first. No fix modes
-or installations during audit. Services, deployed targets and costly or broad
-checks need assigned authority and a prepared environment. Preserve failures
+unknown commands, side effects, environment and fixtures first. Installation,
+services, deployed targets and costly or broad checks need specific authority
+and a prepared environment. Keep fix modes outside read-only audits. Preserve failures
 and use the authorized issue route for out-of-scope findings, otherwise return
 them to the caller.
 

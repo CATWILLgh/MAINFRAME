@@ -29,4 +29,5 @@ within the configured grace period.
 
 For SSE, WebSockets, or notifications, authenticate subscriptions, scope data,
 bound fan-out, handle slow consumers, and design reconnect/replay behavior.
-Verify delivery across instances and recheck durable state on notification.
+For delivery across processes, test beyond local broadcast. When
+notifications signal durable changes, recheck the underlying state.

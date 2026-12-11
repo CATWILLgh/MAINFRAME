@@ -1,8 +1,8 @@
 # Self-hosted lifecycle
 
-Sources checked **2026-10-29**. Verify requirements, hard stops, storage and
-helper behavior against the selected tag and linked docs before proposing
-commands.
+Sources checked **2026-10-29**. Use these commands only for the Compose
+distribution. Check requirements, hard stops, storage and helpers against
+its selected tag and docs. Follow the actual deployment owner elsewhere.
 
 ## Install and size
 

@@ -1,7 +1,8 @@
 # Self-hosted operations
 
-Reviewed 2026-10-29. Match settings and services to the target tag, images,
-Compose profiles and overrides. Upstream docs and `master` can diverge.
+Reviewed 2026-10-29. Match settings and services to deployed versions,
+images and overrides. Apply Compose and installer steps only to that stack.
+Upstream docs and `master` can diverge.
 Current developer-doc source is
 [`getsentry/sentry-docs/develop-docs`](https://github.com/getsentry/sentry-docs/tree/master/develop-docs);
 the older `getsentry/develop` repository is archived.
@@ -56,10 +57,11 @@ diagnostic assignment does not authorize it.
 
 ## Diagnose before changing state
 
-Use `docker compose ps` and `docker compose config --services` in the existing
-project and environment-file context to resolve enabled components. Prefer
-configured structured logs. Limit service, incident window, timestamps and
-line count. Filter to authorized fields before exposing output. Correlate by
+Resolve enabled components with the deployment's own tooling. For Compose,
+use `docker compose ps` and `docker compose config --services` in the existing
+project and environment-file context. Prefer configured structured logs.
+Limit service, incident window, timestamps and line count. Filter to
+authorized fields before exposing output. Correlate by
 event ID, timestamp, project and data category without credentials or payloads.
 
 `/_health/` is documented to return 200 when up or 500 with problems. This proves

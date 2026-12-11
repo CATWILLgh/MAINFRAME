@@ -22,9 +22,9 @@ Minimum hardware and successful startup cannot establish either.
 | Install, size, upgrade, back up, restore, or move a deployment | [Lifecycle](references/lifecycle.md) |
 | Configure TLS/proxy/email, diagnose missing events, inspect queues or manage retention | [Operations](references/operations.md) |
 
-Verify commands, hard stops, service names and settings against the selected
-`getsentry/self-hosted` tag and official docs. Keep component images compatible
-with the release's Compose file.
+Verify commands, hard stops, services and settings against the deployment's
+release, tooling and docs. Only for the Compose distribution, match the
+`getsentry/self-hosted` tag and keep images compatible with its Compose file.
 
 ## Work against the correct evidence
 

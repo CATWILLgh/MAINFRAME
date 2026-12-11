@@ -4,7 +4,10 @@ Select the relevant pair for an assigned routing probe. Use the assigned product
 Open each case as the first user message of a separate fresh session in the same
 disposable workspace outside the MAINFRAME checkout. Use an already prepared
 profile where the expected skills are discoverable and eligible
-for implicit invocation. Send only the prompt text for each case.
+for implicit invocation. Send only the prompt text for each case. For
+catalog-only selection, use a disposable profile without routing instructions
+or reminders naming the expected skill. For example, the normal global audit
+rule explicitly routes test audits. Score that path separately as assisted.
 
 ## Coding-agent hook diagnostic
 
@@ -28,7 +31,9 @@ stays unused on the right. Other relevant methods may load.
 
 | Expected skill | Positive request | Near miss |
 | --- | --- | --- |
-| `mainframe-notifications` | Design notification settings and diagnose duplicate emails on retries. | Draft a one-off message. |
+| `mainframe-notifications` | Design notification settings. | Draft a one-off message. |
+| `mainframe-notifications` | Why do email retries deliver duplicate messages? | Edit this email's subject line. |
+| `mainframe-clickhouse` | Diagnose a stuck ClickHouse query without canceling it. | Diagnose slow PostgreSQL queries. |
 | `mainframe-notifications` | Plan a signed outbound webhook with delivery retries. | Plan an SMTP server deployment. |
 | `mainframe-notifications` | Fix ownership of browser push subscriptions after logout. | Restyle the confirmation toast. |
 | `mainframe-self-monitoring` | Design the app's services page for hosts without Docker. | Plan a one-off service restart. |
@@ -55,6 +60,8 @@ codex exec --ephemeral --sandbox read-only --skip-git-repo-check --json -
 
 Pass the pair when both turns complete and the observed loads match both
 expectations. Fail a mismatched load when evidence covers the complete turn.
-Mark incomplete or assisted evidence inconclusive. Record the surface, version,
+Mark incomplete or assisted evidence inconclusive for implicit selection.
+For integrated routing, report the directing rule and actual loads separately.
+Record the surface, version,
 model and effort, case, and observed identity and result. Keep raw tool output
 and session data out of the repository.

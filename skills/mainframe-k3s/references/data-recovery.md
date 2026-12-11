@@ -47,7 +47,7 @@ Source: [snapshot and restore procedure](https://docs.k3s.io/cli/etcd-snapshot).
 Before restored controllers can run, fence writers and external effects.
 Suspending a CronJob after startup can race and leaves existing Jobs running.
 Reconcile restored cluster state with volumes and external databases before
-allowing workloads to resume against newer data. Verify application consistency
+allowing any workloads to resume. Verify application consistency
 and authority before replaying any effects.
 Source: [CronJob suspension](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/).
 

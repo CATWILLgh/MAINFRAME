@@ -71,7 +71,7 @@ instruction or skill owner when a decision changes and scope permits.
   `openspec instructions archive --change <id> --json` when supported.
   Resolve unchecked tasks, validation failures and conflicting requirement
   deltas before `openspec archive <id>`. Use non-interactive `--yes` only
-  after those checks because it also accepts incomplete-work warnings.
+  after those checks pass because it also accepts incomplete-work warnings.
   Inspect resulting specs and archive. On failure also inspect the active
   package before retrying.
 

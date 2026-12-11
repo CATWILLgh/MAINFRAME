@@ -1,6 +1,6 @@
 ---
 name: mainframe-project-harness
-description: Audit or repair project agent instructions, skill discovery, hooks, permissions and tool policies. Diagnose repeated goal checks on an unchanged blocker.
+description: Audit or repair project agent configuration, conflicting instructions, skill discovery, hooks, permissions and tool policies. Diagnose repeated goal checks on an unchanged blocker.
 ---
 
 # Maintain the project harness
@@ -68,8 +68,8 @@ material questions of ownership, policy or behavior.
 Use project root instructions for shared invariants, nested instructions for
 subtree exceptions, skills for methods, agents for roles and hooks for
 automatic reactions. Correct generated copies through their canonical source
-and rebuild route. Global rules apply everywhere and require separate explicit
-edit authority.
+and rebuild route. Verify the scope of global rules. Global edits require
+separate explicit authority.
 
 For shell policies, classify execution by parsing command boundaries. A remote-command
 exception applies only after identifying the actual launcher, its exact allowed

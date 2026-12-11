@@ -298,7 +298,7 @@ async function selectionModels(value, hasBuiltInModelDefault) {
   // entries to test selection, normalization and fallback without a live model.
   const [providerId, parentId, defaultId] = hasBuiltInModelDefault
     ? await value('selectionFixture')
-    : ['fixture-provider', 'parent-model', 'default-model'];
+    : ['fixture-parent-provider', 'parent-model', 'default-model'];
   for (const id of [providerId, parentId, defaultId]) assert.match(id, /\S/);
   assert.notEqual(parentId.toLowerCase(), defaultId.toLowerCase());
   return {
@@ -311,7 +311,9 @@ async function verifyChildModelSelection(value, hasBuiltInModelDefault, profileS
   const { parentSelection, builtInDefault } = await selectionModels(value, hasBuiltInModelDefault);
   const defaultLookup = [{ selection: builtInDefault, options: { completeMissingReasoningLevel: true } }];
   const parent = { result: parentSelection, calls: [] };
-  const activeTurn = { providerId: 'fixture-provider', modelId: 'active-turn', options: { reasoningLevel: 'low' } };
+  const activeTurn = { providerId: 'fixture-turn-provider', modelId: 'active-turn', options: { reasoningLevel: 'low' } };
+  // An override that accidentally inherits the parent provider must fail.
+  assert.equal(new Set([parentSelection.providerId, profileSelection.providerId, activeTurn.providerId]).size, 3);
   const resolve = (profileSource, roleName, options = {}) => value(`(async() => {
     const calls=[], input=${JSON.stringify({ parentSelection, profileSource, roleName, ...options })};
     let profile={name:input.roleName,source:"built-in",modelSelection:input.profileSelection};

@@ -29,7 +29,7 @@ Exclude documentation, tests, development skills and local state from payload.
 Read only the matching [Codex](docs/installation/codex-installer.md) or
 [ZCode Desktop](docs/installation/zcode-installer.md) procedure. Use its
 mapping for rendering, ownership, writes and recovery. Resolve semantic
-conflicts and unexpected environments. Avoid manual copying, generic
+conflicts and unexpected environments. Never use manual copying, generic
 adaptation loops, replacement installers and model-based adaptation.
 
 For unsupported products or versions report the exact missing mapping or
@@ -70,11 +70,11 @@ conservatively retain applicable verification. Keep session reports separate.
 
 ## Recovery and final report
 
-Use maintained recovery, disable and removal operations. Follow
+Use only maintained recovery, disable and removal operations. Follow
 [safe retirement](docs/installation/problems/rollback-and-recovery.md#retire-hooks-safely).
 Keep callable inert callbacks and cleanup instructions until old scopes
 unload them. Preserve scoped rollback material until recovery finishes.
-Avoid full-profile archives and logs.
+Do not create full-profile archives or logs.
 
 Report product, surface, delivery verification, missing or unsupported
 components, activation and recovery blockers once. Omit successful file

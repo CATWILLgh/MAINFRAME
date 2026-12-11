@@ -9,8 +9,8 @@ Establish outcome, authority, user decisions, baseline and smallest faithful
 proof including required CI and separate checks. Surface only consequential
 details. Proceed once outcome and decision boundaries are clear.
 
-Follow delegation rules and verify integrated results. Background work needs
-agreement, session continuity and a bounded task that benefits. Otherwise
+Follow delegation rules and verify integrated results. Background delegation
+needs agreement, session continuity and a bounded task that benefits. Otherwise
 work directly or use agreed foreground delegation. Available products,
 accounts and CLIs confer no authority.
 
@@ -22,8 +22,8 @@ Adaptation instruction: keep the section only if current official docs and a har
 Within documented scope and authority, retain only durable corrections,
 preferences and reusable facts affecting future decisions. Update stale
 entries in place. Exclude session history, transient state, raw output,
-credentials, secrets and project-skill knowledge. Recheck time-sensitive
-facts cheaply before relying on them.
+credentials, secrets and project-skill knowledge. Treat memory as context.
+Verify current behavior and recheck time-sensitive facts before use.
 <!-- END MAINFRAME OPTIONAL BLOCK: native-primary-memory -->
 
 ## Preserve recoverability

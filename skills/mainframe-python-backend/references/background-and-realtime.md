@@ -17,4 +17,4 @@ Pass identifiers and minimal durable data across process boundaries. Re-load cur
 
 Own database sessions, clients, context variables, and event loops per worker or task as required. Clean them up after success, failure, cancellation, and retry. Verify graceful shutdown and what happens to in-flight work.
 
-For WebSockets, server-sent events, and socket libraries, authenticate the connection, authorize each subscription and action, validate messages, bound size and rate, handle reconnect and duplicate events, and define behavior across multiple instances. Verify multi-instance delivery beyond process-local connection maps.
+For WebSockets, server-sent events, and socket libraries, authenticate the connection, authorize each subscription and action, validate messages, bound size and rate, handle reconnect and duplicate events, and define behavior for the target topology. For delivery across workers or instances, test beyond process-local connection maps.

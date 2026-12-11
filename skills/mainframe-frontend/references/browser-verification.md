@@ -24,10 +24,11 @@ production or credentials, or taking irreversible actions.
   relevant. For navigation flicker follow the reported transition on the
   affected build. Inspect playback or a frame sequence if the effect is brief.
   A settled screenshot cannot establish what appeared in between.
-- For a live list or conversation, trigger refresh in the open view. Check
-  draft, recipient, focus and visible item. Exercise reading older items and
-  following the newest when supported. Switch records where relevant and
-  verify intended retention or discard and correct submission recipient.
+- When refresh or continuity is affected, trigger refresh in the open list
+  or conversation. Check draft, recipient, focus and visible item as applicable.
+  Exercise reading older items and following the newest when supported.
+  Switch records where relevant. Check retention or discard and the actual
+  submission recipient.
 
 Use screenshots when helpful for appearance. Confirm settled content and actual viewport
 dimensions. Compare the same state or explain when changed focus or scroll

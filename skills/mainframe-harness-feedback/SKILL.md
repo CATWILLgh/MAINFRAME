@@ -1,6 +1,6 @@
 ---
 name: mainframe-harness-feedback
-description: Record an evidenced MAINFRAME or agent-harness fault in instructions, discovery, permissions, hooks, skills, commands or adapters.
+description: Record an evidenced MAINFRAME or agent-harness fault in instructions, discovery, permissions, hooks, skills, commands or adapters. Excludes application bugs.
 ---
 
 # Report a MAINFRAME harness fault

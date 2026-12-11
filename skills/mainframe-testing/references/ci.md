@@ -73,9 +73,10 @@ explicit agreement required for hosted or server analysis even in CI.
 
 Keep privileged tokens, production credentials, writable deployment targets
 and persistent trusted runner state away from untrusted changes. Separate
-test and release identities, minimize permissions and prefer short-lived
-credentials. Review external actions, includes and images. Prefer verified
-immutable references with an update path. Treat artifacts and caches according
+test and release identities and minimize permissions. Use short-lived
+identity wherever supported. Review external actions, includes and images.
+Where supported, pin verified immutable references and maintain an update
+path. Never invent pins. Treat artifacts and caches according
 to producer trust. Keep untrusted event text out of executable shell source.
 External runs, publication, deployment and protection changes each require
 applicable authority beyond workflow edits.

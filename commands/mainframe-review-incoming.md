@@ -2,7 +2,8 @@
 
 Run only on explicit invocation. Use the full message and relevant context
 for project, host, questions, constraints and agreements. Honor narrower scope.
-Read-only review ends with findings and readiness in conversation.
+For read-only review, skip all writes, repairs and delivery. Return findings
+and readiness in conversation.
 
 ## Identify and review
 

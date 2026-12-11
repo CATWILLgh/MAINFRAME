@@ -42,7 +42,8 @@ Re-fetch only incomplete or potentially stale evidence.
 ## Answer the recipient
 
 Lead with the answer in the requested language and format. State the research
-date. Link each material external claim directly to its source. Verify dates,
+date. Place a direct source link beside each material external claim. Check
+that it supports that claim as of the required date. Verify dates,
 numbers, units, versions, jurisdiction, attribution and qualifiers. Keep
 source-backed facts, supplied information, local observations, reports,
 calculations, inferences and unknowns distinct. External sources alone cannot

@@ -8,7 +8,7 @@ const ARCHIVE_NOTE = 'No stop request is sent. Native snapshot is not an atomic 
 const ACTIVITY_KINDS = new Set(['turn', 'job', 'subagent', 'schedule']);
 const busyArchive = (sessionId, activityKinds) => ({ action: 'archive', outcome: 'busy', sessionId,
   activityKinds: [...new Set(activityKinds)],
-  note: 'No archive or stop requested. Finish active work explicitly before retrying.' });
+  note: 'This operation did not archive or request a stop. Finish active work explicitly before retrying.' });
 
 // Mutations are native-owned and cannot be cancelled once entered. Track the
 // actual promise through disposal instead of abandoning it on tool cancellation.

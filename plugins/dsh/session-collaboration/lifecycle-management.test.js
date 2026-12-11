@@ -84,6 +84,7 @@ test('running, queued, pending-input and nonidle targets are refused before muta
     if (['approval', 'question'].includes(mode)) f.ctx.sessionController.state = async () => ({ running: false, queue: [], pendingInput: [mode] });
     const result = await f.api.session({ action: 'archive', sessionId: 'target' }, f.exec);
     assert.equal(result.outcome, 'busy'); assert.doesNotMatch(JSON.stringify(result), /private/); assert.deepEqual(f.calls, []);
+    assert.match(result.note, /did not archive or request a stop/);
   }
 });
 test('native activity families produce bounded sanitized busy refusal without stop or rollback', async () => {
@@ -95,6 +96,7 @@ test('native activity families produce bounded sanitized busy refusal without st
     };
     const result = await f.api.session({ action: 'archive', sessionId: 'target' }, f.exec);
     assert.equal(result.outcome, 'busy'); assert.deepEqual(result.activityKinds, [kind === 'private-custom' ? 'other' : kind]);
+    assert.match(result.note, /did not archive or request a stop/);
     assert.doesNotMatch(JSON.stringify(result), /private/); assert.deepEqual(f.calls, [['archive', 'target']]);
   }
 });

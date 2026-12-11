@@ -26,7 +26,8 @@ under privileged `pull_request_target` or `workflow_run` credentials. Preserve
 artifact trust boundaries and isolate persistent self-hosted runners before
 accepting untrusted jobs. Pass event data through quoted environment variables
 or structured arguments. Resolve actions and reusable workflows upstream.
-Prefer verified full commit SHAs with readable versions and an update process.
+Where supported, pin verified full commit SHAs with readable versions and
+an update process. Use short-lived identity where supported.
 
 Source: [Secure use](https://docs.github.com/en/actions/reference/security/secure-use).
 

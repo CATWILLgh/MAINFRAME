@@ -1,6 +1,6 @@
 ---
 name: mainframe-clickhouse
-description: ClickHouse query planning, cost analysis, ingestion, schema changes, deletion and recovery.
+description: ClickHouse integration, queries, cost, ingestion, schema changes, deletion, operations and recovery.
 ---
 
 # Use ClickHouse within a verified boundary

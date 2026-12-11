@@ -117,6 +117,8 @@ test('flat closed JSON Schema stays portable, bounded and English-only', () => {
   assert.doesNotMatch(serialized, /[\u0400-\u04ff]/);
   assert.doesNotMatch(serialized, /collaboration_(list|send|wait|session)/);
   assert.match(serialized, /never auto-retry/); assert.match(serialized, /not human authority/);
+  assert.match(collaborationSchema.description, /set_model[^.]*from the next unprepared step/);
+  assert.match(collaborationSchema.description, /global defaults unchanged/i);
   assert.match(serialized, /notify/);
   assert.match(serialized, /archive refuses observed activity; sends no stop\/delete request/);
   assert.match(serialized, /Native idle check is not atomic: racing input may be consumed/);

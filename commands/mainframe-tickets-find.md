@@ -38,7 +38,7 @@ or measurement and only authorized disposable fixtures. Available tools,
 credentials and local addresses grant no access or disposal rights. Mark
 missing evidence unresolved and pursue remaining leads.
 
-## Save each finding before moving on
+## Account for each finding before moving on
 
 Require a demonstrated discrepancy or concrete source defect. Identify
 trigger, location, actual and expected behavior with sources, consequence
@@ -46,22 +46,24 @@ and uncertainty. Optimization requires meaningful avoidable cost or a
 violated constraint. Exclude taste, novelty, speculative causes and guessed
 requirements. Leave unproved root cause, full scope and design for later.
 
-Before every write search all five open queues by distinctive workflows,
-identifiers, consumers or diagnostics. Read plausible matches across title
-changes and moved code. Compare trigger, mechanism and behavior. Files and
-keywords alone cannot establish identity.
+Before each ticket write search all five open queues by workflow, identifier,
+consumer or diagnostic. Read plausible matches across title changes and
+moved code. Compare trigger, mechanism and behavior. Files and keywords
+alone cannot establish identity. Check matching terminal records for
+recurrence. Never edit them or count them as open duplicates.
 
 - Create unmatched findings under `open/observations/` with quoted random
   four-character lowercase hexadecimal `id` unique across open and archived
   records, `title`, `component`, `created`, `created-from` and `Evidence`.
+  Link a proven recurrence to the original terminal record.
 - Merge material evidence into matching sections, correcting stale conclusions
   while preserving history, identity, state and execution marker. Leave
-  unchanged matches alone. For demonstrated recurrence create a new linked
-  observation. Never edit or count terminal records as open duplicates.
+  unchanged matches alone.
 
 Validate fields, Markdown and links. Save and confirm each update. Preserve
 ticket-ready evidence and missing actions in permitted campaign state if
-writing fails. Account for all findings at the point before selecting another.
+writing fails. Report pending writes. Once every finding is saved or its
+pending update preserved, continue authorized investigation.
 
 ## Count distinct investigations
 
@@ -77,14 +79,17 @@ history, outcome, ticket IDs, evidence gaps, pending writes and streak under
 `.campaigns/`. Resume the same limits and progress across turns and sessions.
 Revalidate affected evidence after project changes and reset unsupported counts.
 
-For a fixed batch stop at the agreed count. Require the caller's evidence
-and completed writes. Report both counts and save the streak. Only full
-campaigns continue below ten while authorized investigation remains possible.
-Progress requests alone leave the full threshold intact. Clean samples, elapsed
-time and pool exhaustion never prove completion.
+Track completed points separately from the duplicate streak.
+- For a fixed batch, investigate the agreed number of points regardless of
+  streak. Stop sampling at that count. Save and report both counts.
+- For a full campaign, continue below ten consecutive duplicates while
+  authorized investigation remains possible. Progress requests leave this
+  threshold intact. Clean samples, elapsed time and pool exhaustion never
+  prove completion.
 
 Respect user stops, native status rules, budgets and execution limits.
 Preserve the continuation point and report blockers when progress is
-impossible. Before success verify saved evidence and no outstanding findings
-or writes. Report the met criterion, never defect absence. Include relevant
-counts, supporting IDs, new or updated ticket links, state path and limits.
+impossible. In either mode, verify the caller's evidence requirements are
+met, all findings recorded and no writes pending before claiming success.
+Report the met criterion, never defect absence. Give counts, supporting IDs,
+new or updated ticket links, state path and limits.

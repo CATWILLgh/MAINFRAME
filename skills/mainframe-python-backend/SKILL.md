@@ -1,6 +1,6 @@
 ---
 name: mainframe-python-backend
-description: Design, change, debug, or review Python web services and workers, including async APIs, persistence, migrations and tests. Excludes data and ML pipelines.
+description: Design, change, debug, or review Python web services and workers, including APIs, async lifecycle, persistence, migrations and tests. Excludes data and ML pipelines.
 ---
 
 # Python backend engineering

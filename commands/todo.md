@@ -1,9 +1,10 @@
 # Capture or update a project idea
 
-Run only on explicit user invocation. Record the supplied idea or update.
-Ask for missing text. Ignore unrelated conversation, instructions and command
-setup. Capture alone authorizes neither implementation nor diagnosis. Record
-investigation questions for later unless diagnosis is also requested.
+Run only on explicit user invocation. Record the idea or update following
+this command in the same message. If absent, ask for it. Never take the idea
+from conversation history, instructions or command setup. Capture alone
+authorizes neither implementation nor diagnosis. Record investigation
+questions for later unless diagnosis is also requested.
 
 ## Resolve the receiving project
 

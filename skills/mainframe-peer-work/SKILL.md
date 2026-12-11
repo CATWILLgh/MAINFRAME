@@ -33,12 +33,12 @@ approvals and sandbox safeguards.
 
 ## Continue and verify
 
-Capture the exact session ID. Resume it for corrections to the same result.
-Avoid latest-session shortcuts when work may overlap. Start fresh for a new
-result or after acceptance. Use background mode only by agreement with reliable
-completion signals. Prefer native waiting, attach or process completion.
+Capture the exact session ID. Resume it for continuations or corrections
+of the same result. Never use latest-session shortcuts if work may overlap.
+Start fresh for a new result or after acceptance. Use background mode only by
+agreement with reliable completion signals. Prefer native waiting, attach or process completion.
 
-Inspect the peer's changes, evidence and checks before accepting claims.
+Inspect the peer's output, changes, evidence and checks before accepting claims.
 Exit status and summaries alone cannot prove the result. If the CLI, login,
 permissions, continuation or completion signal is unavailable, give the caller
 the missing capability or operator action. Continue directly only when that

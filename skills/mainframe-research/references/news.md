@@ -16,7 +16,8 @@ media. Prefer reporting with named authors, transparent corrections and
 direct access to the event, records or named sources. Check whether other
 reports share a wire story, press release, anonymous source or social post.
 
-Follow citations to originals. Check editor's notes, withdrawals, corrections,
+Follow citations to originals. Count reports with one origin only once.
+Check editor's notes, withdrawals, corrections,
 live timestamps and material revisions. For decisive images or video, verify
 publisher, capture time, location and possible relabeling of older media.
 State authentication limits.

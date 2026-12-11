@@ -1,6 +1,6 @@
 ---
 name: mainframe-typescript-backend
-description: Design, change, debug, or review TypeScript services on Node.js and Next.js server code, including APIs, Server Actions, migrations, workers and tests.
+description: Design, change, debug, or review TypeScript services on Node.js and Next.js server code, including APIs, Server Actions, databases, migrations, workers and tests.
 ---
 
 # TypeScript backend engineering

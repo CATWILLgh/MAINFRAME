@@ -49,7 +49,8 @@ Check risks exposed by each change.
   outcomes before replay.
 - Separate pool, lock, query and queue times. Inspect transaction scope and
   scaling with data and traffic. Under realistic load compare completions,
-  latency and limiting resources. Protect against measured regressions.
+  latency and limiting resources. For repairs add a regression test that
+  rejects the observed cost or contention.
   Use the real engine for engine semantics. For query or index changes apply
   [index checks](../skills/mainframe-testing/references/performance.md#prove-index-usefulness-and-cost)
   for readiness, actual use when claiming acceleration, required integrity
@@ -80,8 +81,8 @@ behavior, evidence, options, consequences and acceptance. Keep blockers
 visible and finish available repairs.
 
 Use `mainframe-testing`. Establish faithful failure evidence for defects and
-confirm assertions detect them. Verify each batch and affected earlier
-guarantees in the combined tree. Reuse unaffected evidence. Keep local work
+confirm assertions detect them. Verify each batch and rerun affected earlier
+checks in the combined tree. Reuse unaffected evidence. Keep local work
 bounded with faithful synthetic fixtures and isolated verified local PostgreSQL
 when needed. Other real services and expensive suites default to authorized CI.
 Measure bottlenecks before optimizing tests or CI. Preserve meaningful

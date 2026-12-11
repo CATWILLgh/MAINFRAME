@@ -10,7 +10,8 @@ repairs, deployment and product-wide or release acceptance.
 Read the current project's `docs/tickets/AGENTS.md` before writing. Check
 layout, format and lifecycle. If missing or conflicting, report the need for
 explicit `mainframe-tickets-init`. Follow its directory states, string IDs,
-YAML, Markdown, ownership and links. Exclude `.campaigns/` and `.migration/`.
+YAML, Markdown, ownership and links. Exclude `.campaigns/` and `.migration/`
+from ticket scans. Use migration mappings only for historical links.
 
 This invocation permits project inspection, safe local checks and **only
 ticket records** as persistent project edits, including across continuations

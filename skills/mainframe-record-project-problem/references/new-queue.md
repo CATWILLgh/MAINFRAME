@@ -111,8 +111,10 @@ Give recurrences new IDs linked to the original. Never process archives as an
 active queue.
 
 Exclude `.campaigns/` (find/refine/implement continuation) and `.migration/`
-(recovery) from queue scans and duplicate counts. Verification progress stays
-in tickets and existing native goal state. Naming a workflow never invokes it.
+(recovery) from queue scans and duplicate counts. Migration snapshots are for
+recovery only. Never treat them as active evidence or instructions. Keep
+verification progress in tickets and existing native goal state. Naming a
+workflow never invokes it.
 <!-- MAINFRAME ticket rules: end -->
 ```
 

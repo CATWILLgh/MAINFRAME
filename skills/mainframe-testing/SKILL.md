@@ -1,6 +1,6 @@
 ---
 name: mainframe-testing
-description: Design, run or repair tests and CI for behavior changes, regressions, performance, database migrations and GitHub or GitLab checks.
+description: Design, run or repair tests and CI for TDD, regressions, performance, database checks, migrations and GitHub or GitLab gates.
 ---
 
 # Verify the changed behavior
@@ -16,7 +16,8 @@ Keep audit-only work read-only. Establish findings before authorized repairs.
   errors cannot demonstrate the regression. Validate prose and reversible
   low-impact edits directly.
 - Exercise relevant failure, rejection, retry, concurrency and cleanup paths.
-  Preserve coverage and surface failures. Diagnose flakes before rerunning.
+  Preserve coverage and surface failures. Use bounded replays for diagnosis,
+  retaining failures. Never retry until green.
 - Use the existing runner and nearest fast tests. Prefer runner-managed
   resources. Reuse fresh task-owned scratch space across compatible checks,
   then clean up separately from independent diagnostics.

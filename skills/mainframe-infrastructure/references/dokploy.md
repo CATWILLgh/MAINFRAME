@@ -12,7 +12,8 @@ The target instance may expose its OpenAPI document through
 `GET /api/settings.getOpenApiDocument`. Prefer extracting only the required
 path, method, parameters, request schema, response schema, and error behavior
 outside model context. Do not load a large authenticated specification or raw
-environment response into the conversation.
+environment response into the conversation. Filter logs, metadata, specs and
+environment responses for private data before displaying even short excerpts.
 
 For a mutation, reuse verified facts about instance, version, project,
 environment, resource IDs and schema. Resolve gaps through bounded reads and

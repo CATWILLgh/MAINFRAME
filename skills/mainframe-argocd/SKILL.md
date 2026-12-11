@@ -60,8 +60,8 @@ force, replace, skip checks, prune or strip finalizers as generic recovery.
 Match the operation and resolved revisions to the release. Verify terminal
 result, sync, health, live resources, images and application behavior separately.
 A timeout or disconnect can hide accepted work and a failed sync can have
-partial effects. Check operation state and live effects before any retry of
-sync, migration hooks, deletion or rollback.
+partial effects. Reconcile operation state and live effects before any further
+write, including a retry, migration hook, deletion or rollback.
 
 Report the target, action, revisions, evidence and gaps. For plans or diagnosis,
 say explicitly when no release occurred.
