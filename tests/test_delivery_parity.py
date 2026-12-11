@@ -65,12 +65,14 @@ class DeliveryParityTests(unittest.TestCase):
                         self.assertEqual(len(files), len(delivered))
                         base = ROOT / source["components"]["skills"][name]["source"]
                         for path in files:
-                            relative = path.relative_to(base).as_posix()
+                            relative = path.relative_to(base if path.is_relative_to(base) else ROOT).as_posix()
                             matches = [row for p, row in delivered.items()
                                        if p.as_posix().endswith("/" + name + "/" + relative)]
                             self.assertEqual(len(matches), 1, relative)
-                            expected = path.read_bytes().replace(b"{{MAINFRAME_ROOT}}", str(ROOT).encode()).replace(
-                                b"{{CREDENTIALS_INDEX}}", str(adapter.index).encode())
+                            expected = path.read_bytes()
+                            if path.is_relative_to(base):
+                                expected = expected.replace(b"{{MAINFRAME_ROOT}}", str(ROOT).encode()).replace(
+                                    b"{{CREDENTIALS_INDEX}}", str(adapter.index).encode())
                             self.assertEqual(matches[0][0], expected, relative)
                             self.assertEqual(matches[0][1], path.stat().st_mode & 0o777, relative)
                 for category in ("agents", "commands"):

@@ -24,7 +24,7 @@ class ZCodeInstallationTests(unittest.TestCase):
         base = Path(self.temp.name).resolve()
         self.source = base / "source"
         self.source.mkdir()
-        for name in ('instructions', 'skills', 'agents', 'commands', 'hooks', 'plugins', 'installer'):
+        for name in ('LICENSES', 'instructions', 'skills', 'agents', 'commands', 'hooks', 'plugins', 'installer'):
             shutil.copytree(ROOT / name, self.source / name, ignore=shutil.ignore_patterns('__pycache__'))
         for name in ('ADAPTATION.example.json', '.gitignore', 'install.py'):
             shutil.copyfile(ROOT / name, self.source / name)

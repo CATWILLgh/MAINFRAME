@@ -8,6 +8,11 @@ Copy the approved resource tree of the listed skill, including directly referenc
 scripts, references, examples, and assets. Preserve stable identity, proactive
 trigger semantics, exclusions, relative links, and progressive disclosure.
 Nested resources belong to the skill; they are not separate components.
+For `mainframe-leanrea`, include the two [third-party notices](../../../THIRD_PARTY_NOTICES.md#shipped-software-analysis)
+from the repository's `LICENSES/` under the installed skill's `LICENSES/`.
+Keep their bytes unchanged. The ordinary receipt rules retire an older owned
+`LICENSE` only if unmodified. Use a supported package update for this move.
+Markdown-only updates cannot perform it.
 For `mainframe-openspec`, also prepare its
 [shared CLI](integrations.md#shared-openspec-cli) through the maintained installer.
 

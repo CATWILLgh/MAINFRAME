@@ -34,6 +34,7 @@ stays unused on the right. Other relevant methods may load.
 | `mainframe-notifications` | Design notification settings. | Draft a one-off message. |
 | `mainframe-notifications` | Why do email retries deliver duplicate messages? | Edit this email's subject line. |
 | `mainframe-clickhouse` | Diagnose a stuck ClickHouse query without canceling it. | Diagnose slow PostgreSQL queries. |
+| `mainframe-leanrea` | Compare how these two authorized desktop bundles save a preference. | Explain a preference handler from the complete source tree. |
 | `mainframe-notifications` | Plan a signed outbound webhook with delivery retries. | Plan an SMTP server deployment. |
 | `mainframe-notifications` | Fix ownership of browser push subscriptions after logout. | Restyle the confirmation toast. |
 | `mainframe-self-monitoring` | Design the app's services page for hosts without Docker. | Plan a one-off service restart. |

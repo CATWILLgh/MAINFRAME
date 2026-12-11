@@ -37,6 +37,16 @@ Svelte template parsing uses the separately prepared official
 [`svelte/compiler`](https://svelte.dev/docs/svelte/svelte-compiler), retaining
 Svelte's MIT license and dependency notices in the unmodified npm package.
 
+## Shipped software analysis
+
+[MAINFRAME's analysis skill](skills/mainframe-leanrea/SKILL.md) adapts
+tool guidance from [AICodeKing's LeanREA](https://github.com/aicodeking/leanrea/blob/09ba4aa0217f82cd880f855a60b877f59f39b22b/leanrea/SKILL.md)
+and draws on [morluto's REA](https://github.com/morluto/rea/tree/0136ebe653758f11db35901526cbef1e5234191b/.agents/skills/reverse-engineer-anything)
+for investigation, evidence, format handling and build comparison.
+The [LeanREA notice](LICENSES/LeanREA-MIT.txt) and
+[REA notice](LICENSES/REA-MIT.txt) accompany the installed skill.
+MAINFRAME does not bundle the REA server or analysis engines.
+
 ## Ponytail
 
 The solution-selection guidance in [instructions/global.md](instructions/global.md)

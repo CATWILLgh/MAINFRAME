@@ -37,7 +37,7 @@ class InstallationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.sources = tempfile.TemporaryDirectory(prefix="mainframe-installer-source-")
         cls.source = Path(cls.sources.name).resolve()
-        for directory in ("instructions", "skills", "agents", "commands", "hooks", "plugins", "installer"):
+        for directory in ("LICENSES", "instructions", "skills", "agents", "commands", "hooks", "plugins", "installer"):
             shutil.copytree(ROOT / directory, cls.source / directory,
                             ignore=shutil.ignore_patterns("__pycache__", "native-hooks-release.json"))
         for name in ("ADAPTATION.example.json", ".gitignore", "install.py"):
@@ -163,10 +163,11 @@ class InstallationTests(unittest.TestCase):
         result = self.skill_cli("verify", "mainframe-leanrea", "--runtime-version", "0.167.0-alpha.3.2")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["scoped_update_matches"])
-        self.assertEqual(
-            (self.adapter.skills / "mainframe-leanrea/LICENSE").read_bytes(),
-            (self.source / "skills/mainframe-leanrea/LICENSE").read_bytes(),
-        )
+        package = self.adapter.skills / "mainframe-leanrea"
+        self.assertFalse((package / "LICENSE").exists())
+        for notice in ("LeanREA-MIT.txt", "REA-MIT.txt"):
+            self.assertEqual((package / "LICENSES" / notice).read_bytes(),
+                             (self.source / "LICENSES" / notice).read_bytes())
 
     def test_skill_only_preserves_conflicting_owned_and_foreign_files(self):
         self.install()

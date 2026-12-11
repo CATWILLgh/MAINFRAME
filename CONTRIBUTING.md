@@ -100,10 +100,13 @@ inventory. Update it whenever an installable component is added, renamed,
 moved, or removed.
 
 Only listed sources are product payload. A listed skill includes its required
-relative resources. [installer/shared.py](installer/shared.py) selects skill
+relative resources and the exact [companion notices](docs/installation/components/skills.md#preserve-the-complete-skill)
+assigned to it. [installer/shared.py](installer/shared.py) selects skill
 resources through the source's ignore rules before reading their contents.
 In a Git checkout, intended new resources must be added to the index;
 untracked non-ignored resources stop planning rather than entering delivery.
+Run `PYTHONPATH=tests python3 -B -m unittest test_payload_boundary test_delivery_parity`
+for resource selection, notice ownership, upgrade safety and adapter parity.
 Ignored files and Git control files are never skill payload. Downloaded source
 archives use the same ignore rules through temporary Git metadata without
 initializing the source. Keep private notes and experiment data outside listed

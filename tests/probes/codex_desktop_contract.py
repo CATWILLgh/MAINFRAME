@@ -30,7 +30,7 @@ def probe(engine: Path, expected_version: str) -> dict:
         source, home, workspace = (base / name for name in ("source", "home", "workspace"))
         source.mkdir()
         (workspace / ".git").mkdir(parents=True)
-        for directory in ("instructions", "skills", "agents", "commands", "hooks", "plugins"):
+        for directory in ("LICENSES", "instructions", "skills", "agents", "commands", "hooks", "plugins"):
             shutil.copytree(ROOT / directory, source / directory,
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         for name in ("ADAPTATION.example.json", ".gitignore", "install.py"):

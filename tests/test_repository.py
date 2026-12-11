@@ -18,6 +18,7 @@ def markdown_files():
     roots = [
         ROOT / "README.md",
         ROOT / "CONTRIBUTING.md",
+        ROOT / "THIRD_PARTY_NOTICES.md",
         ROOT / "SECURITY.md",
         ROOT / "AGENTS.md",
         ROOT / "CLAUDE.md",

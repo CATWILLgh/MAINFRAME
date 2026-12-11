@@ -17,6 +17,11 @@ DSH_PLUGINS = {
     for name in ("activity-analytics", "message-time", "secrets-vault", "session-collaboration")
 }
 
+# Companion notices share the skill's ownership and update lifecycle.
+SKILL_NOTICES = {
+    "mainframe-leanrea": ("LICENSES/LeanREA-MIT.txt", "LICENSES/REA-MIT.txt"),
+}
+
 
 def unsupported_dsh_plugins(source: dict) -> dict[tuple[str, str], str]:
     """DSH runtime plugins have no native binding in the existing products."""
@@ -40,6 +45,7 @@ def _skill_resource_names(root: Path, bases: dict[str, Path]) -> set[str]:
                            check=True, capture_output=True)
             command += ["--git-dir=" + temporary, "--work-tree=" + str(root)]
         paths = [base.relative_to(root).as_posix() for base in bases.values()]
+        paths.extend(path for name in bases for path in SKILL_NOTICES.get(name, ()))
 
         def listed(*options):
             process = subprocess.run(command + ["ls-files", "-z", *options, "--", *paths],
@@ -78,6 +84,8 @@ def skill_resources(root: Path, source: dict) -> dict[str, list[Path]]:
     for base in bases.values():
         if base.is_symlink():
             raise Conflict("Canonical skill resources cannot be symlinks.")
+    if SKILL_NOTICES.keys() & bases.keys() and (root / "LICENSES").is_symlink():
+        raise Conflict("Skill notices cannot use a symlinked directory.")
     selected = _skill_resource_names(root, bases)
     result = {}
     for name, base in bases.items():
@@ -95,6 +103,13 @@ def skill_resources(root: Path, source: dict) -> dict[str, list[Path]]:
                 files.append(path)
         if base / "SKILL.md" not in files:
             raise Conflict("Canonical SKILL.md must be an approved skill resource.")
+        for relative in SKILL_NOTICES.get(name, ()):
+            path = root / relative
+            if relative not in selected or path.is_symlink() or not path.is_file():
+                raise Conflict(f"Missing or invalid skill notice: {relative}")
+            if base / relative in files:
+                raise Conflict(f"Duplicate skill notice: {relative}")
+            files.append(path)
         result[name] = files
     return result
 
@@ -106,10 +121,12 @@ def render_skill_artifacts(root: Path, skills: Path, index: Path, source: dict) 
         base = root / entry["source"]
         for path in resources[name]:
             data = path.read_bytes()
-            if path.suffix in {".md", ".txt", ".py", ".sh", ".js", ".mjs", ".json", ".yaml", ".yml"}:
+            local = path.is_relative_to(base)
+            relative = path.relative_to(base if local else root)
+            if local and path.suffix in {".md", ".txt", ".py", ".sh", ".js", ".mjs", ".json", ".yaml", ".yml"}:
                 data = data.replace(b"{{MAINFRAME_ROOT}}", str(root).encode())
                 data = data.replace(b"{{CREDENTIALS_INDEX}}", str(index).encode())
-            artifacts[skills / name / path.relative_to(base)] = (
+            artifacts[skills / name / relative] = (
                 data, path.stat().st_mode & 0o777, "skills." + name, False,
             )
     return artifacts

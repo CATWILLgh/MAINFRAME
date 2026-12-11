@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from installer.codex import Codex
-from installer.core import Conflict
+from installer.core import Conflict, encode_json, transact
 from installer.shared import inventory
 from installer.zcode import ZCode
 
@@ -22,7 +22,7 @@ class PayloadBoundaryTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve() / "source"
         self.root.mkdir()
-        for name in ("skills", "instructions", "agents", "commands", "hooks", "plugins"):
+        for name in ("LICENSES", "skills", "instructions", "agents", "commands", "hooks", "plugins"):
             shutil.copytree(ROOT / name, self.root / name,
                             ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(ROOT / "ADAPTATION.example.json", self.root)
@@ -51,6 +51,64 @@ class PayloadBoundaryTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return path
+
+    def test_only_selected_notices_accompany_leanrea(self):
+        (self.root / "LICENSES/unrelated.txt").write_text("unrelated")
+        (self.root / "LICENSES/REA-MIT.txt").write_bytes(b"Unmodified {{MAINFRAME_ROOT}}")
+        for kind in ADAPTERS:
+            with self.subTest(adapter=kind.__name__):
+                artifacts = self.artifacts(kind)
+                package = kind(self.root, self.home).skills / "mainframe-leanrea"
+                self.assertNotIn(package / "LICENSE", artifacts)
+                self.assertEqual({p for p in artifacts if "LICENSES" in p.parts},
+                                 {package / "LICENSES/LeanREA-MIT.txt", package / "LICENSES/REA-MIT.txt"})
+                for name in ("LeanREA-MIT.txt", "REA-MIT.txt"):
+                    data, _, owner, _ = artifacts[package / "LICENSES" / name]
+                    self.assertEqual(owner, "skills.mainframe-leanrea")
+                    self.assertEqual(data, (self.root / "LICENSES" / name).read_bytes())
+
+    def test_required_notice_cannot_be_missing_or_redirected(self):
+        notice = self.root / "LICENSES/LeanREA-MIT.txt"
+        notice.unlink()
+        for kind in ADAPTERS:
+            with self.assertRaises(Conflict):
+                self.artifacts(kind)
+            source = inventory(self.root)
+            source["components"]["skills"].pop("mainframe-leanrea")
+            self.assertTrue(kind(self.root, self.home).skill_artifacts(source))
+        notice.symlink_to(self.root / "LICENSES/Apache-2.0.txt")
+        for kind in ADAPTERS:
+            with self.assertRaises(Conflict):
+                self.artifacts(kind)
+
+    def test_leanrea_skill_update_retires_only_unmodified_owned_license(self):
+        for kind, version in ((Codex, "0.167.0-alpha.3.2"), (ZCode, "4.1.2.11125")):
+            with self.subTest(adapter=kind.__name__):
+                adapter = kind(self.root, self.home / kind.__name__, surface="desktop", version=version)
+                self.addCleanup(adapter.clean_event_state)
+                changes, _ = adapter.plan(instructions_reviewed=True)
+                transact(changes, adapter.journal, adapter.allowed)
+                package = adapter.skills / "mainframe-leanrea"
+                old = package / "LICENSE"
+                notice = package / "LICENSES/LeanREA-MIT.txt"
+                receipt = adapter.receipt()
+                receipt["files"][str(old)] = receipt["files"].pop(str(notice))
+                notice.rename(old)
+                adapter.receipt_path.write_bytes(encode_json(receipt))
+                original = old.read_bytes()
+                old.write_bytes(b"edited")
+                with self.assertRaisesRegex(Conflict, "user changes"):
+                    adapter.plan_skill("mainframe-leanrea")
+                self.assertEqual(old.read_bytes(), b"edited")
+                old.write_bytes(original)
+                changes, _ = adapter.plan_skill("mainframe-leanrea")
+                transact(changes, adapter.journal, adapter.allowed)
+                self.assertFalse(old.exists())
+                self.assertEqual(notice.read_bytes(), original)
+                self.assertFalse(any(c.needed for c in adapter.plan_skill("mainframe-leanrea")[0]))
+                old.write_bytes(b"unmanaged")
+                self.assertFalse(any(c.needed for c in adapter.plan_skill("mainframe-leanrea")[0]))
+                self.assertEqual(old.read_bytes(), b"unmanaged")
 
     def test_archive_excludes_local_ignored_material_in_every_adapter(self):
         resources = (".env", "references/.env.production", "references/cache.pyc",

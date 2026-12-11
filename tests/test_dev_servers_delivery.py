@@ -27,7 +27,7 @@ class DevServersDeliveryTests(unittest.TestCase):
         self.source = base / "source"
         self.home = base / "home with 'quotes'"
         self.source.mkdir()
-        for directory in ("installer", "agents", "commands", "hooks", "skills", "plugins", "instructions", "shared"):
+        for directory in ("LICENSES", "installer", "agents", "commands", "hooks", "skills", "plugins", "instructions", "shared"):
             shutil.copytree(ROOT / directory, self.source / directory, ignore=shutil.ignore_patterns(
                 "__pycache__", "credentials-index.md", ".git", "node_modules", ".venv"))
         for filename in ("install.py", ".gitignore", "ADAPTATION.example.json"):
