@@ -60,6 +60,11 @@ decision-relevant protection failure as a distinct non-blocking advisory rule;
 otherwise fail silently. Test both semantic findings and operational failures
 during adaptation.
 
+For grouped shell events, claim advice once per native operation. Recheck
+every guard even on replay. Distinguish shell options from script arguments,
+literal output paths from operands, and comments from quoted text. A skipped
+command does not excuse a later executable command. Keep parsing bounded.
+
 An explicitly disabled hook produces no finding, state, injected context, or
 completion continuation. Its adapter must tolerate late callbacks and launch
 failures under the [hook component guide](../docs/installation/components/hooks.md#preserve-failure-behavior);
@@ -202,8 +207,8 @@ consumer invocation. Its denial never quotes the credential name or value.
 For a direct `set`, a following unquoted shell control operator ends that
 invocation; the next command is not a positional credential value. Quoted or
 escaped operator literals remain arguments, and an actual extra value still
-causes a denial. A protected mode can have one trailing stdout or stderr redirection
-with one literal destination. This normalization applies only to `set`.
+causes a denial. For `set` only, ignore trailing literal input and output
+redirects, including `2>&1`.
 
 Keep the detector stateless and silent on allowed actions. It is deliberately
 not a shell parser, authorization mechanism, or credential sandbox. Protect
@@ -361,7 +366,10 @@ event and publish the result once. Interrupted scans can retry. Completion
 must leave in-flight snapshots for the matching event or expiry. Check
 the current file against the captured revision and native edit evidence
 before assigning findings. Missing evidence or overlapping edits that
-prevent attribution permit only non-blocking advice.
+prevent attribution permit only non-blocking advice. Carry a blocking finding
+across edits only while each verified starting revision matches the last
+attributed result. A matching fingerprint alone cannot restore ownership.
+Older records without a revision cannot block completion.
 
 From a documented continuation-capable completion event, call
 `check_completion`. Map a returned `block_reason` to native continuation of that
@@ -691,8 +699,12 @@ adapter namespace plus native session and workspace identities, use atomic
 replacement and locking, expire abandoned state, and never retain source or
 diff text. Reuse the proven state mechanics of `mainframe-code-quality` when practical;
 do not merge the semantic components or inventory rows. The Desktop adapters
-claim a scan for 30 seconds to suppress concurrent replays. They combine
-post-edit advice from quality, Fallow and checkpoint in one event.
+claim a scan for 30 seconds and recheck addressed bytes before sending findings.
+Grouped callbacks give one live process the quality, Fallow and checkpoint
+channels per operation. Concurrent copies skip without waiting or holding
+a shared database writer. Process exit releases the group lock. An interrupted
+quality scan can retain its own lock for 60 seconds. A claim before a crash
+does not prove delivery.
 
 The detector runs Fallow with the diff on standard input and reports
 newly introduced findings that intersect the supplied paths. It reports
@@ -835,8 +847,8 @@ production prompt a trigger check. Explicit GitLab or GitHub CLI retries
 prompt a partial-effects check. Neither establishes that a release is running.
 A named OpenSpec apply instruction request
 gets one note on challenging material risks, acceptance evidence, and live-operation authority. These fixed notes point to a readable
-method and remain useful after an explicit skill read. An explicit read attempt
-suppresses the generic skill suggestion and establishes awareness only. Raw
+method and remain useful after an explicit skill read. Either a delivered
+note or an explicit read attempt suppresses the generic suggestion. Raw
 output cannot prove read success; never parse content as a status envelope. Bounded private state contains hashes and skill identities,
 fixed operation keys, and expiry, never source or raw native IDs. Disable/missing identity/state failures are silent;
 a cached launcher must remain harmless after files are retired. Native receipt
@@ -845,8 +857,9 @@ and useful application require separate observations from a successful callback.
 Run `python3 -B -m unittest tests.test_hook_context` locally or in CI for
 message bounds, overlapping edits and concurrent delivery. At 2, 10, 25 and
 50 recipients sharing SQLite storage, each gets an independent budget and
-one receipt per event. Replays stay silent. Lock acquisition is bounded
-before writes. Exhaustion skips advice.
+one receipt per event. Also race 49 copies against one paused post-edit
+callback. Require one grouped response and independent progress on another
+operation. Bound lock acquisition before writes. Exhaustion skips advice.
 
 The maintained Codex adapter delivers this advisory. ZCode reports it as
 unsupported because callback payloads lack effective skill policy. The

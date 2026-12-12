@@ -39,13 +39,22 @@ import re
 import shlex
 
 
+# Ignore one skipped simple command. Quoted separators stay inside its arguments.
+_SKIPPED = re.compile(
+    r"""\A\s*(?:false\s*&&|true\s*\|\||exit(?:\s+[0-9]+)?\s*;)"""
+    r"""(?:[^;&|()\n'"\\`]|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)*(?:;|\Z)"""
+)
+# A literal output path is never a command argument. Leave expansions intact.
+_OUTPUT_PATH = r"""(?:[A-Za-z0-9_./-]+|'[^'\n]+'|"[A-Za-z0-9_./ -]+")"""
+_OUTPUT = re.compile(r"(?:2>&1|[12]?>>?[ \t]*" + _OUTPUT_PATH + r")(?=[ \t\n;&|<>]|$)")
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
 _SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|(&&|\|\||\|&|[;&|()])""")
-# Only a standalone leading cat with a quoted delimiter. Nested output can feed a shell.
-_CAT_OUTPUT = r"""(?:>>?[ \t]*(?:[A-Za-z0-9_./-]+|'[^'\n]+'|"[A-Za-z0-9_./ -]+")[ \t]*)?"""
+# Only a leading cat with no downstream consumer. Unquoted bodies may expand.
+_CAT_OUTPUT = r"(?:>>?[ \t]*" + _OUTPUT_PATH + r"[ \t]*)?"
 _LITERAL_CAT = re.compile(
-    r"\A[ \t]*cat[ \t]*" + _CAT_OUTPUT + r"""<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*"""
-    + _CAT_OUTPUT + r"\n.*?^\2(?:\n|\Z)",
+    r"\A[ \t]*(?:set[ \t]+-[eux]+(?:o[ \t]+pipefail)?[ \t]*\n[ \t]*)?cat[ \t]*" + _CAT_OUTPUT
+    + r"""<<(?P<tabs>-)?[ \t]*(?P<quote>['"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=quote)[ \t]*"""
+    + _CAT_OUTPUT + r"\n(?P<body>.*?)^(?(tabs)\t*)(?P=tag)(?:\n|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 SHELL_COMMANDS = {"sh", "bash", "zsh", "dash", "ksh"}
@@ -108,6 +117,13 @@ def _shell_lines(command: str) -> str:
                 quote = character
             elif quote == character:
                 quote = None
+        if quote is None and (character == ">" or (boundary and character in "12")):
+            target = _OUTPUT.match(command, index)
+            if target:
+                index = target.end()
+                result.append(" ")
+                boundary = True
+                continue
         boundary = quote is None and character in " \t\n;&|()"
         result.append(" ; " if character == "\n" and quote is None else character)
         index += 1
@@ -137,11 +153,11 @@ def tokenize(command: str, *, depth: int = 0) -> list[tuple[str, bool]] | None:
     """Tokenize shell operators while preserving operators inside quotes."""
     try:
         if depth == 0:
-            command = _LITERAL_CAT.sub("", command, count=1)
+            doc = _LITERAL_CAT.match(command)
+            if doc and (doc["quote"] or not re.search(r"[$`\\]", doc["body"])):
+                command = command[doc.end():]
         text = _shell_lines(command)
-        # Only a single, literal short circuit. A later separator can resume execution.
-        if re.fullmatch(r"\s*(?:false\s*&&|true\s*\|\||exit(?:\s+[0-9]+)?\s*;)[^;&|()\n]*", text):
-            return []
+        text = _SKIPPED.sub("", text, count=1)
         tokens: list[tuple[str, bool]] = []
         start = 0
         for match in _SHELL_CONTROL.finditer(text):
@@ -418,9 +434,19 @@ def _nested_shell_command(tokens: list[str]) -> str | None:
         return None
     if _basename(tokens[index]) == "eval":
         return " ".join(tokens[index + 1 :]) if len(tokens) > index + 1 else None
-    for cursor, token in enumerate(tokens[index + 1 :], index + 1):
-        if token == "-c" or (token.startswith("-") and "c" in token[1:]):
-            return tokens[cursor + 1] if cursor + 1 < len(tokens) else None
+    cursor = index + 1
+    while cursor < len(tokens):
+        token = tokens[cursor]
+        if token in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
+            cursor += 2
+            continue
+        if not token.startswith(("-", "+")) or token in {"-", "--", "+"}:
+            break  # Remaining arguments belong to the script.
+        if token.startswith("-") and not token.startswith("--") and "c" in token:
+            if cursor + 1 >= len(tokens):
+                return None
+            return tokens[cursor + 1]
+        cursor += 1
     return None
 
 

@@ -24,8 +24,8 @@ class HookStateTests(unittest.TestCase):
         with patch.object(codex_hook, "_dispatch_data", side_effect=[
             codex_hook._context("PreToolUse", "a" * 182), None
         ]) as dispatch:
-            codex_hook._dispatch_combined((codex_hook.PRE_SHELL_TRANSPORT, "mainframe-skill-reminder"),
-                                          Path("."), {"hook_event_name": "PreToolUse"})
+            codex_hook._dispatch_combined(("mainframe-rg-short-replace", "mainframe-skill-reminder"),
+                                          self.state, dict(hook_event_name="PreToolUse", session_id="s", tool_use_id="op"))
         self.assertEqual(dispatch.call_args.kwargs["budget"], codex_hook.MAX_MESSAGE_CHARS - 184)
 
     def test_scoped_todo_bridge_keeps_older_reminder_callback(self):
@@ -42,13 +42,29 @@ class HookStateTests(unittest.TestCase):
             result = codex_hook._dispatch_data(codex_hook.PRE_EVENT_TRANSPORT, self.state, payload)
         self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "rg advice\n\nlegacy method")
 
+    def test_replay_does_not_buy_extra_space_for_omitted_advice_or_bypass_a_guard(self):
+        (self.state.parent / "skill_reminder.py").write_text(
+            'def advisory(*args, budget=1600): return "testing" if budget >= 1590 else None\n')
+        payload = dict(hook_event_name="PreToolUse", tool_name="Bash", session_id="scope",
+                       tool_use_id="one", tool_input={"command": "rg -r value foo . && pytest"})
+        guards = {"mainframe-skill-reminder": object(), "mainframe-rg-short-replace": SimpleNamespace(advisory_message=lambda _: "rg correction"),
+                  "mainframe-secret-access": SimpleNamespace(decision_reason=lambda _: None)}
+        with patch.object(codex_hook, "ROOT", self.state.parent), patch.object(
+                codex_hook, "_load_detector", side_effect=guards.get):
+            def invoke():
+                return codex_hook._dispatch_data(codex_hook.PRE_EVENT_TRANSPORT, self.state, payload)
+            self.assertEqual(invoke()["hookSpecificOutput"]["additionalContext"], "rg correction")
+            self.assertIsNone(invoke())
+            guards["mainframe-secret-access"].decision_reason = lambda _: "stop"
+            self.assertEqual(invoke()["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_denial_preserves_skill_budget(self):
         with patch.object(codex_hook, "_dispatch_data", return_value=codex_hook._deny("stop")) as dispatch:
             output = codex_hook._dispatch_combined(
-                (codex_hook.PRE_SHELL_TRANSPORT, "mainframe-skill-reminder"),
-                Path("."), {"hook_event_name": "PreToolUse"})
+                (*codex_hook.PRE_SHELL_HOOKS, "mainframe-skill-reminder"),
+                self.state, {"hook_event_name": "PreToolUse"})
         self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
-        dispatch.assert_called_once()
+        self.assertEqual(tuple(call.args[0] for call in dispatch.call_args_list), codex_hook.PRE_SHELL_HOOKS)
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="mainframe-hook-state-test-")
@@ -156,7 +172,7 @@ class HookStateTests(unittest.TestCase):
         self.assertLessEqual(len(output["hookSpecificOutput"]["additionalContext"]), 1600)
 
     def test_post_edit_combines_channels_and_isolates_scanner_failure(self):
-        data = {"hook_event_name": "PostToolUse", "tool_name": "apply_patch"}
+        data = dict(hook_event_name="PostToolUse", tool_name="apply_patch", session_id="s", tool_use_id="op")
         messages = ("Quality finding\n" + "q" * 1200,
                     "Fallow finding\n" + "f" * 1200,
                     "Commit checkpoint\n" + "c" * 1200)
@@ -183,7 +199,7 @@ class HookStateTests(unittest.TestCase):
             self.assertIn("Commit checkpoint", result)
 
     def test_post_edit_keeps_unicode_and_multiline_channel_prefixes_within_wire_budget(self):
-        data = {"hook_event_name": "PostToolUse", "tool_name": "apply_patch"}
+        data = dict(hook_event_name="PostToolUse", tool_name="apply_patch", session_id="s", tool_use_id="op")
         messages = [label + "\n" + "😀" * 1500 for label in ("QUALITY", "FALLOW", "CHECKPOINT")]
         with (patch.object(codex_hook, "_dispatch_quality", return_value=codex_hook._context("PostToolUse", messages[0])),
               patch.object(codex_hook, "_dispatch_fallow", return_value=codex_hook._context("PostToolUse", messages[1])),

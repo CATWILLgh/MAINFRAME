@@ -57,6 +57,14 @@ SECRET_PATTERNS = (
 )
 
 PLACEHOLDER_KEYWORDS = (b"example", b"placeholder")
+# Ignore one skipped simple command. Quoted separators stay inside its arguments.
+_SKIPPED = re.compile(
+    r"""\A\s*(?:false\s*&&|true\s*\|\||exit(?:\s+[0-9]+)?\s*;)"""
+    r"""(?:[^;&|()\n'"\\`]|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)*(?:;|\Z)"""
+)
+# A literal output path is never a command argument. Leave expansions intact.
+_OUTPUT_PATH = r"""(?:[A-Za-z0-9_./-]+|'[^'\n]+'|"[A-Za-z0-9_./ -]+")"""
+_OUTPUT = re.compile(r"(?:2>&1|[12]?>>?[ \t]*" + _OUTPUT_PATH + r")(?=[ \t\n;&|<>]|$)")
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
 _QUOTED_OR_ESCAPED = r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]"""
 _SHELL_CONTROL = re.compile(_QUOTED_OR_ESCAPED + r"|([;&|()]+)")
@@ -208,40 +216,63 @@ def _line_heredocs(line: str) -> list[tuple[str, bool]]:
 def _strip_heredoc_bodies(command: str) -> str:
     output: list[str] = []
     pending: list[tuple[str, bool]] = []
-    lexical_buffer = ""
+    quote = ""
+    header = []
+    boundary = True
     for line in command.splitlines(keepends=True):
         if pending:
             delimiter, strip_tabs = pending[0]
             candidate = line.rstrip("\r\n")
-            if strip_tabs:
-                candidate = candidate.lstrip("\t")
-            if candidate == delimiter:
+            if (candidate.lstrip("\t") if strip_tabs else candidate) == delimiter:
                 pending.pop(0)
-                if not pending:
-                    output.append(";\n")
             continue
-        output.append(line)
-        lexical_buffer += line
-        try:
-            declarations = _line_heredocs(lexical_buffer)
-        except InspectionUnavailable:
-            # Shell quotes and escaped newlines may legitimately span physical
-            # lines, notably in a multi-line `git commit -m` message. Keep the
-            # fragment until shlex can decide it as a whole. A truly malformed
-            # command is still rejected by the final parse below.
+        i = 0
+        while i < len(line):
+            char = line[i]
+            if not quote and boundary and char == "#":
+                break
+            if char == "\\" and quote != "'" and i + 1 < len(line):
+                if line[i + 1] == "\n":
+                    break
+                header.append(line[i:i + 2])
+                boundary = False
+                i += 2
+                continue
+            if not quote and (char == ">" or (boundary and char in "12")):
+                target = _OUTPUT.match(line, i)
+                if target:
+                    header.append(" ")
+                    boundary = True
+                    i = target.end()
+                    continue
+            if char in "'\"":
+                if not quote:
+                    quote = char
+                elif quote == char:
+                    quote = ""
+            boundary = not quote and char in " \t\n;&|()<>"
+            header.append(char)
+            i += 1
+        if quote or (i < len(line) and line[i] == "\\"):
             continue
-        lexical_buffer = ""
-        pending.extend(declarations)
-    if pending:
+        logical = "".join(header).strip()
+        header_end = next((token for token in reversed(header) if token.strip()), "")
+        header.clear()
+        boundary = True
+        if logical:
+            if "<<" in logical:
+                pending.extend(_line_heredocs(logical))
+            output.append(logical)
+            continued = logical.endswith((";", "&", "|", "(")) and header_end == logical[-1]
+            output.append(" " if continued else " ; ")
+    if pending or quote or header:
         raise InspectionUnavailable("shell_parse")
-    if lexical_buffer:
-        _line_heredocs(lexical_buffer)
     return "".join(output)
 
 
 def _tokenize(command: str) -> list[tuple[str, bool]]:
     try:
-        return _shell_tokens(_strip_heredoc_bodies(command), _SHELL_CONTROL)
+        return _shell_tokens(_SKIPPED.sub("", _strip_heredoc_bodies(command), count=1), _SHELL_CONTROL)
     except ValueError as exc:
         raise InspectionUnavailable("shell_parse") from exc
 
@@ -291,11 +322,19 @@ def _nested_command(tokens: list[str]) -> str | None:
         return None
     if os.path.basename(tokens[index]) == "eval":
         return " ".join(tokens[index + 1 :]) if index + 1 < len(tokens) else None
-    for offset, token in enumerate(tokens[index + 1 :], index + 1):
-        if token == "-c" or (token.startswith("-") and "c" in token[1:]):
-            if offset + 1 >= len(tokens):
+    cursor = index + 1
+    while cursor < len(tokens):
+        token = tokens[cursor]
+        if token in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
+            cursor += 2
+            continue
+        if not token.startswith(("-", "+")) or token in {"-", "--", "+"}:
+            break  # Remaining arguments belong to the script.
+        if token.startswith("-") and not token.startswith("--") and "c" in token:
+            if cursor + 1 >= len(tokens):
                 raise InspectionUnavailable("nested_shell_missing_command")
-            return tokens[offset + 1]
+            return tokens[cursor + 1]
+        cursor += 1
     return None
 
 
@@ -512,6 +551,8 @@ def parse_commit_invocations(command: str, cwd: str, *, depth: int = 0) -> list[
         if nested is not None:
             invocations.extend(parse_commit_invocations(nested, effective_cwd, depth=depth + 1))
             continue
+        if command_name in SHELLS:
+            continue  # Script arguments are data.
         if command_name == "env" and not any("git" in word for word in segment):
             continue
         candidate = _unwrap_env(segment)

@@ -273,6 +273,21 @@ class DestructiveOperationsTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNotNone(self.decide(command))
 
+    def test_script_data_redirects_and_skipped_segments_are_not_commands(self):
+        for command in ("bash script.sh -c 'git reset --hard'", "bash -- script.sh -c 'git reset --hard'",
+                        "false && git reset --hard; echo ok", "true || git reset --hard\n", "git branch --list > -D",
+                        "git branch --list > '-D'", "git branch --list > -D.log", "rm -r .cache > /",
+                        "false && git reset --hard 'data; test'; echo ok",
+                        "set -euo pipefail\ncat <<'DOC'\ngit reset --hard\nDOC",
+                        "set -e\ncat <<'DOC' > guide.md\ngit reset --hard\nDOC",
+                        "cat <<-'DOC'\n\tgit reset --hard\n\tDOC", "cat <<DOC\ngit reset --hard\nDOC"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command))
+        for command in ("bash -o pipefail -lc 'git reset --hard'", "false && echo ok; git reset --hard",
+                        "false && echo 'ok; next'; git reset --hard", "git reset --hard>log",
+                        "cat <<DOC\n$(git reset --hard)\nDOC", "git reset --hard > log"):
+            self.assertTrue(self.decide(command))
+
     def test_only_plain_literal_cat_heredoc_is_inert(self) -> None:
         example = "cat <<'DOC'\ngit reset --hard\nDOC"
         self.assertIsNone(self.decide(example))

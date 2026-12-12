@@ -134,7 +134,9 @@ register the four Bash pre-action detectors through one private
 advice share `mainframe-post-edit`. Preserve existing split callbacks when native
 disable choices would be lost by merging them. The bridge isolates detector
 exceptions, preserves individual disable markers, deduplicates advice, and
-aggregates output with denial taking precedence.
+aggregates output with denial taking precedence. Recheck guards on replay.
+Concurrent post-edit copies yield to one live handler per session and
+operation. Conflicting native response aliases cannot establish authorship.
 SessionStart root capture and the Write/Edit/Stop quality lifecycle remain
 separate registrations because they consume different events and state.
 

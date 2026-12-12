@@ -3394,6 +3394,10 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
             for row in current_rows:
                 rows_by_fingerprint.setdefault(row.fingerprint, []).append(row)
             records = active.setdefault(str(file_path), {})
+            # Carry attribution only through a continuous chain of this scope's edits.
+            for record in records.values():
+                if record.get("revision") and record["revision"] == before_record.get("revision"):
+                    record["revision"] = scan.revision
             for fingerprint, current_count in after_counts.items():
                 representative = rows_by_fingerprint[fingerprint][0]
                 before_data = before.get(
@@ -3408,7 +3412,7 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
                 label, before_count, before_channel, before_blocking = before_data
                 if before_channel != representative.channel:
                     before_count = 0
-                if current_count <= before_count or fingerprint in records:
+                if current_count <= before_count or records.get(fingerprint, {}).get("revision") == scan.revision:
                     continue
                 added_rows = rows_by_fingerprint[fingerprint][before_count:current_count]
                 new_rows.extend((file_path, row) for row in added_rows)
@@ -3416,6 +3420,7 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
                     records[fingerprint] = {
                         "label": label,
                         "baseline": before_count,
+                        "revision": scan.revision,
                         "channel": representative.channel,
                     }
             if not records:
@@ -3504,6 +3509,10 @@ def _current_unresolved(
                         "At least one attributed finding had invalid temporary state.",
                     )
                 )
+                continue
+            if record.get("revision") != scan.revision:
+                issues.append(ScanIssue("boundary:changed-owner",
+                                        "File changed outside this edit chain. Check finding attribution."))
                 continue
             unresolved.extend(
                 (path, row)

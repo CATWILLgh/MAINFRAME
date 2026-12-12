@@ -73,6 +73,21 @@ class RgShortReplaceTests(unittest.TestCase):
         self.assertTrue(DETECTOR.advisory_message("rg -e --help -r value ."))
         self.assertTrue(DETECTOR.advisory_message("false && echo ok; rg -r value ."))
 
+    def test_script_data_redirects_and_skipped_segments_are_not_commands(self):
+        for command in ("bash script.sh -c 'rg -r value foo'", "bash -- script.sh -c 'rg -r value foo'",
+                        "false && rg -r value foo; echo ok", "true || rg -r value foo\n", "rg pattern > -r",
+                        "rg pattern > '-r'", "rg pattern > -r.log",
+                        "false && rg -r value foo 'data; test'; echo ok",
+                        "set -euo pipefail\ncat <<'DOC'\nrg -r value foo\nDOC",
+                        "set -e\ncat <<'DOC' > guide.md\nrg -r value foo\nDOC",
+                        "cat <<-'DOC'\n\trg -r value foo\n\tDOC", "cat <<DOC\nrg -r value foo\nDOC"):
+            with self.subTest(command=command):
+                self.assertIsNone(DETECTOR.advisory_message(command))
+        for command in ("bash -o pipefail -lc 'rg -r value foo'", "false && echo ok; rg -r value foo",
+                        "false && echo 'ok; next'; rg -r value foo", "rg -r value foo>log",
+                        "cat <<DOC\n$(rg -r value foo)\nDOC", "rg -r value foo > log"):
+            self.assertTrue(DETECTOR.advisory_message(command))
+
     def test_only_plain_literal_cat_heredoc_is_inert(self) -> None:
         example = 'cat << "DOC"\nrg -r value foo\nDOC\n'
         self.assertIsNone(DETECTOR.advisory_message(example))

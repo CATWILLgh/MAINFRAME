@@ -202,7 +202,11 @@ require their own evidence.
 Fresh extended Desktop mappings group successful-edit quality, Fallow, and
 checkpoint advice in the private `mainframe-post-edit` transport.
 `mainframe-before-shell` also groups shell guards and skill advice. Both isolate
-detector failures and emit one bounded context. Existing split layouts keep
+detector failures and emit one bounded context. Concurrent post-edit copies
+yield to one live handler per recipient and operation. Shell replays still
+check denials without gaining extra reminder space. For patch attribution,
+honor named context, the first matching block and end-of-file placement.
+Existing split layouts keep
 their group/handler cardinality and positions, preserving independent native
 disable choices. Older mappings retain their supported detector set.
 These source changes require delivery and native trust review before a live

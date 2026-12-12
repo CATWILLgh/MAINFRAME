@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 import difflib
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -357,6 +358,8 @@ def _edit_verifier(data, cwd, workspace, tool):
 
 def _unattributed_edit(data):
     response = _native_value(data, "tool_response", "toolResponse")
+    if response is _MISSING and "tool_response" in data and "toolResponse" in data:
+        return True
     return isinstance(response, dict) and any(response.get(key) is True for key in
                                               ("userModified", "isError", "is_error", "error"))
 
@@ -511,14 +514,18 @@ def _edit_images(data: dict, cwd: str, workspace: str, tool: str):
     return path, before, after, created, wholly_owned
 
 
-def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
-    root = Path(workspace)
-    path, before, after, created, wholly_owned = _edit_images(data, cwd, workspace, tool)
+def _fallow_postimage(path: Path, limit: int) -> bytes:
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(descriptor, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise ValueError("postimage is not a regular file")
-        observed = stream.read(FALLOW_MAX_BYTES + 1)
+            raise ValueError("nonregular addressed postimage")
+        return stream.read(limit + 1)
+
+
+def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
+    root = Path(workspace)
+    path, before, after, created, wholly_owned = _edit_images(data, cwd, workspace, tool)
+    observed = _fallow_postimage(path, FALLOW_MAX_BYTES)
     if observed != after.encode("utf-8"):
         raise ValueError("addressed postimage changed")
     relative = path.relative_to(root).as_posix()
@@ -527,7 +534,7 @@ def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
                                         tofile="b/" + relative))
     if len(diff.encode("utf-8")) > FALLOW_MAX_BYTES:
         raise ValueError("oversized edit diff")
-    return [str(path)], wholly_owned, diff
+    return [str(path)], wholly_owned, diff, {path: observed}
 
 
 def _fallow_dispatch(data: dict, state: Path, event: str) -> dict | None:
@@ -544,12 +551,17 @@ def _fallow_dispatch(data: dict, state: Path, event: str) -> dict | None:
         return None
     workspace = _project_root(cwd)
     try:
-        affected, owned, diff = _fallow_diff(data, cwd, workspace, tool)
+        affected, owned, diff, images = _fallow_diff(data, cwd, workspace, tool)
         if not diff:
             return None
         if not claim_event(data, state, "mainframe-fallow-quality:scan", ttl=30):
             return None
         result = detector.analyze(workspace, affected, diff, wholly_owned_paths=owned, timeout_seconds=7)
+        # The analyzer reads live files. Discard stale findings before claiming delivery.
+        if result.advisory:
+            for path, image in images.items():
+                if path.resolve() != path or _fallow_postimage(path, len(image)) != image:
+                    return None
         message = result.advisory or result.unavailable
         unavailable = "scanner" if not result.advisory and result.unavailable else None
     except (OSError, ValueError, RuntimeError, UnicodeError):
@@ -612,9 +624,18 @@ def _combine_pre_shell(outputs: list[dict], event: str) -> dict | None:
 
 def _dispatch_composite(names: tuple[str, ...], data: dict, state: Path) -> list[dict]:
     outputs = []
+    owner = None
     for name in names:
         try:
-            output = _dispatch_data(name, state, data)
+            if name in PRE_SHELL_HOOKS:
+                output = _dispatch_data(name, state, data, grouped=True)
+                if output and output["hookSpecificOutput"].get("additionalContext"):
+                    if owner is None:
+                        owner = claim_event(data, state, PRE_SHELL_TRANSPORT)
+                    if not owner:
+                        continue
+            else:
+                output = _dispatch_data(name, state, data)
             if output is not None:
                 outputs.append(output)
         except Exception:
@@ -627,6 +648,37 @@ def _combine_post_edit(outputs: list[dict]) -> dict | None:
     advice = [{"hookSpecificOutput": {"additionalContext": item.get("hookSpecificOutput", {}).get("additionalContext")}}
               for item in outputs]
     return _combine_pre_shell(advice, "PostToolUse")
+
+
+def _post_edit(data: dict, state: Path) -> dict | None:
+    """One live owner for all channels. Never hold a shared writer during scans."""
+    identity = _event_identity(data)
+    key = hashlib.sha256("\0".join((POST_EDIT_TRANSPORT, *identity)).encode()).hexdigest() if identity else None
+    if not key or state.is_symlink():
+        return None
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = state.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        return None
+    lock = state / (key[:32] + ".json.lock")
+    try:
+        lock.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(lock, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), lock.lstat()):
+                return None
+        except (BlockingIOError, FileNotFoundError):
+            return None
+        try:
+            return _combine_post_edit(_dispatch_composite(POST_EDIT_HOOKS, data, state))
+        finally:
+            lock.rmdir()
+    finally:
+        os.close(fd)
 
 
 def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
@@ -654,7 +706,7 @@ def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
     return _native_output(event, "additionalContext", message) if message else None
 
 
-def _dispatch_data(name: str, state: Path, data: dict) -> dict | None:
+def _dispatch_data(name: str, state: Path, data: dict, *, grouped=False) -> dict | None:
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
     event = _native_value(data, "hook_event_name", "hookEventName")
@@ -670,7 +722,7 @@ def _dispatch_data(name: str, state: Path, data: dict) -> dict | None:
     if name == POST_EDIT_TRANSPORT:
         if event != "PostToolUse" or _native_value(data, "tool_name", "toolName") not in {"Write", "Edit"}:
             return None
-        return _combine_post_edit(_dispatch_composite(POST_EDIT_HOOKS, data, state))
+        return _post_edit(data, state)
     if name == "mainframe-destructive-operations" and event == "SessionStart":
         session_root(data, state, capture=True)
         return None
@@ -720,7 +772,7 @@ def _dispatch_data(name: str, state: Path, data: dict) -> dict | None:
         message = detector.advisory_message(command)
     if not isinstance(message, str) or not message:
         return None
-    if not claim_event(data, state, name):
+    if not grouped and not claim_event(data, state, name):
         return None
     return _native_output(event, "additionalContext", message)
 

@@ -598,6 +598,14 @@ class CurrentZCodeFallowTests(unittest.TestCase):
         with patch.object(zcode_hook, "_load_detector", return_value=self.detector):
             return zcode_hook.dispatch(FALLOW, self.state, io.BytesIO(json.dumps(payload or self.payload).encode()))
 
+    def test_fallow_discards_finding_when_the_target_changes_during_analysis(self):
+        def analyze(*args, **kwargs):
+            self.path.write_text("const after = 3;\n")
+            return SimpleNamespace(advisory="stale finding", unavailable=None)
+        self.detector.analyze = analyze
+        self.assertIsNone(self.invoke())
+        self.assertEqual(self.path.read_text(), "const after = 3;\n")
+
     def test_post_transport_combines_and_deduplicates_independent_advice(self):
         messages = {"mainframe-code-quality": "quality", FALLOW: "fallow",
                     "mainframe-commit-checkpoint": "checkpoint"}

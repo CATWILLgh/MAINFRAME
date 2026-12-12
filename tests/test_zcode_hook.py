@@ -590,7 +590,7 @@ class ZCodeEventStateTests(unittest.TestCase):
                 "session_id": "session", "cwd": str(self.state.parent), "tool_use_id": "op"}
         detector = SimpleNamespace(analyze=lambda *args, **kwargs: SimpleNamespace(
             advisory=None, unavailable="scanner unavailable"))
-        diff = (["worker.ts"], [], "diff")
+        diff = (["worker.ts"], [], "diff", {})
         with patch.object(zcode_hook, "_load_detector", return_value=detector), patch.object(
             zcode_hook, "_fallow_diff", side_effect=[diff, ValueError(), diff, ValueError()]
         ):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import difflib
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -303,13 +304,12 @@ def _patch_blocks(patch: str):
 
 def _reverse_update(after: list[str], body: list[str], *, matches_before=None) -> list[str]:
     hunks = []
-    for line in body:
+    end_of_file = body[-1:] == ["*** End of File"]
+    for line in body[:-1] if end_of_file else body:
         if line == "@@" or line.startswith("@@ "):
-            hunks.append([])
-        elif line == "*** End of File":
-            continue
+            hunks.append((line[3:], []))
         elif hunks and line.startswith((" ", "+", "-")):
-            hunks[-1].append(line)
+            hunks[-1][1].append(line)
         else:
             raise ValueError("unsupported update hunk")
     if not hunks or len(hunks) * len(after) > 16_000_000:
@@ -317,31 +317,42 @@ def _reverse_update(after: list[str], body: list[str], *, matches_before=None) -
     replacements = []
     previous_end = 0
     postimage = "\n" + "\n".join(after) + "\n"
-    for hunk in hunks:
+    for index, (context, hunk) in enumerate(hunks):
         old = [line[1:] for line in hunk if line[0] != "+"]
         new = [line[1:] for line in hunk if line[0] != "-"]
         if not new:
             raise ValueError("unanchored deletion")
         anchor = "\n" + "\n".join(new) + "\n"
-        position = postimage.find(anchor)
-        if position < 0:
-            raise ValueError("missing update")
-        if postimage.find(anchor, position + 1) >= 0:
-            # One repeated anchor can still be attributed by an exact preimage hash.
-            # Fallow has no such proof. Never enumerate combinations of hunks.
-            if matches_before and len(hunks) == 1:
+        # Match the forward edit's search position as well as the reverse hash.
+        cursor = previous_end
+        if context:
+            cursor = after.index(context, cursor) + 1
+        at_end = not old or (end_of_file and index == len(hunks) - 1)
+        if at_end:
+            start = len(after) - len(new)
+            if start < cursor or after[start:] != new:
+                raise ValueError("missing end-of-file update")
+        else:
+            position = postimage.find(anchor)
+            if position < 0:
+                raise ValueError("missing update")
+            if postimage.find(anchor, position + 1) >= 0:
+                if not matches_before or len(hunks) != 1:
+                    raise ValueError("ambiguous update")
                 for _ in range(8):
                     start = postimage.count("\n", 0, position)
-                    candidate = after[:start] + old + after[start + len(new):]
-                    if matches_before(candidate):
-                        return candidate
+                    if start >= cursor and matches_before(after[:start] + old + after[start + len(new):]):
+                        break
                     position = postimage.find(anchor, position + 1)
                     if position < 0:
-                        break
-            raise ValueError("ambiguous update")
-        start = postimage.count("\n", 0, position)
-        if start < previous_end:
-            raise ValueError("ambiguous or overlapping update")
+                        raise ValueError("missing original")
+                else:
+                    raise ValueError("ambiguous update")
+            start = postimage.count("\n", 0, position)
+            original = "\n" + "\n".join(old) + "\n"
+            prior = "\n" + "\n".join(after[cursor:start] + old) + "\n"
+            if start < cursor or prior.find(original) != len(prior) - len(original):
+                raise ValueError("earlier matching context")
         previous_end = start + len(new)
         replacements.append((start, previous_end, old))
     before = list(after)
@@ -380,9 +391,17 @@ def _capture_fallow_additions(data: dict, state: Path, workspace: str, patch: st
     claim_event(data, state, _fallow_add_key(workspace, patch), ttl=FALLOW_PRE_TTL)
 
 
+def _fallow_postimage(path: Path, limit: int) -> bytes:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("nonregular addressed postimage")
+        return stream.read(limit + 1)
+
+
 def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: bool):
     root, cwd = Path(workspace), Path(data["cwd"]).resolve(strict=True)
-    diffs, affected, created = [], [], []
+    diffs, affected, created, images = [], [], [], {}
     total = 0
     if any(PATCH_MOVE.match(line) for line in patch.splitlines()):
         raise ValueError("unsupported move attribution")
@@ -392,11 +411,8 @@ def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: 
         path = _fallow_path(raw, root, cwd)
         if operation == "Delete" or not path.is_file():
             raise ValueError("missing addressed postimage")
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(descriptor, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise ValueError("nonregular addressed postimage")
-            raw_after = stream.read(FALLOW_MAX_BYTES + 1)
+        raw_after = _fallow_postimage(path, FALLOW_MAX_BYTES - total)
+        images[path] = raw_after
         total += len(raw_after)
         if total > FALLOW_MAX_BYTES or len(affected) >= FALLOW_MAX_PATHS or str(path) in affected:
             raise ValueError("oversized or repeated edit scope")
@@ -416,7 +432,7 @@ def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: 
     diff = "".join(diffs)
     if len(diff.encode("utf-8")) > FALLOW_MAX_BYTES:
         raise ValueError("oversized diff")
-    return affected, created, diff
+    return affected, created, diff, images
 
 
 def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
@@ -447,12 +463,17 @@ def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
     unavailable = None
     try:
         additions_verified = has_add and _has_event(data, state, _fallow_add_key(workspace, patch))
-        affected, created, diff = _fallow_diff(data, workspace, patch, additions_verified=additions_verified)
+        affected, created, diff, images = _fallow_diff(data, workspace, patch, additions_verified=additions_verified)
         if not affected or not diff:
             return None
         if not claim_event(data, state, "mainframe-fallow-quality:scan", ttl=30):
             return None
         result = detector.analyze(workspace, affected, diff, wholly_owned_paths=created, timeout_seconds=7)
+        # The analyzer reads live files. Discard stale findings before claiming delivery.
+        if result.advisory:
+            for path, image in images.items():
+                if path.resolve() != path or _fallow_postimage(path, len(image)) != image:
+                    return None
         message = result.advisory or result.unavailable
         unavailable = "scanner" if result.unavailable else None
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
@@ -627,22 +648,60 @@ def _combine_pre_shell(outputs: list[dict], event: str) -> dict | None:
 def _dispatch_combined(names: tuple[str, ...], state: Path, data: dict,
                        *, shell_cwd: Path | None = None) -> dict | None:
     outputs = []
+    owner = None
     for name in names:
         try:
             if name == "mainframe-skill-reminder":
                 prior = [item["hookSpecificOutput"] for item in outputs]
-                if any(item.get("permissionDecision") == "deny" for item in prior):
+                if owner is False or any(item.get("permissionDecision") == "deny" for item in prior):
                     continue
                 used = sum(len(item["additionalContext"]) + 2 for item in prior if item.get("additionalContext"))
                 output = _dispatch_data(name, state, data, budget=MAX_MESSAGE_CHARS - used)
             else:
-                output = _dispatch_data(name, state, data, shell_cwd=shell_cwd)
+                output = _dispatch_data(name, state, data, shell_cwd=shell_cwd, grouped=True)
+                if name in PRE_SHELL_HOOKS and output and output["hookSpecificOutput"].get("additionalContext"):
+                    # Share one advisory receipt. Every delivery still evaluates every guard.
+                    if owner is None:
+                        owner = False
+                        owner = claim_event(data, state, PRE_SHELL_TRANSPORT)
+                    if not owner:
+                        continue
         except Exception:
             continue
         if output is not None:
             outputs.append(output)
     event = data.get("hook_event_name")
     return _combine_pre_shell(outputs, event) if isinstance(event, str) else None
+
+
+def _post_edit(data: dict, state: Path) -> dict | None:
+    """One live owner for all channels. Never hold a shared writer during scans."""
+    key = _event_key(data, POST_EDIT_TRANSPORT)
+    if not key or state.is_symlink():
+        return None
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = state.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        return None
+    lock = state / (key[:32] + ".json.lock")
+    try:
+        lock.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(lock, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), lock.lstat()):
+                return None
+        except (BlockingIOError, FileNotFoundError):
+            return None
+        try:
+            return _dispatch_combined(POST_EDIT_HOOKS, state, data)
+        finally:
+            lock.rmdir()
+    finally:
+        os.close(fd)
 
 
 def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
@@ -692,7 +751,7 @@ def _dispatch_selection(data: dict) -> dict | None:
 
 
 def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None = None,
-                   budget: int = MAX_MESSAGE_CHARS) -> dict | None:
+                   budget: int = MAX_MESSAGE_CHARS, grouped: bool = False) -> dict | None:
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
     event = data.get("hook_event_name")
@@ -737,11 +796,11 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
     if name == PRE_SHELL_TRANSPORT:
         return _dispatch_combined(PRE_SHELL_HOOKS, state, data, shell_cwd=shell_cwd)
     if name == PRE_EVENT_TRANSPORT:
-        return _dispatch_combined((PRE_SHELL_TRANSPORT, "mainframe-skill-reminder"),
-                                  state, data, shell_cwd=shell_cwd)
+        checks = () if (ROOT / (".disabled-" + PRE_SHELL_TRANSPORT)).exists() else PRE_SHELL_HOOKS
+        return _dispatch_combined((*checks, "mainframe-skill-reminder"), state, data, shell_cwd=shell_cwd)
     if name == POST_EDIT_TRANSPORT:
         if event == "PostToolUse" and data.get("tool_name") == "apply_patch":
-            return _dispatch_combined(POST_EDIT_HOOKS, state, data)
+            return _post_edit(data, state)
         return None
     if name == "mainframe-skill-reminder":
         if event != "SubagentStart" and (event not in {"PreToolUse", "PostToolUse"} or data.get("tool_name") != "Bash"):
@@ -792,7 +851,7 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
         message = result.advisory
     else:
         message = detector.advisory_message(command)
-    if isinstance(message, str) and message and not review and claim_event(data, state, name):
+    if isinstance(message, str) and message and not review and (grouped or claim_event(data, state, name)):
         return _context(event, message)
     return None
 

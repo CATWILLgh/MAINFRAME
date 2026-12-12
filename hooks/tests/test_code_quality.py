@@ -1445,6 +1445,45 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIn("module.py:1", blocked.block_reason or "")
         self.assertNotIn("implement real behavior", blocked.block_reason or "")
 
+    def test_external_replacement_cannot_transfer_an_identical_finding(self):
+        file = self.workspace / "sample.go"
+        marker = "// TODO: implement real behavior\n"
+        file.write_text("package p\n")
+        self.capture("a", "first", file)
+        file.write_text("package p\n" + marker + "var a = 1\n")
+        self.after("a", "first")
+        self.assertIn("TODO", self.completion("a").block_reason or "")
+        file.write_text("package p\nvar a = 1\n" + marker)
+        result = self.completion("a")
+        self.assertIsNone(result.block_reason)
+        self.assertIn("attribution", result.advisory or "")
+        self.assertEqual(self.completion("a"), QUALITY.QualityResult())
+        self.capture("a", "unrelated", file)
+        file.write_text(file.read_text() + "var b = 2\n")
+        self.after("a", "unrelated")
+        self.assertIsNone(self.completion("a").block_reason)
+
+    def test_unversioned_finding_cannot_block_or_hide_a_new_duplicate(self):
+        file = self.workspace / "sample.go"
+        marker = "// TODO: implement real behavior\n"
+        file.write_text("package p\n")
+        self.capture("a", "legacy", file)
+        file.write_text("package p\n" + marker)
+        self.after("a", "legacy")
+        state_file, = self.state.glob("*.json")
+        state = json.loads(state_file.read_text())
+        records, = state["findings"].values()
+        record, = records.values()
+        del record["revision"]
+        state_file.write_text(json.dumps(state))
+        self.assertIsNone(self.completion("a").block_reason)
+        self.capture("a", "new", file)
+        file.write_text("package p\n" + marker * 2)
+        self.after("a", "new")
+        blocked = self.completion("a").block_reason or ""
+        self.assertIn("sample.go:3", blocked)
+        self.assertNotIn("sample.go:2", blocked)
+
     def test_removing_finding_clears_state_and_allows_completion(self) -> None:
         file = self.workspace / "module.py"
         file.write_text("value = 1\n", encoding="utf-8")

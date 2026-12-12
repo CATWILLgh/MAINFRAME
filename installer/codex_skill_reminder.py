@@ -244,7 +244,7 @@ def _begin_write(connection):
     connection.execute("PRAGMA busy_timeout=750")
 
 
-def reserve_many(state, scope, keys, seen=(), *, fits=None, event=None):
+def reserve_many(state, scope, keys, seen=(), *, fits=None, event=None, methods=None):
     """Atomically account for one event. Count suggestions, not envelopes."""
     if not keys and not seen:
         return []
@@ -290,8 +290,15 @@ def reserve_many(state, scope, keys, seen=(), *, fits=None, event=None):
             remaining -= 1
             if send:
                 selected.append(key)
-        if omitted and selected and replay and remaining:
-            con.execute('INSERT INTO reminders VALUES (?,?,0,?)', (scope, replay, now+TTL))
+        # A delivered caution also shows its method. Charge only for the caution.
+        awareness = [replay] if omitted and selected and replay else []
+        if methods:
+            awareness.extend(methods[key] for key in selected if key in methods)
+        for key in dict.fromkeys(awareness):
+            if not remaining:
+                break
+            remaining -= con.execute('INSERT OR IGNORE INTO reminders VALUES (?,?,0,?)',
+                                     (scope, key, now+TTL)).rowcount
         return selected
 
 
@@ -319,7 +326,8 @@ def operation_message(state, scope, operations, detector, methods, budget=1600, 
         return f"MAINFRAME skill reminder: {' '.join(notes)} See {locations}."
 
     # Keep whole paths inside the native message budget. Never charge for omissions.
-    selected = reserve_many(state, scope, hints, event=event, fits=lambda keys: len(render(keys)) <= budget)
+    selected = reserve_many(state, scope, hints, event=event, fits=lambda keys: len(render(keys)) <= budget,
+                            methods={key: name for key, (name, note) in hints.items() if note})
     return render(selected) if selected else None
 
 

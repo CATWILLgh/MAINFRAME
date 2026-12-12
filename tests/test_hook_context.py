@@ -5,7 +5,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
-from threading import Barrier
+from threading import Barrier, Event
 import unittest
 from unittest.mock import patch
 
@@ -22,6 +22,40 @@ def detector(name):
 
 
 class HookContextTests(unittest.TestCase):
+    def test_parallel_replay_cannot_split_a_post_edit_message(self):
+        for adapter in (codex_hook, zcode_hook):
+            with self.subTest(adapter=adapter.__name__), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                entered, release = Event(), Event()
+                original = adapter._dispatch_data
+                def invoke(operation):
+                    event = dict(hook_event_name="PostToolUse", session_id="shared", tool_use_id=operation,
+                                 tool_name="apply_patch" if adapter is codex_hook else "Edit")
+                    return adapter.dispatch(adapter.POST_EDIT_TRANSPORT, root, io.BytesIO(json.dumps(event).encode()))
+
+                def child(name, state, data, **kwargs):
+                    if name == adapter.POST_EDIT_TRANSPORT:
+                        return original(name, state, data, **kwargs)
+                    if data["tool_use_id"] == "first" and name == adapter.POST_EDIT_HOOKS[0]:
+                        if entered.is_set():
+                            return None  # The first delivery already owns the quality scan.
+                        entered.set()
+                        release.wait(5)
+                    return {"hookSpecificOutput": {"additionalContext": name}}
+
+                with patch.object(adapter, "_dispatch_data", side_effect=child), ThreadPoolExecutor(12) as pool:
+                    owner = pool.submit(invoke, "first")
+                    try:
+                        self.assertTrue(entered.wait(2))
+                        duplicates = list(pool.map(invoke, ["first"] * 49))
+                        self.assertFalse(any(duplicates))
+                        self.assertTrue(pool.submit(invoke, "other").result(2))
+                    finally:
+                        release.set()
+                    result = owner.result(2)["hookSpecificOutput"]["additionalContext"]
+                    self.assertEqual(result.split(), list(adapter.POST_EDIT_HOOKS))
+                    self.assertFalse(list(root.glob("*.lock")))
+
     def test_codex_add_over_existing_file_cannot_prove_introduction(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -125,6 +159,8 @@ class HookContextTests(unittest.TestCase):
                                     tool_response={"userModified": who == "user"})
                     if who == "stale":
                         data["tool_response"] = {"originalFile": original + "// TODO: finish behavior\n"}
+                    if who == "aliases":
+                        data["toolResponse"] = {"userModified": True}
                     if who == "conflict":
                         data["tool_response"] = {"filePath": "other.go"}
                     return adapter.dispatch(name, root / "state", io.BytesIO(json.dumps(data).encode()))
@@ -137,6 +173,7 @@ class HookContextTests(unittest.TestCase):
                     if adapter is zcode_hook:
                         invoke("stale", "PreToolUse")
                         invoke("conflict", "PreToolUse")
+                        invoke("aliases", "PreToolUse")
                     path.write_text(dirty)
                     self.assertNotIn("TODO", str(invoke("a", "PostToolUse")))
                     self.assertIsNone(invoke("a", "SubagentStop" if adapter is codex_hook else "Stop"))
@@ -145,7 +182,7 @@ class HookContextTests(unittest.TestCase):
                     if adapter is zcode_hook:
                         self.assertIsNone(invoke("user", "PostToolUse"))
                         self.assertIsNone(invoke("user", "Stop"))
-                        for who in ("stale", "conflict"):
+                        for who in ("stale", "conflict", "aliases"):
                             self.assertNotIn("TODO", str(invoke(who, "PostToolUse")))
                             self.assertIsNone(invoke(who, "Stop"))
 
@@ -236,7 +273,7 @@ class HookContextTests(unittest.TestCase):
             ], root)
             messages = (growth.ljust(470), note,
                         detector("mainframe-commit-checkpoint").MESSAGE)
-            data = {"hook_event_name": "PostToolUse", "tool_name": "apply_patch"}
+            data = dict(hook_event_name="PostToolUse", tool_name="apply_patch", session_id="s", tool_use_id="op")
             with (
                 patch.object(codex_hook, "_dispatch_quality", return_value=codex_hook._context("PostToolUse", messages[0])),
                 patch.object(codex_hook, "_dispatch_fallow", return_value=codex_hook._context("PostToolUse", messages[1])),

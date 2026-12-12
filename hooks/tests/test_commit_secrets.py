@@ -124,6 +124,22 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
         subprocess.run([sys.executable, "-c", script, str(SOURCE), str(self.root), str(fifo)],
                        check=True, timeout=3)
 
+    def test_commit_comments_newlines_and_script_arguments(self):
+        (self.root / "fixture").write_text(_token())
+        self.git("add", "fixture")
+        for command in ("# git commit -m ignored", "pwd # ; git commit -m ignored", "false && git commit -m x",
+                        "false && git commit -m 'text; more'; echo ok", "true || git commit -m x",
+                        "bash script.sh git commit", "bash script.sh -c 'git commit -m ignored'"):
+            with self.subTest(command=command):
+                self.assertEqual(self.check(command), DETECTOR.CheckResult())
+        for command in ("printf ready\ngit commit -m ok", "pwd # 'comment\ngit commit -m ok",
+                        "git commit -m ok > log", "git commit -m ok 2>/dev/null",
+                        "git commit -m ok > log 2>&1", r"echo ready\&" + "\ngit commit -m ok",
+                        "git commit -m ok # --dry-run", "git commit -m 'line\n# quoted'",
+                        "false && echo nope; git commit -m ok", "bash -o pipefail -lc 'git commit -m ok'"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.check(command).block_reason)
+
     def test_help_and_unrelated_oversized_input_need_no_commit_inspection(self):
         (self.root / "fixture").write_text(_token())
         self.git("add", "fixture")

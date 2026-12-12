@@ -835,6 +835,17 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
         self.assertEqual(decision.get("permissionDecision"), "deny")
         self.assertNotIn(secret, json.dumps(decision))
 
+    def test_fallow_discards_finding_when_an_addressed_file_changes_during_analysis(self):
+        target = self.workspace / "file.ts"
+        target.write_text("after\n")
+        text = "*** Begin Patch\n*** Update File: file.ts\n@@\n-before\n+after\n*** End Patch\n"
+        def analyze(*args, **kwargs):
+            target.write_text("other\n")
+            return SimpleNamespace(advisory="stale finding", unavailable=None)
+        with patch.object(codex_hook, "_load_detector", return_value=SimpleNamespace(analyze=analyze)):
+            self.assertIsNone(self.invoke("mainframe-fallow-quality", self.payload(text)))
+        self.assertEqual(target.read_text(), "other\n")
+
     def test_exact_post_patch_diff_excludes_unrelated_changes_and_retains_no_source(self):
         target = self.workspace / "file.ts"
         target.write_text("unrelated user line\nconst newValue = 2;\nanchor\n")
@@ -904,6 +915,24 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
             self.assertIn("unresolved", terminal["systemMessage"])
         self.assertNotEqual(seen[0][0], "shared-parent")
         self.assertEqual(seen[0], seen[1])
+
+    def test_reverse_patch_honors_named_context_and_end_of_file(self):
+        before = ["func a() {", "}", "func b() {", "}"]
+        marker = "// TODO: finish behavior"
+        for body, good, moved in (
+            (["@@ func a() {", "+" + marker, " }"], 1, 3),
+            (["@@ func b() {", "+" + marker, " }"], 3, 1),
+            (["@@", "+" + marker, " }"], 1, 3),
+            (["@@", "+" + marker], 4, 1),
+            (["@@", " }", "+" + marker, "*** End of File"], 4, 2),
+        ):
+            def reverse(index):
+                return codex_hook._reverse_update(before[:index] + [marker] + before[index:],
+                                                  body, matches_before=lambda lines: lines == before)
+            with self.subTest(body=body):
+                self.assertEqual(reverse(good), before)
+                with self.assertRaises(ValueError):
+                    reverse(moved)
 
     def test_scoped_update_with_repeated_postimage_uses_original_digest(self):
         nested = self.workspace / "child"

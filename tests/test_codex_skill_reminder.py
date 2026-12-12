@@ -239,6 +239,17 @@ class ReminderTests(unittest.TestCase):
             skill.parent.mkdir()
             shutil.copyfile(ROOT / "skills" / skill.parent.name / "SKILL.md", skill)
 
+    def test_fixed_note_marks_the_method_seen_but_preserves_distinct_cautions(self):
+        self.install_methods("argocd", "infrastructure", "curl-requests")
+        self.data.update(hook_event_name="PreToolUse")
+        def advise(command):
+            self.data.update(tool_input={"command": command}, tool_use_id=command)
+            return self.invoke()
+        self.assertIn("user route", advise("argocd app sync service"))
+        self.assertIsNone(advise("argocd app diff service"))
+        self.assertIn("auto-deploy", advise("git push origin HEAD:stage"))
+        self.assertIn("mainframe-curl-requests", advise("curl https://example.invalid"))
+
     def test_advice_only_spends_budget_for_complete_notices(self):
         self.assertIsNone(reminder.advisory(self.data, self.state, self.hooks, detector, budget=10))
         self.assertIn("mainframe-python-backend", self.invoke())
