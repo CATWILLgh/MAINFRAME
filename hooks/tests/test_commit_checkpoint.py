@@ -44,6 +44,23 @@ class CheckpointTests(unittest.TestCase):
         self.assertIn('Commit checkpoint', self.observe('large', HOOK.LINE_THRESHOLD))
         self.assertIsNone(self.observe('next', HOOK.LINE_THRESHOLD))
 
+    def test_git_identity_uses_one_read_for_a_born_head_and_two_for_unborn(self):
+        self.repo = self.repo.rename(self.repo.with_name('repo\npath '))
+        nested = self.repo / 'nested'
+        nested.mkdir()
+        with patch.object(HOOK.subprocess, 'run', wraps=subprocess.run) as git:
+            branch = self.git('symbolic-ref', 'HEAD').strip()
+            git.reset_mock()
+            self.assertEqual(HOOK._git_identity(str(nested)),
+                             (str(self.repo.resolve()), 'unborn:' + branch))
+            self.assertEqual(git.call_count, 2)
+
+            self.git('commit', '--allow-empty', '-qm', 'chore: fixture baseline')
+            head = self.git('rev-parse', 'HEAD').strip()
+            git.reset_mock()
+            self.assertEqual(HOOK._git_identity(str(nested)), (str(self.repo.resolve()), head))
+            self.assertEqual(git.call_count, 1)
+
     def test_cooldown_requires_new_accumulation_not_just_elapsed_time(self):
         with patch.object(HOOK.time, 'time', return_value=1000):
             self.assertIsNotNone(self.observe('first', HOOK.LINE_THRESHOLD))

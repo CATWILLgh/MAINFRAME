@@ -29,6 +29,19 @@ def source_lines(count: int) -> str:
 
 
 class CodeQualityTests(unittest.TestCase):
+    def test_python_markers_tokenize_once_for_comments_and_masking(self) -> None:
+        source = (
+            '"""TODO: complete the module"""\n'
+            '# FIXME: finish the implementation\n'
+            'message = "# HACK: just a string"\n'
+        )
+        with mock.patch.object(
+            QUALITY.tokenize, "generate_tokens", wraps=QUALITY.tokenize.generate_tokens,
+        ) as tokens:
+            findings = QUALITY.scan_text(source, ".py")
+        self.assertEqual([row.line for row in findings], [2, 1])
+        self.assertEqual(tokens.call_count, 1)
+
     def test_task_domain_prose_is_distinct_from_unfinished_markers(self) -> None:
         source = (
             '"""Addressed TODO edit validation.\n'
@@ -1666,6 +1679,16 @@ assert module._read_source(path, pathlib.Path(sys.argv[3])) is None
         file.write_text("# TODO: finish\n", encoding="utf-8")
         self.assertIn("TODO/FIXME/HACK/XXX", self.after("scope", "inflight").advisory or "")
         self.assertIn("Completion blocked", self.completion("scope").block_reason or "")
+
+    def test_completion_revalidates_findings_without_recomputing_growth(self) -> None:
+        file = self.workspace / "module.py"
+        file.write_text("value = 1\n", encoding="utf-8")
+        self.capture("scope", "edit", file)
+        file.write_text("# TODO: finish\n", encoding="utf-8")
+        self.after("scope", "edit")
+        with mock.patch.object(QUALITY, "_growth_metrics", wraps=QUALITY._growth_metrics) as growth:
+            self.assertIn("Completion blocked", self.completion("scope").block_reason or "")
+        growth.assert_not_called()
 
     def test_missing_failed_post_does_not_own_a_later_edit_or_block_its_repair(self) -> None:
         file = self.workspace / "module.py"

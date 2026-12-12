@@ -40,19 +40,26 @@ def text_lines(*texts: str) -> int:
 def _git_identity(workspace: str) -> tuple[str, str] | None:
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+
     def git(*args):
-        result = subprocess.run(["git", "-C", workspace, *args], env=env,
-                                capture_output=True, text=True, timeout=1, check=False)
-        return result.stdout.strip() if result.returncode == 0 else None
-    root = git("rev-parse", "--show-toplevel")
-    if not root:
-        return None
-    head = git("rev-parse", "--verify", "HEAD")
-    if head is None:
+        return subprocess.run(["git", "-C", workspace, *args], env=env,
+                              capture_output=True, text=True, timeout=1, check=False)
+
+    identity = git("rev-parse", "--show-toplevel", "--quiet", "--verify", "HEAD")
+    if identity.returncode == 0:
+        # HEAD is the last line. The worktree path itself can contain newlines.
+        root, _, head = identity.stdout.rstrip("\n").rpartition("\n")
+    elif identity.returncode == 1 and identity.stdout:
+        # Quiet verification emits the root before it encounters an unborn HEAD.
+        root = identity.stdout.removesuffix("\n")
         branch = git("symbolic-ref", "HEAD")
-        if not branch:
+        if branch.returncode != 0 or not branch.stdout.strip():
             return None
-        head = "unborn:" + branch
+        head = "unborn:" + branch.stdout.strip()
+    else:
+        return None
+    if not root or not head:
+        return None
     return str(Path(root).resolve()), head
 
 

@@ -213,14 +213,8 @@ _CHAR_LITERAL = re.compile(r"'(?:\\.|[^'\\\n])'")
 _HEREDOC = re.compile(r"<<([-~]?)\s*\\?(['\"]?)([A-Za-z_]\w*)\2")
 
 
-def _python_comments(text: str) -> list[tuple[int, str, str]]:
+def _python_docstrings(text: str) -> list[tuple[int, str, str]]:
     rows: list[tuple[int, str, str]] = []
-    try:
-        for token in tokenize.generate_tokens(io.StringIO(text).readline):
-            if token.type == tokenize.COMMENT:
-                rows.append((token.start[0], token.string, "comment"))
-    except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
-        pass
     try:
         tree = ast.parse(text)
         for node in ast.walk(tree):
@@ -231,152 +225,6 @@ def _python_comments(text: str) -> list[tuple[int, str, str]]:
     except (SyntaxError, ValueError):
         pass
     return rows
-
-
-def _generic_comments(text: str, profile: dict[str, object]) -> list[tuple[int, str, str]]:
-    rows: list[tuple[int, str, str]] = []
-    size = len(text)
-    index = 0
-    line_number = 1
-    line_delimiters = profile["line"]
-    block = profile["block"]
-    block_open, block_close = block if isinstance(block, tuple) else (None, None)
-    nesting = bool(profile["nests"])
-    strings = profile["strings"]
-    no_escape = profile["no_escape"]
-    pending_heredoc: tuple[str, str] | None = None
-
-    def starts(value: str) -> bool:
-        return text.startswith(value, index)
-
-    while index < size:
-        char = text[index]
-        delimiter = next((value for value in line_delimiters if starts(value)), None)
-        if delimiter is not None:
-            end = text.find("\n", index)
-            if end == -1:
-                end = size
-            rows.append((line_number, text[index:end].rstrip(), "comment"))
-            index = end
-            continue
-
-        if profile["heredoc"] and char == "<" and starts("<<"):
-            match = _HEREDOC.match(text, index)
-            if match:
-                pending_heredoc = (match.group(3), match.group(1))
-                index = match.end()
-                continue
-
-        if block_open and starts(block_open):
-            first_line = line_number
-            buffer = [block_open]
-            index += len(block_open)
-            depth = 1
-            while index < size and depth:
-                if nesting and text.startswith(block_open, index):
-                    depth += 1
-                    buffer.append(block_open)
-                    index += len(block_open)
-                    continue
-                if text.startswith(block_close, index):
-                    depth -= 1
-                    buffer.append(block_close)
-                    index += len(block_close)
-                    continue
-                if text[index] == "\n":
-                    line_number += 1
-                buffer.append(text[index])
-                index += 1
-            rows.append((first_line, "".join(buffer), "comment"))
-            continue
-
-        if profile["backtick"] and char == "`":
-            index += 1
-            while index < size:
-                current = text[index]
-                if current == "\\":
-                    index += 2
-                    continue
-                if current == "\n":
-                    line_number += 1
-                index += 1
-                if current == "`":
-                    break
-            continue
-
-        if profile["char"] and char == "'":
-            match = _CHAR_LITERAL.match(text, index)
-            if match:
-                index = match.end()
-                continue
-            index += 1
-            continue
-
-        if char in strings:
-            delimiter = char
-            escaped = delimiter not in no_escape
-            index += 1
-            while index < size:
-                current = text[index]
-                if escaped and current == "\\":
-                    index += 2
-                    continue
-                if profile["sql_double"] and current == delimiter and index + 1 < size and text[index + 1] == delimiter:
-                    index += 2
-                    continue
-                if current == delimiter:
-                    index += 1
-                    break
-                if current == "\n":
-                    line_number += 1
-                index += 1
-            continue
-
-        if char == "\\":
-            if index + 1 < size and text[index + 1] == "\n":
-                line_number += 1
-            index += 2
-            continue
-
-        if char == "\n":
-            line_number += 1
-            index += 1
-            if pending_heredoc:
-                sentinel, mode = pending_heredoc
-                pending_heredoc = None
-                while index < size:
-                    end = text.find("\n", index)
-                    line_end = end if end != -1 else size
-                    segment = text[index:line_end]
-                    terminator = segment.lstrip("\t") if mode == "-" else segment.strip() if mode == "~" else segment
-                    index = end + 1 if end != -1 else size
-                    if end != -1:
-                        line_number += 1
-                    if terminator == sentinel:
-                        break
-            continue
-        index += 1
-
-    return rows
-
-
-def _extract_comments(text: str, extension: str) -> list[tuple[int, str, str]]:
-    try:
-        if not text:
-            return []
-        if extension in {".py", ".pyi"}:
-            return _python_comments(text)
-        if extension == ".rb":
-            return []
-        profile = _LANG_PROFILES.get(extension)
-        if profile is None:
-            return []
-        exotic = profile["exotic"]
-        if isinstance(exotic, re.Pattern) and exotic.search(text):
-            return []
-        return _generic_comments(text, profile)
-    except Exception:
-        return []
 
 
 def _blank(buffer: list[str], start: int, end: int) -> None:
@@ -393,10 +241,10 @@ def _line_offsets(text: str) -> list[int]:
     return offsets
 
 
-def _python_code_only(text: str) -> str | None:
-    """Return Python with comments and strings masked, or None if uncertain."""
+def _python_code_and_comments(text: str) -> tuple[str, list[tuple[int, str, str]]] | None:
     buffer = list(text)
     offsets = _line_offsets(text)
+    comments: list[tuple[int, str, str]] = []
 
     def absolute(position: tuple[int, int]) -> int:
         row, column = position
@@ -408,20 +256,31 @@ def _python_code_only(text: str) -> str | None:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
             if token.type in {tokenize.COMMENT, tokenize.STRING}:
                 _blank(buffer, absolute(token.start), absolute(token.end))
+            if token.type == tokenize.COMMENT:
+                comments.append((token.start[0], token.string, "comment"))
     except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
         return None
-    return "".join(buffer)
+    try:
+        if text:
+            comments.extend(_python_docstrings(text))
+    except Exception:
+        comments.clear()
+    return "".join(buffer), comments
 
 
-def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
-    """Conservatively mask strings and comments for code-only detectors."""
+def _generic_code_and_comments(
+    text: str, profile: dict[str, object],
+) -> tuple[str, list[tuple[int, str, str]]] | None:
+    """Collect comments while conservatively masking non-code text."""
     exotic = profile["exotic"]
     if isinstance(exotic, re.Pattern) and exotic.search(text):
         return None
 
     buffer = list(text)
+    comments: list[tuple[int, str, str]] = []
     size = len(text)
     index = 0
+    line = 1
     line_delimiters = profile["line"]
     block = profile["block"]
     block_open, block_close = block if isinstance(block, tuple) else (None, None)
@@ -438,6 +297,7 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
         if delimiter is not None:
             end = text.find("\n", index)
             end = size if end == -1 else end
+            comments.append((line, text[index:end].rstrip(), "comment"))
             _blank(buffer, index, end)
             index = end
             continue
@@ -451,6 +311,7 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
 
         if block_open and starts(block_open):
             start = index
+            first_line = line
             index += len(block_open)
             depth = 1
             while index < size and depth:
@@ -462,9 +323,12 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
                     depth -= 1
                     index += len(block_close)
                     continue
+                if text[index] == "\n":
+                    line += 1
                 index += 1
             if depth:
                 return None
+            comments.append((first_line, text[start:index], "comment"))
             _blank(buffer, start, index)
             continue
 
@@ -476,6 +340,8 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
                 if current == "\\":
                     index += 2
                     continue
+                if current == "\n":
+                    line += 1
                 index += 1
                 if current == "`":
                     break
@@ -515,6 +381,8 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
                 ):
                     index += 2
                     continue
+                if current == "\n":
+                    line += 1
                 index += 1
                 if current == delimiter:
                     break
@@ -528,6 +396,7 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
             pending_heredoc = None
             content_start = index + 1
             index = content_start
+            line += 1
             found = False
             while index < size:
                 end = text.find("\n", index)
@@ -541,6 +410,8 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
                     else segment
                 )
                 index = end + 1 if end != -1 else size
+                if end != -1:
+                    line += 1
                 if terminator == sentinel:
                     found = True
                     _blank(buffer, content_start, index)
@@ -550,21 +421,25 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
             continue
 
         if char == "\\":
+            if index + 1 < size and text[index + 1] == "\n":
+                line += 1
             index += 2
             continue
+        if char == "\n":
+            line += 1
         index += 1
 
-    return "".join(buffer)
+    return "".join(buffer), comments
 
 
-def _code_only(text: str, extension: str) -> str | None:
+def _code_and_comments(text: str, extension: str) -> tuple[str, list[tuple[int, str, str]]] | None:
     if extension in {".py", ".pyi"}:
-        return _python_code_only(text)
+        return _python_code_and_comments(text)
     profile = _LANG_PROFILES.get(extension)
     if profile is None:
         return None
     try:
-        return _generic_code_only(text, profile)
+        return _generic_code_and_comments(text, profile)
     except Exception:
         return None
 
@@ -2353,16 +2228,18 @@ def _scan_text(text: str, extension: str) -> list[Occurrence] | None:
     if not isinstance(text, str) or extension.lower() not in CODE_EXTENSIONS:
         return []
     extension = extension.lower()
-    code = _code_only(text, extension)
-    if code is None:
+    parsed = _code_and_comments(text, extension)
+    if parsed is None:
         return None
+    code, comments = parsed
     findings: list[Occurrence] = []
 
-    for start_line, value, kind in _extract_comments(text, extension):
+    for start_line, value, kind in comments:
+        value_lines = value.splitlines()
         for label, pattern in _COMMENT_MARKERS:
             for match in pattern.finditer(value):
                 line = _line_for(value, start_line, match.start())
-                evidence = value.splitlines()[max(0, line - start_line)] if value.splitlines() else value
+                evidence = value_lines[max(0, line - start_line)] if value_lines else value
                 findings.append(_occurrence(label, line, kind, evidence))
 
         process_match = _PROCESS_EPHEMERAL.search(value)
@@ -2370,7 +2247,7 @@ def _scan_text(text: str, extension: str) -> list[Occurrence] | None:
             process_match = _PROCESS_ORDINAL.search(value) or _PROCESS_DIVIDER.search(value)
         if process_match is not None:
             line = _line_for(value, start_line, process_match.start())
-            evidence = value.splitlines()[max(0, line - start_line)] if value.splitlines() else value
+            evidence = value_lines[max(0, line - start_line)] if value_lines else value
             findings.append(_occurrence("temporary process comment", line, kind, evidence))
 
     for label, pattern, extensions in _CODE_MARKERS:
@@ -2740,10 +2617,12 @@ def _scan_source(
         if issue:
             issues.append(issue)
 
-    try:
-        growth = _growth_metrics(text, extension)
-    except Exception:
-        growth = None
+    growth = None
+    if include_advisory:
+        try:
+            growth = _growth_metrics(text, extension)
+        except Exception:
+            growth = None
     return ScanResult(rows, frozenset(channels), tuple(issues), source.revision, growth)
 
 
@@ -3342,9 +3221,9 @@ def _block(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
     count = len(rows)
     heading = (
         f"Completion blocked: {count} unfinished, suppressed, or security-sensitive code finding"
-        f"{'s' if count != 1 else ''} in this scope.\n"
-        "Complete or secure the implementation and verify it before stopping. "
-        "Never hide required work by deleting markers or suppressing diagnostics.\n"
+        f"{'s' if count != 1 else ''} introduced in this execution scope.\n"
+        "Complete or secure the underlying implementation and run verification. "
+        "Do not remove a marker or suppress a diagnostic to hide required work.\n"
     )
     shown = rows[:MAX_MESSAGE_ROWS]
     more = f"\n  - … {count - len(shown)} more" if count > len(shown) else ""
