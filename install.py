@@ -340,7 +340,8 @@ def scoped_delivery(args, adapter, *, hook_tools=()):
             report["scoped_update_matches"] = not report["changes"]
     show(report, args.details)
     return 0 if args.action != "verify" or (
-        report["scoped_update_matches"] and report.get("runtime_support", {}).get("ready", True)
+        report["scoped_update_matches"] and not report.get("missing_skill_references")
+        and report.get("runtime_support", {}).get("ready", True)
     ) else 1
 
 

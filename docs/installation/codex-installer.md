@@ -154,6 +154,10 @@ state rows are preserved. A previous shared-root destination requires its own
 authorized migration. Owned edits and conflicting foreign files stop delivery.
 
 Skill-only verification checks `scoped_update_matches` for file convergence.
+It also checks file presence for inline links to sibling Markdown files,
+excluding anchors and content. Plan and apply report `missing_skill_references`
+without updating those packages. Missing files fail verification.
+Update the listed skills within authority and verify again.
 It neither checks nor provisions unrelated hook analyzers and makes no full
 `structure_matches` claim. For `mainframe-openspec`, apply prepares the
 [shared CLI](components/integrations.md#shared-openspec-cli) and verify also

@@ -55,7 +55,11 @@ python3 -B install.py zcode verify --surface desktop --skill mainframe-project-h
 
 The route reconciles the selected package under `~/.zcode/skills/` and its
 receipt and adaptation records. It preserves hooks, commands, roles and
-configuration. `scoped_update_matches` proves selected-file convergence. For
+configuration. `scoped_update_matches` proves selected-file convergence.
+Verify also fails on missing sibling files linked inline from Markdown.
+It checks file presence only, excluding anchors and content.
+Plan and apply report `missing_skill_references` without updating those
+packages. Update them within authority and verify again. For
 `mainframe-openspec`, apply also prepares the
 [shared CLI](components/integrations.md#shared-openspec-cli), and verify requires
 `runtime_support.ready`. Other selected skills do not provision unrelated hook

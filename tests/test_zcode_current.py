@@ -78,6 +78,21 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         self.assertIn(FALLOW, report["retained_partial_bindings"])
         self.assertIn("Primary", report["hook_scope"])
 
+    def test_skill_only_checks_nested_sibling_links_without_following_aliases(self):
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        name = "mainframe-go-backend"
+        page = self.root / "skills" / name / "references/testing.md"
+        page.write_text(page.read_text() + '\n[Other](<../../mainframe-testing/references/other.md> "Guide")\n')
+        link = self.adapter.skills / "mainframe-testing/references/other.md"
+        link.symlink_to(page)
+        changes, report = self.adapter.plan_skill(name)
+        self.assertEqual(report["missing_skill_references"], ["mainframe-testing/references/other.md"])
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        row = json.loads(self.adapter.state_path.read_bytes())["components"]["skills"][name]
+        self.assertEqual(row["next_action"], report["native_acceptance"])
+        self.assertTrue(link.is_symlink())
+
     def test_newer_desktop_is_admitted_only_for_the_selected_skill(self):
         changes, _ = self.adapter.plan()
         transact(changes, self.adapter.journal, self.adapter.allowed)

@@ -94,6 +94,27 @@ class InstallationTests(unittest.TestCase):
             cwd=self.source, text=True, capture_output=True, timeout=20,
         )
 
+    def test_skill_only_reports_missing_links_without_updating_sibling_packages(self):
+        self.adapter = Codex(self.source, self.home, version="0.164.0-alpha.11.1", surface="desktop")
+        self.install()
+        # A previous testing package predates the two linked references.
+        missing = ["mainframe-testing/references/" + name for name in ("provider-queues.md", "transactions.md")]
+        receipt = self.adapter.receipt()
+        for relative in missing:
+            path = self.adapter.skills / relative
+            path.unlink()
+            del receipt["files"][str(path)]
+        self.adapter.receipt_path.write_text(json.dumps(receipt))
+        for action in ("plan", "apply", "verify"):
+            result = self.skill_cli(action, "mainframe-go-backend")
+            self.assertEqual(result.returncode, int(action == "verify"), result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["missing_skill_references"], missing)
+            self.assertFalse(any((self.adapter.skills / item).exists() for item in missing))
+        self.assertTrue(report["scoped_update_matches"])
+        self.assertEqual(self.skill_cli("apply", "mainframe-testing").returncode, 0)
+        self.assertEqual(self.skill_cli("verify", "mainframe-go-backend").returncode, 0)
+
     def test_skill_only_cli_adds_package_preserves_installation_and_converges(self):
         self.adapter = Codex(self.source, self.home, version="0.164.0-alpha.11.1", surface="desktop")
         self.install()

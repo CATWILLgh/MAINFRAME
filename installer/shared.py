@@ -135,6 +135,26 @@ def render_skill_artifacts(root: Path, skills: Path, index: Path, source: dict) 
     return artifacts
 
 
+def _missing_skill_references(artifacts, destination, skills):
+    """Check direct Markdown links to sibling skills without reading their content."""
+    missing = set()
+    for path, (data, *_) in artifacts.items():
+        if path.suffix != ".md":
+            continue
+        prefix = "../" * len(path.relative_to(destination).parts)
+        for link in re.findall(r"\]\(<?([^)>#\s]+\.md)(?=[>#\s)])", data.decode()):
+            if not link.startswith(prefix):
+                continue
+            relative = Path(link[len(prefix):])
+            if relative.is_absolute() or ".." in relative.parts or relative.parts[0] not in skills:
+                continue
+            target = destination.parent / relative
+            parents = (destination.parent / p for p in reversed(relative.parents))
+            if any(p.is_symlink() for p in parents) or target.is_symlink() or not target.is_file():
+                missing.add(str(relative))
+    return sorted(missing)
+
+
 def plan_skill_delivery(adapter, name, product, destination, render, registration=None):
     """Reconcile the selected package and any required native catalog entry."""
     if regular_bytes(adapter.journal) is not None:
@@ -168,6 +188,7 @@ def plan_skill_delivery(adapter, name, product, destination, render, registratio
     if not artifacts or any(not path.is_relative_to(destination) or row[2] != component
                             for path, row in artifacts.items()):
         raise Conflict("The rendered skill package is outside its selected destination.")
+    missing = _missing_skill_references(artifacts, destination, source["components"]["skills"])
     if registration is not None:
         for path, artifact in registration(name, receipt, source).items():
             prior = files.get(str(path))
@@ -193,11 +214,13 @@ def plan_skill_delivery(adapter, name, product, destination, render, registratio
             parent = parent.parent
     receipt["directories"] = sorted(directories)
     row = skills.get(name, {})
-    if (any(change.needed for change in changes) or row.get("source") != entry["source"]
+    handoff = (f"Verify --skill {name} including linked files, then confirm discovery "
+               f"in a fresh {product} Desktop session after reload.")
+    if (missing or any(change.needed for change in changes) or row.get("source") != entry["source"]
             or row.get("delivery") != "installed"):
         skills[name] = entry.copy()
         set_component(state, ("skills", name), delivery="installed", verification="pending",
-                      next_action=f"Confirm {name} discovery in a fresh {product} Desktop session after reload.")
+                      next_action=handoff)
     changes.extend((
         Change.from_snapshot(adapter.state_path, state_snapshot, encode_json(state), component="adaptation state"),
         Change.from_snapshot(adapter.receipt_path, receipt_snapshot, encode_json(receipt), component="ownership receipt"),
@@ -205,8 +228,9 @@ def plan_skill_delivery(adapter, name, product, destination, render, registratio
     return changes, {
         "target": receipt["target"], "runtime_version": adapter.version, "surface": adapter.surface,
         "skill": name, "delivery_mode": "existing-installation skill-only delivery",
+        "missing_skill_references": missing,
         "changes": [change.summary() for change in changes if change.needed],
-        "native_acceptance": "Skill discovery remains pending; use a fresh Desktop session after reload.",
+        "native_acceptance": handoff,
     }
 
 
