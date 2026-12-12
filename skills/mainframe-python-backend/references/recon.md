@@ -1,9 +1,11 @@
 # Reconnaissance
 
-Run `python3 <skill-path>/scripts/recon.py <package-root>` for the affected
+Reuse current evidence. If wiring remains unclear, inspect directly or run
+`python3 <skill-path>/scripts/recon.py <package-root>` for the affected
 package. Avoid home directories and unrelated workspaces. The helper checks
 bounded manifests and conventional paths without importing the app, running
 package commands, reading environment variables, networking or writing files.
+It lists up to 48 literal script names. Check omissions at the source.
 
 - Treat `status: invalid` as a manifest failure. Resolve `status: partial`
   or other limitations with existing tools. If `tomllib` is missing, inspect

@@ -1,6 +1,6 @@
 ---
 name: mainframe-python-backend
-description: Design, change, debug, or review Python web services and workers, including APIs, async lifecycle, persistence, migrations and tests. Excludes data and ML pipelines.
+description: Build, debug or review Python web services and workers, including FastAPI, Flask, Django, async and ORM migrations. Excludes data and ML pipelines.
 ---
 
 # Python backend engineering
@@ -14,9 +14,9 @@ when wiring is unclear.
 
 Preserve interpreter support, packaging, framework, sync/async model,
 architecture, validation, authentication, persistence, observability and
-testing conventions. Check version-sensitive assumptions against installed
-versions and primary documentation. For new isolated components, choose
-tools that fit project decisions, runtime support and operating constraints.
+testing conventions. Verify version-sensitive behavior against installed
+versions and primary docs. Fit new components to project decisions, runtime
+support and operating constraints.
 
 Keep business rules separate from transport where supported. Validate input and
 authorize the action and resource server-side. Check transaction, retry,
@@ -25,24 +25,21 @@ context cleanup. Protect secrets in source, errors, traces, fixtures,
 telemetry and serialized output.
 
 Use `mainframe-testing` for behavior changes and local/CI decisions.
-For design and review check
-[transactions](../mainframe-testing/references/transactions.md) for database concurrency,
-[provider queues](../mainframe-testing/references/provider-queues.md) for shared limits,
-dependent API calls or durable handoff, and [migrations](../mainframe-testing/references/migrations.md)
-for schema, index, constraint or data changes.
+In design and review check [concurrent reads or writes](../mainframe-testing/references/transactions.md),
+[shared quotas, dependent calls and durable handoff](../mainframe-testing/references/provider-queues.md)
+and [schema, index, constraint and data changes](../mainframe-testing/references/migrations.md)
+where relevant.
 
 ## Read for the affected behavior
 
-| Changed concern | Read |
-|---|---|
-| Package root, interpreter, packaging, imports, WSGI/ASGI, typing, or generated ownership | [runtime and packaging](references/runtime-and-packaging.md) |
-| FastAPI or Starlette routing, dependencies, lifespan, or async behavior | [FastAPI](references/fastapi.md) |
-| Django, Django REST Framework, apps, middleware, ORM, or migrations | [Django](references/django.md) |
-| Flask, blueprints, application factories, extensions, or WSGI behavior | [Flask](references/flask.md) |
-| HTTP or event contracts, validation, authentication, authorization, sessions, or webhooks | [contracts and security](references/contracts-and-security.md) |
-| Database access, ORM lifecycle, transactions, schema changes, or data rollout | [data and migrations](references/data-and-migrations.md) |
-| Sync/async ownership, concurrent updates, request context, or tenant isolation | [concurrency and tenancy](references/concurrency-and-tenancy.md) |
-| Queues, schedulers, workers, WebSockets, or event delivery | [background and realtime](references/background-and-realtime.md) |
-| Files, object storage, outbound calls, retries, rate limits, or caches | [files, cache, and integrations](references/files-cache-and-integrations.md) |
-| Logging, metrics, tracing, readiness, shutdown, or resource ownership | [observability and lifecycle](references/observability-and-lifecycle.md) |
-| Focused tests and dependency boundaries | [testing](references/testing.md) |
+- [Package root, interpreter, packaging, imports, WSGI/ASGI, types and generated code ownership](references/runtime-and-packaging.md)
+- [FastAPI and Starlette routing, dependencies, lifespan and async](references/fastapi.md)
+- [Django, DRF, apps, middleware, ORM and migrations](references/django.md)
+- [Flask, blueprints, app factories, extensions and WSGI](references/flask.md)
+- [HTTP and event contracts, validation, authentication, authorization, sessions and webhooks](references/contracts-and-security.md)
+- [Database access, ORM lifecycle, transactions, schema and data rollout](references/data-and-migrations.md)
+- [Sync/async ownership, concurrency, request context and tenant isolation](references/concurrency-and-tenancy.md)
+- [Queues, schedulers, workers, WebSockets and event delivery](references/background-and-realtime.md)
+- [Files, object storage, outbound calls, retries, rate limits and caching](references/files-cache-and-integrations.md)
+- [Logs, metrics, tracing, readiness, shutdown and resource ownership](references/observability-and-lifecycle.md)
+- [Focused tests and dependency boundaries](references/testing.md)

@@ -1,6 +1,6 @@
 ---
 name: mainframe-secrets
-description: Resolve credential names, deliver secrets to processes or manage entries through the MAINFRAME index and helper.
+description: Find credential references, deliver secrets to processes or manage entries through the MAINFRAME index and helper.
 ---
 
 # Credential handling
@@ -12,9 +12,10 @@ and purpose. Credential access alone never authorizes external actions.
 ## Resolve the credential
 
 Reuse suitable native authentication or a reference already resolved for this
-task. For identity, delivery or catalog questions, read `{{CREDENTIALS_INDEX}}`.
-Use its non-secret metadata (service, address, name, access commands and notes)
-instead of `mainframe-secret list` for routine discovery.
+task. For unresolved identity, delivery or catalog questions look up only
+relevant entries in `{{CREDENTIALS_INDEX}}`. Use non-secret
+service, address, name, access and notes for routine discovery. Reserve
+`mainframe-secret list` for checking registered names when needed.
 
 If a local reference is missing, check the relevant runbook and catalog for
 an authorized consumer already configured for that operation and environment.
@@ -51,9 +52,10 @@ verification to make authentication succeed.
 Explicit instructions to register, update, delete or copy a credential for
 an identified service and purpose authorize that operation alone. Reuse this
 authority without extra confirmation or generic warnings. Registration may
-include choosing a unique name under catalog conventions. Distinguish project
-ownership from reusable provider credentials. Never create persistent state
-without registration authority.
+include choosing a unique catalog name. Check for collisions before registration.
+`set` replaces existing entries, including uncatalogued ones. Require replacement
+authority for those. Distinguish project and shared provider credentials.
+Never create persistent state without registration authority.
 
 When the recipient identifies a value in the helper's native clipboard,
 register or replace it directly.

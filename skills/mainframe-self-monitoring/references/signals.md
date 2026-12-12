@@ -21,10 +21,10 @@ skew affect freshness; use monotonic durations where available.
 
 Reuse existing telemetry. Bound per-collector timeout, overall deadline,
 concurrency, response bytes, sample count, retention and resource cardinality.
-Cache/coalesce collection across viewers; avoid polling every dependency afresh
-for every open browser. Paginate inventories and cap log tails before buffering.
-Cancel actual IO on client cancellation/shutdown. Streaming logs need bounded
-buffers, disconnect handling and redaction, not unlimited accumulation.
+Share equivalent collections within authorized scope. Detach canceled viewers.
+Stop underlying I/O when no consumer needs it, at deadline or on shutdown.
+Paginate inventories and cap log tails before buffering. Bound and redact
+streams and handle disconnects.
 
 Isolate slow/failing collectors so one dependency does not hold the whole page.
 Back off repeated failures, prevent overlapping refreshes and pause browser polling

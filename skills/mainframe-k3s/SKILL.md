@@ -1,6 +1,6 @@
 ---
 name: mainframe-k3s
-description: Kubernetes workload rollouts, availability and troubleshooting, including Helm and Kustomize. K3s cluster design, installation, networking, storage, security, upgrades, datastore backup and recovery.
+description: Kubernetes workloads, Helm or Kustomize rollouts and availability. K3s setup, networking, storage, security, upgrades, datastore backup and recovery.
 ---
 
 # Kubernetes workloads and K3s operations

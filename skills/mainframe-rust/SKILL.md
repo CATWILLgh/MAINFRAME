@@ -1,6 +1,6 @@
 ---
 name: mainframe-rust
-description: Develop, debug or review Rust crates, CLIs, libraries, services and workers (Cargo workspaces, async, migrations, FFI). Assess hot paths or stable code for Rust ports and standalone Rust binaries, even without Cargo.
+description: Rust crates, CLIs, services, Cargo, Tokio and FFI. Assess or implement Rust ports of hot paths or stable code, including standalone binaries without an existing Rust project.
 ---
 
 # Rust engineering

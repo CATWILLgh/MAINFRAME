@@ -29,10 +29,8 @@ in React with project primitives, local assets, styles and browser tools.
 **Reserve stock.** Reserving three units moves them from available to reserved.
 Crop to one order line and its two counts. Keep the line identifier and count
 labels visible throughout, and omit navigation and other orders.
-Open the [standalone example](../assets/stock-reservation.html) in a browser to
-see the result and replay the three beats. Its dependency-free HTML, CSS, and
-JavaScript demonstrate the composition and timing. Recreate those decisions
-with the receiving project's React components when building its demo.
+For a timing reference, replay the [standalone example](../assets/stock-reservation.html)
+in a browser. Adapt its composition and timing with the project's React components.
 
 | Beat | What the viewer sees |
 | --- | --- |

@@ -1,6 +1,6 @@
 ---
 name: mainframe-logging
-description: Application logging and error diagnostics. Define or repair structured events, request/job correlation, failure context, redaction, and coverage.
+description: Design or change application logs and failure diagnostics, including structured events, correlation, redaction and coverage. Skip log reading alone.
 ---
 
 # Application logging
@@ -66,7 +66,8 @@ requirements to mandatory audit records separately.
 
 ## Verify the emitted records
 
-Capture a success and failure through the real logger. Check the event,
+Capture success and failure through the real logger in isolation. Keep live
+exports off unless authorized. Check the event,
 outcome, phase where known and correlation for each record. Exercise the
 async or retry boundary if changed. Pass a synthetic sensitive value and
 verify it is absent from the emitted record, including error context. If

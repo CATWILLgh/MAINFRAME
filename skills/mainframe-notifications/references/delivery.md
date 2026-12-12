@@ -79,7 +79,8 @@ network access. Never emit credential-bearing URLs or raw provider errors to log
 
 Protect settings, test sends, manual replay and registration by role/tenant and
 CSRF/origin policy. Keep secret-present indicators and explicit keep/replace/clear
-operations. Do not treat any value containing mask bullets as "unchanged". Audit
+operations. Before a test or save, verify retained credentials cover the proposed
+provider, account and destination. Mask characters cannot signal "unchanged". Audit
 metadata/actions with redacted fields, bounded retention and access control.
 Distinguish storage failure from disabled/no recipients; expose a configuration
 load error instead of silently discarding the event.

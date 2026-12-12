@@ -1,6 +1,6 @@
 ---
 name: mainframe-project-harness
-description: Audit or repair project agent configuration, conflicting instructions, skill discovery, hooks, permissions and tool policies. Diagnose repeated goal checks on an unchanged blocker.
+description: Audit or repair project agent instructions, discovery, hooks, permissions or tool policies. Diagnose repeated goal checks on unchanged blockers.
 ---
 
 # Maintain the project harness
@@ -8,8 +8,8 @@ description: Audit or repair project agent configuration, conflicting instructio
 Use project evidence and current native contracts. Check official docs
 for uncertain or version-sensitive discovery, precedence, permissions or reloads.
 
-For recurring ZCode Desktop blocker checks, use the
-[goal controls](references/zcode-goals.md) to distinguish pause from retry.
+For recurring ZCode Desktop blocker checks go directly to
+[goal controls](references/zcode-goals.md). Scope other checks to the symptom.
 
 ## Establish the effective harness
 
@@ -59,13 +59,11 @@ automatic reactions. Correct generated copies through their canonical source
 and rebuild route. Verify the scope of global rules. Global edits require
 separate explicit authority.
 
-For shell policies, classify execution by parsing command boundaries. A remote-command
-exception applies only after identifying the actual launcher, its exact allowed
-destination, and the quoted remote payload. Local commands composed before or
-after it, local command or process substitutions, executable launcher options,
-shell wrappers, and other destinations retain their own policy. Cover the exact
-reported compound command plus genuine local, mixed local/remote, and local
-expansion controls. An `ssh` token or host name alone grants no exception.
+Parse shell boundaries. Apply remote exceptions only to the verified launcher,
+exact permitted destination and quoted payload. Local siblings, substitutions,
+executable options, wrappers and other targets retain their policies. Test the
+reported command plus local, mixed and expansion controls. An `ssh` token or
+host name alone grants no exception.
 
 ## Verify and report
 

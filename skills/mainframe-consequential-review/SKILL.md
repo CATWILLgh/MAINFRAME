@@ -1,6 +1,6 @@
 ---
 name: mainframe-consequential-review
-description: Challenge a plan or readiness claim when mistaken acceptance would cause material harm. Skip routine code review.
+description: Challenge plans or readiness claims where a wrong decision risks material harm. Skip routine code review.
 ---
 
 # Review a consequential decision
@@ -51,16 +51,17 @@ operator, device or deployment evidence.
 ## Give the decision owner a verdict
 
 Review-only work stays read-only. Implementers may correct authorized
-in-scope issues. Claim independence only when another reviewer examined the
-evidence independently. Seek that review when it materially improves confidence
-and the assignment and environment support it.
+in-scope issues. Independent review needs a non-author's separate inspection.
+Disclose prior involvement. Seek independent review when useful and permitted.
+A qualified independent reviewer need not recruit another reviewer.
 
-Lead with one verdict in the recipient's language and requested format.
+Surface material risks inline. For a requested assessment lead with one
+verdict in the recipient's language and format.
 
-- Use `proceed` when no material grounded objection remains.
+- Use `proceed` when essential claims are supported and no material objection remains.
 - Use `proceed-with-mitigations` when acceptance is reasonable with explicit bounded safeguards.
 - Use `reconsider` when a grounded issue invalidates an essential assumption or makes the proposed acceptance materially unsafe or unreliable.
-- Use `unverifiable` only when essential evidence is unavailable and bounded inspection cannot recover it.
+- Use `unverifiable` when bounded inspection cannot recover essential evidence and no grounded objection already rules out acceptance.
 
 Use exact `ASSESSMENT: <verdict>` tokens only when the caller or consuming
 integration requires that machine-readable contract. Otherwise translate the

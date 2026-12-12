@@ -1,6 +1,6 @@
 ---
 name: mainframe-self-monitoring
-description: Build or repair an application's System/Diagnostics console for health, metrics, logs, scoped controls, or data previews. Excludes standalone monitoring.
+description: Design, diagnose or change an app’s embedded diagnostics page for health, metrics, logs, scoped controls or data previews. Excludes standalone monitoring.
 ---
 
 # Embedded system diagnostics

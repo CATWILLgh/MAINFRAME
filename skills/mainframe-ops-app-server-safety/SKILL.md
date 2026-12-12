@@ -1,6 +1,6 @@
 ---
 name: mainframe-ops-app-server-safety
-description: Start, stop, or restart local app servers, managed services, or Compose. Identify process, port, and owner. Excludes one-shot commands.
+description: Start, stop or restart local app servers, managed services or Compose stacks safely. Excludes one-shot commands.
 ---
 
 # Local application server safety
@@ -10,14 +10,10 @@ permission to start, stop, restart or reconfigure services.
 
 ## Establish identity and lifecycle
 
-Before launching a long-running process, resolve:
-
-- project root and expected working directory;
-- exact command, service, process manager, or Compose project;
-- expected user and relevant parent or process group;
-- listener port, socket, service name, or container when known;
-- intended lifetime: temporary verification, current task, or leave running;
-- readiness signal, log source, and graceful shutdown mechanism.
+Before launch resolve project root, working directory, exact command or
+managed service, Compose project where applicable, user and relevant parent
+or process group. Identify known listeners, sockets and containers. Establish
+intended lifetime, readiness signal, log source and graceful shutdown path.
 
 For a local preview, use the project's fixture mode when it exercises the
 requested behavior. Pass live provider credentials only when that behavior
@@ -51,8 +47,8 @@ the resolved instance. Wait the documented shutdown window and recheck the
 process tree, listener and manager. If shutdown fails, report survivors and
 escalation consequences. Force requires explicit authority.
 
-When starting or restarting, launch or reconcile once. Verify requested stops
-and preserve unrelated resources.
+Launch or reconcile once only for a required start or restart after any
+required shutdown succeeds. Verify stops and preserve unrelated resources.
 Check readiness only for services expected to run.
 
 ## Verify readiness

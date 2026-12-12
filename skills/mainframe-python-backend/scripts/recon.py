@@ -19,6 +19,7 @@ except ModuleNotFoundError:  # Python < 3.11 or an intentionally minimal runtime
 
 MAX_FILE_BYTES = 1024 * 1024
 MAX_REQUIREMENTS_FILES = 16
+MAX_SCRIPT_NAMES = 48
 
 
 def fail(message: str) -> int:
@@ -149,11 +150,23 @@ def collect_pyproject(data: dict[str, Any], limitations: list[str]) -> tuple[set
             add_list(dependencies, values)
 
     script_names: set[str] = set()
-    add_keys(script_names, project.get("scripts"))
-    add_keys(script_names, poetry.get("scripts"))
+    for section in (project, poetry):
+        scripts = section.get("scripts", {})
+        if not isinstance(scripts, dict):
+            limitations.append("invalid script table omitted")
+            continue
+        # Console entry points retain case and punctuation, unlike dependencies.
+        names = {name for name in scripts if re.fullmatch(r"[A-Za-z0-9_.+-]{1,128}", name)}
+        script_names.update(names)
+        if len(names) != len(scripts) or len(script_names) > MAX_SCRIPT_NAMES:
+            limitations.append("some script names omitted")
 
     requires_python = project.get("requires-python")
-    if not isinstance(requires_python, str) or not re.fullmatch(r"[A-Za-z0-9*~^<>=!|,. _+()-]+", requires_python):
+    if requires_python is not None and (
+        not isinstance(requires_python, str)
+        or not re.fullmatch(r"[A-Za-z0-9*~^<>=!|,. _+()-]{1,256}", requires_python)
+    ):
+        limitations.append("invalid or oversized requires-python omitted")
         requires_python = None
 
     known_tools = {
@@ -163,7 +176,7 @@ def collect_pyproject(data: dict[str, Any], limitations: list[str]) -> tuple[set
     tool_names = sorted(name for name in tool if isinstance(name, str) and name in known_tools)
     return dependencies, {
         "requires_python": requires_python,
-        "script_names": sorted(script_names),
+        "script_names": sorted(script_names)[:MAX_SCRIPT_NAMES],
         "configured_tools": tool_names,
     }
 
@@ -345,7 +358,7 @@ def main() -> int:
             "environment variables, secrets, network resources, and runtime services were not inspected",
         ],
     }
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, separators=(",", ":"), sort_keys=True))
     return 1 if manifest_errors else 0
 
 

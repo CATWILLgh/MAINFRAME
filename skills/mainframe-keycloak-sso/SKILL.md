@@ -37,7 +37,8 @@ credential delivery; public documentation work needs no credentials.
 
 ## Verify the login flow
 
-Connect discovery, start, callback, identity resolution and app sessions to
+For repairs check affected contracts. For full integration connect discovery,
+start, callback, identity resolution and app sessions to
 the admin settings and role editor. Use project migrations with uniqueness
 and race handling. Before migration plan rollback that preserves existing
 users. Keep recovery login separate from SSO privileges.

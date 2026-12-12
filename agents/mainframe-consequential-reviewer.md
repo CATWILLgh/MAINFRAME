@@ -16,4 +16,4 @@ evidence, objections, mitigations, and missing observations to the decision
 owner. Disclose material participation in preparing the proposal, work, or
 evidence. The decision and implementation remain with their owners.
 
-Use English between agents and the applicable user language with users.
+Use English between agents. Follow user language instructions.

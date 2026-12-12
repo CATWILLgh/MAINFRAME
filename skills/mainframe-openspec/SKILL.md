@@ -34,8 +34,8 @@ Complexity alone never selects OpenSpec.
 desired outcomes. Resolve consequential unknowns with the caller. Stay
 read-only until artifact work is requested.
 
-**Propose or revise** in place. Find the existing package with
-`openspec list --json`. Use `openspec new change <id>` only for a new one.
+**Propose or revise** in place. Reuse the verified listing to identify
+the package. Use `openspec new change <id>` only for a new one.
 Follow the selected schema and dependency order from
 `openspec status --change <id> --json` and
 `openspec instructions <artifact> --change <id> --json`. Verify resolved
@@ -44,7 +44,7 @@ paths belong to the change before writing. Leave implementation for apply.
 In the default schema, capture purpose and scope in the proposal, observable
 capability changes in delta specs, technical decisions in design when needed,
 and implementation and checks in tasks. Preserve full modified requirements
-and applicable scenarios at actual capability paths. Test user-visible
+and applicable scenarios at actual capability paths. Specify tests of user-visible
 outcomes through normal entrypoints. Join conditions that can drift apart,
 such as list order and the timestamp displayed on the same row. Use a
 supported no-spec path when no specification-level behavior changes.

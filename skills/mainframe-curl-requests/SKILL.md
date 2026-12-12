@@ -1,12 +1,12 @@
 ---
 name: mainframe-curl-requests
-description: Bounded HTTP(S) requests with curl when a narrower client cannot provide the evidence.
+description: Plan or run HTTP(S) transfers with curl, including authentication, redirects, failures and retries.
 ---
 
 # Bounded curl requests
 
-Prefer a purpose-built client with narrower access or safer authentication
-when it supplies the required evidence. Before sending, verify the target,
+When free to choose, prefer a narrower or safer client that supplies the
+required evidence. Before sending, verify the target,
 environment, endpoint contract, actual effects and evidence needed. A method
 name cannot establish safety. Diagnostic authority excludes deployment,
 mutation and other external effects. For untrusted URLs, validate scheme,
@@ -14,12 +14,10 @@ host, port and redirect boundary.
 
 ## Safe request defaults
 
-- Check `curl --version` and the installed manual before relying on a
-  version-sensitive option.
-- Put `--disable` first so an uninspected user-level curl configuration cannot
-  add credentials, proxies, redirects, output paths, or weaker transport
-  settings. Omit it only when the assigned operation explicitly depends on a
-  known configuration.
+- Verify version-sensitive options with `curl --version` and the installed manual.
+- Put `--disable` first to prevent unexpected credentials, proxies, redirects,
+  output paths or weaker transport from user config. Omit only when the task
+  explicitly depends on known configuration.
 - Use HTTPS and constrain allowed protocols. Plain HTTP is acceptable only for
   a verified local plaintext service.
 - Set both `--connect-timeout` and `--max-time` according to the operation's
@@ -33,11 +31,9 @@ host, port and redirect boundary.
 - Use `-sS` for machine-oriented output. Capture the HTTP status separately
   with `--write-out` when the result must prove both transport and application
   behavior.
-- Let `--data`, `--form`, and other data options choose their normal request
-  method. Use `--request` only when the endpoint contract requires an explicit
-  override.
-- Remember that `-I` changes an HTTP request to HEAD, while `-i` keeps the
-  selected method and includes response headers in output.
+- Let data options such as `--data` and `--form` select the method. Override
+  with `--request` only when required. `-I` requests HEAD. `-i` preserves
+  the method and includes headers.
 
 This HTTPS read reports status and discards the body.
 
@@ -51,8 +47,8 @@ curl --disable -sS --fail \
   'https://example.invalid/resource'
 ```
 
-Check process exit, HTTP status and any required response structure separately.
-For body checks, replace the discard destination with protected output.
+Check process exit, HTTP status and required response structure separately
+for each transfer. Use protected output for body checks.
 
 The official [failure](https://curl.se/docs/manpage.html#--fail) and
 [output](https://curl.se/docs/manpage.html#--output) contracts distinguish

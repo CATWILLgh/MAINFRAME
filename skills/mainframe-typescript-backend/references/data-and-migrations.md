@@ -11,8 +11,8 @@
 - Own pools and clients once per intended process or request lifecycle. Prevent connection multiplication in hot-reload, serverless, worker, and test environments.
 - Release transactions and pool slots before waiting for a queue, quota, or upstream response whenever the protocol permits. Measure the lock holder, waiter, and request progress on the actual engine when changing contention.
 
-For query and index work, use the shared
-[index checks](../../mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
+For query cost or blocking use [diagnosis](../../mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking).
+For index decisions use [index checks](../../mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
 Check client/ORM SQL, bindings and prepared queries against read benefit,
 write cost and concurrent progress where each is at risk.
 

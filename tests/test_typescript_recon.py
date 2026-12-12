@@ -420,6 +420,28 @@ class ReconReadBoundaryTests(unittest.TestCase):
         self.assertEqual(result["status"], "partial")
         self.assertIn("regular", " ".join(result["limitations"]))
 
+    def test_python_reports_literal_bounded_script_names_and_partial_metadata(self):
+        manifest = self.root / "pyproject.toml"
+        names = ["Run_CLI", "run-cli", "a.b"]
+        scripts = "".join(f'"{name}" = "private:entry"\n' for name in names)
+        manifest.write_text('[project.scripts]\n' + scripts)
+        output = self.run_recon("python")
+        self.assertEqual(output.returncode, 0)
+        report = json.loads(output.stdout)
+        self.assertEqual(report["runtime"]["declared_script_names"], sorted(names))
+        self.assertEqual(report["status"], "complete")
+        manifest.write_text('[project]\nrequires-python = "' + "1" * 2048 +
+                            '"\n[project.scripts]\n"bad/name" = "private:entry"\n' + scripts +
+                            "".join(f'job_{i} = "private:entry"\n' for i in range(4000)))
+        output = self.run_recon("python")
+        self.assertEqual(output.returncode, 0)
+        report = json.loads(output.stdout)
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(len(report["runtime"]["declared_script_names"]), 48)
+        self.assertIsNone(report["runtime"]["requires_python"])
+        self.assertNotIn("bad/name", output.stdout)
+        self.assertNotIn("private:entry", output.stdout)
+
     def test_python_oversized_inputs_are_unavailable_before_parsing(self) -> None:
         padding = " " * (1024 * 1024)
         (self.root / "pyproject.toml").write_text('[project]\ndependencies = ["fastapi"]\n' + padding, encoding="utf-8")

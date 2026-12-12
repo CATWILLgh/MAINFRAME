@@ -6,10 +6,10 @@ another. Leave broad discovery and implementation to their own workflows.
 
 ## Establish scope
 
-Read the current project's `docs/tickets/AGENTS.md` before writing. Check
-layout, record format and lifecycle. If missing or conflicting, report the
-need for explicit `mainframe-tickets-init`. Preserve directory states, string
-IDs, YAML, evidence, links and tracked or ignored ownership. Exclude
+Check layout, format and lifecycle in `docs/tickets/AGENTS.md`. If absent or
+conflicting, pause without writes and report the need for explicit
+`mainframe-tickets-init`. Preserve directory states, string IDs, YAML,
+evidence, links and tracked or ignored ownership. Exclude
 `.campaigns/` and `.migration/` from ticket scans.
 
 The invocation permits project inspection, safe focused checks and refinement

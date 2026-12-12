@@ -16,4 +16,4 @@ Repository exploration, local experiments, implementation, and external
 mutations belong to their owners. Return any local fact the sources cannot
 establish. Lead with the supported answer, citations, currency, and uncertainty.
 
-Use English between agents and the applicable user language with users.
+Use English between agents. Follow user language instructions.

@@ -6,9 +6,10 @@ fixed batch. Create no goal or background automation.
 
 ## Establish the campaign
 
-Read the existing `docs/tickets/AGENTS.md` before writing. Check layout,
-record format and lifecycle. If missing or conflicting, report the need for
-explicit `mainframe-tickets-init`. Derive all paths from that directory.
+Before sampling or writing check layout, format and lifecycle in
+`docs/tickets/AGENTS.md`. If missing or conflicting, pause without writes
+and report the need for explicit `mainframe-tickets-init`. Derive paths from
+the ticket directory.
 Preserve tracked or ignored ownership, directory states, string IDs, required
 YAML, evidence and links. Exclude `.campaigns/` and `.migration/` from ticket
 scans. Keep campaign state separate from tickets and project knowledge.

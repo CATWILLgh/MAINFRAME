@@ -1,6 +1,6 @@
 ---
 name: mainframe-leanrea
-description: Trace features, dependencies and build differences in authorized shipped apps, binaries, bundles, APKs, SQLite snapshots, crash reports and captures.
+description: Inspect authorized binaries, bundles, APKs, crash reports, snapshots and captures for shipped dependencies, behavior or build differences. Skip source-only tasks.
 ---
 
 # Inspect shipped software

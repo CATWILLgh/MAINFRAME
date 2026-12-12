@@ -1,6 +1,6 @@
 ---
 name: mainframe-infrastructure
-description: Plan, run or troubleshoot releases, deployment triggers, CI runners, containers, networking, TLS, storage and recovery. Verify live changes.
+description: Releases and deployment triggers, CI runners, Dokploy, containers, Compose, networking, DNS, TLS, storage and recovery.
 ---
 
 # Coordinate infrastructure changes and diagnosis

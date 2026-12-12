@@ -1,6 +1,6 @@
 ---
 name: mainframe-typescript-backend
-description: Design, change, debug, or review TypeScript services on Node.js and Next.js server code, including APIs, Server Actions, databases, migrations, workers and tests.
+description: Build, debug or review TypeScript services and workers on Node.js, including NestJS, Express, Fastify and Next.js server code.
 ---
 
 # TypeScript backend engineering
@@ -14,9 +14,9 @@ when wiring is unclear.
 
 Preserve runtime support, package manager, framework, module format,
 architecture, validation, authentication, persistence, observability and
-test conventions. Check version-sensitive assumptions against installed
-versions and primary documentation. For new isolated components, choose
-tools that fit project decisions, runtime support and operating constraints.
+test conventions. Verify version-sensitive behavior against installed
+versions and primary docs. Fit new components to project decisions, runtime
+support and operating constraints.
 
 Keep business rules separate from transport where supported. Validate input at
 runtime and authorize the action and resource server-side. Check transaction,
@@ -25,22 +25,19 @@ Protect secrets in source, client bundles, errors, fixtures, traces,
 telemetry and serialized output.
 
 Use `mainframe-testing` for behavior changes and local/CI decisions.
-For design and review check
-[transactions](../mainframe-testing/references/transactions.md) for database concurrency,
-[provider queues](../mainframe-testing/references/provider-queues.md) for shared limits,
-dependent API calls or durable handoff, and [migrations](../mainframe-testing/references/migrations.md)
-for schema, index, constraint or data changes.
+In design and review check [concurrent reads or writes](../mainframe-testing/references/transactions.md),
+[shared quotas, dependent calls and durable handoff](../mainframe-testing/references/provider-queues.md)
+and [schema, index, constraint and data changes](../mainframe-testing/references/migrations.md)
+where relevant.
 
 ## Read for the affected behavior
 
-| Changed concern | Read |
-|---|---|
-| Package, runtime, TypeScript, modules, monorepos, or generated ownership | [runtime](references/runtime.md) |
-| NestJS, Express, Fastify, or another established Node server | [frameworks](references/frameworks.md) |
-| App Router, Pages Router, Route Handlers, Server Actions, or server rendering | [Next.js server layer](references/nextjs-server.md) |
-| HTTP or event contracts, validation, authentication, authorization, or webhooks | [contracts and security](references/contracts-and-security.md) |
-| Database access, transactions, concurrency, schema changes, or data rollout | [data and migrations](references/data-and-migrations.md) |
-| Queues, schedulers, workers, WebSockets, or event delivery | [background and realtime](references/background-and-realtime.md) |
-| Files, object storage, outbound calls, retries, rate limits, or caches | [files, cache, and resilience](references/files-cache-and-resilience.md) |
-| Logging, metrics, tracing, readiness, shutdown, or resource ownership | [observability and lifecycle](references/observability-and-lifecycle.md) |
-| Focused tests and dependency boundaries | [testing](references/testing.md) |
+- [Packages, runtime, TypeScript, modules, monorepos and generated code ownership](references/runtime.md)
+- [NestJS, Express, Fastify and other Node servers](references/frameworks.md)
+- [Next.js App and Pages Routers, Route Handlers, Server Actions and SSR](references/nextjs-server.md)
+- [HTTP and event contracts, validation, authentication, authorization and webhooks](references/contracts-and-security.md)
+- [Database access, transactions, concurrency, schema and data rollout](references/data-and-migrations.md)
+- [Queues, schedulers, workers, WebSockets and event delivery](references/background-and-realtime.md)
+- [Files, object storage, outbound calls, retries, rate limits and caching](references/files-cache-and-resilience.md)
+- [Logs, metrics, tracing, readiness, shutdown and resource ownership](references/observability-and-lifecycle.md)
+- [Focused tests and dependency boundaries](references/testing.md)

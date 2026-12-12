@@ -28,8 +28,8 @@ versions as defined outcomes. For retryable aborts bound retries of the whole
 transaction including decisions. Use `errors.Is` with the selected database package's
 documented sentinel errors rather than comparing error text.
 
-For query and index work, use the shared
-[index checks](../../mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
+For query cost or blocking use [diagnosis](../../mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking).
+For index decisions use [index checks](../../mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
 Check SQL and bindings emitted by the Go client against read benefit,
 write cost and concurrent progress where each is at risk.
 

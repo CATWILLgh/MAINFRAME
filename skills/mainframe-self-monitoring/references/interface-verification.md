@@ -7,9 +7,10 @@ freshness and scope prominently. Use accessible labels, keyboard interaction,
 responsive layout and the application's existing localization/design system.
 
 Distinguish initial loading, valid zero, empty, unavailable, unsupported, forbidden,
-stale and partial results. Preserve useful previous samples visibly marked stale;
-charts show gaps rather than fabricated zeroes. Stop overlapping refreshes, discard
-late responses from a previous target and isolate detail-panel failures. Logs need
+stale and partial results. Show chart gaps. Mark previous samples stale and
+retain them only within unchanged authorized scope. Clear on denial or scope
+change. Prevent overlapping refreshes, discard late results and isolate
+detail-panel failures. Logs need
 bounded tails, optional follow, pause and safe copying without hidden secret data.
 
 Actions name the environment and resource before confirmation; explain likely
@@ -27,7 +28,7 @@ matrices belong to the established CI route by default.
 Test the enabled capabilities.
 
 - Unsupported runtime and failed metric fetch remain unknown, not healthy zero.
-- Multiple viewers do not multiply unbounded collection; cancellation stops IO.
+- Canceling one viewer leaves shared work running for others. Verify final cancellation stops unneeded I/O.
 - Foreign tenant/project IDs are rejected on list, detail, logs and direct action.
 - A proxied/local-looking Docker endpoint cannot be misclassified as disposable.
 - Read-only socket mounts are never treated as Engine method authorization.

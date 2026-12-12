@@ -1,6 +1,6 @@
 ---
 name: mainframe-harness-feedback
-description: Record an evidenced MAINFRAME or agent-harness fault in instructions, discovery, permissions, hooks, skills, commands or adapters. Excludes application bugs.
+description: Report evidenced MAINFRAME instruction, discovery, hook or adapter faults. Excludes valid denials, project-only settings and app bugs.
 ---
 
 # Report a MAINFRAME harness fault
@@ -27,10 +27,10 @@ in a real queue.
 
 `{{MAINFRAME_ROOT}}/docs/tickets/open/observations/`
 
-An unresolved placeholder is an installation defect. Never search other
+In an installed copy an unresolved placeholder is a defect. Never search other
 locations, projects, home or app data, archives, backups, mounts or Trash to
-guess the root. Use only the permission to list open observations and create
-or update the matching record. Create this exact directory only for the first
+guess the root. Read-only recipients return the record to the caller. With write authority
+list only open observations and create or update the matching record. Create this exact directory only for the first
 real report with authority.
 
 Compare component, trigger, behavior and evidence in open observations. Add

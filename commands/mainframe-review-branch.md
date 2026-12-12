@@ -18,7 +18,7 @@ generated residue and uncertain ownership from commits.
 
 Resolve target from assignment or workflow. For publication compare the actual
 destination ref and use ancestry to find the integration delta against the
-accepted base. For delivery default to production if present and unspecified.
+accepted base. For comparison default to production if present and unspecified.
 Map each affected unit's running artifact to source and review through the
 candidate. Separate authorized current observations from cached refs and CI.
 Bound available comparisons and name missing baselines.
@@ -68,7 +68,7 @@ Check risks exposed by each change.
 
 ## Repair and verify cumulatively
 
-Fix evidenced defects as each batch settles. Prefer the smallest complete fix,
+For authorized repairs fix evidenced defects as each batch settles. Prefer the smallest complete fix,
 bounded recovery, established code and standard features. Remove redundant
 decisions, layers and dependencies. Keep ownership, state, side effects and
 failures traceable in code and tests. Preserve accepted behavior and protections.
@@ -77,11 +77,11 @@ Correct stale project guidance at its owner within scope. Keep notes in chat.
 Check relevant external behavior against current primary docs and permissions
 against project evidence. Raise material conflicts before implementation or
 substitution. Seek decisions for changed product rules, access, external
-effects or ongoing cost. Preserve partner and operator limits. Use
-`mainframe-record-project-problem` for separate evidenced work. Record open
-decisions via authorized tickets or in the review if unavailable. Include
+effects or ongoing cost. Preserve partner and operator limits. In read-only mode report separate
+findings and decisions here. Otherwise use `mainframe-record-project-problem`
+for separate evidenced work and authorized tickets or chat for open decisions. Include
 behavior, evidence, options, consequences and acceptance. Keep blockers
-visible and finish available repairs.
+visible and finish authorized repairs.
 
 Use `mainframe-testing` and its local/CI boundaries. Show that assertions
 catch observed defects. Verify each batch in the combined tree, rerun affected
@@ -89,7 +89,7 @@ earlier checks and reuse unaffected evidence. Inspect required CI for the
 revision and event. Measure bottlenecks before optimizing tests or CI.
 Preserve meaningful assertions, scenarios and gates.
 
-Make local Conventional Commits of verified owned batches. Include pre-existing
+When permitted, commit verified owned batches locally as Conventional Commits. Include pre-existing
 changes only when assigned and checked. Preserve inseparable staging and name
 pending checkpoints. Recheck final revision, range and worktree. Exercise the
 affected journey at the integrated revision.

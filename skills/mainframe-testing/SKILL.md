@@ -1,6 +1,6 @@
 ---
 name: mainframe-testing
-description: Design, run or repair tests and CI for TDD, regressions, performance, database checks, migrations and GitHub or GitLab gates. Plan or review transactions, lock contention and shared API queues.
+description: Design, run or fix tests and CI gates. Check performance, database migrations, transactions, locks and shared API queues.
 ---
 
 # Verify the changed behavior
@@ -8,7 +8,7 @@ description: Design, run or repair tests and CI for TDD, regressions, performanc
 Define what must work through the normal entrypoint, what must stay unchanged
 and which side effects are forbidden. Pair the relevant method below with
 stack-specific guidance. For a test-system audit or evidence of missed
-regressions, misleading passes, flakes or excess cost, use `mainframe-test-audit`.
+regressions, misleading passes, flakes or excess test or CI cost, use `mainframe-test-audit`.
 Keep audit-only work read-only. Establish findings before authorized repairs.
 
 - For behavior changes, observe or reuse a focused failure of the contract,
@@ -28,19 +28,17 @@ Keep audit-only work read-only. Establish findings before authorized repairs.
 
 ## Load the method needed now
 
-| Decision | Reference |
-| --- | --- |
-| Project strategy, test levels, or the project verification map | [Shared strategy](references/strategy.md) |
-| Concurrent reads or writes, isolation, ACID, lock scope or commit recovery | [Transactions](references/transactions.md) |
-| Shared API limits, duplicate marketplace requests, durable handoff or dependent jobs | [Provider queues](references/provider-queues.md) |
-| Latency, resource use, queries, index benefit or contention | [Performance and database checks](references/performance.md) |
-| Schema, migration, index, constraint, or data rollout design and verification | [Migration method](references/migrations.md) |
-| Red/green/refactor, regression design, or an inherited implementation | [Behavior and TDD](references/tdd.md) |
-| Local scope, fixtures, a runaway check, PostgreSQL identity, or an unavailable dependency | [Local test boundary](references/local.md) |
-| Analyzer selection, installation, reuse, or hook execution | [Small tool profiles](references/tooling.md) |
-| CI runs, retries, required checks, triggers, cost or caching | [CI contract](references/ci.md) |
-| GitHub workflow authoring or troubleshooting | [GitHub Actions](references/github.md) |
-| GitLab pipeline authoring or troubleshooting | [GitLab CI](references/gitlab.md) |
+- [Project strategy, test levels and verification map](references/strategy.md)
+- [Concurrent reads and writes, isolation, ACID, lock scope and commit recovery](references/transactions.md)
+- [Shared API quotas, duplicate marketplace requests, durable handoff and dependent jobs](references/provider-queues.md)
+- [Latency, resource use, queries, index benefit and contention](references/performance.md)
+- [Design and verify schema, migration, index, constraint and data rollouts](references/migrations.md)
+- [Red/green/refactor, regression design and inherited implementations](references/tdd.md)
+- [Local scope, fixtures, runaway checks, PostgreSQL identity and missing dependencies](references/local.md)
+- [Analyzer selection, installation, reuse and hook execution](references/tooling.md)
+- [CI runs, retries, required checks, triggers, cost and caching](references/ci.md)
+- [Author or debug GitHub Actions workflows](references/github.md)
+- [Author or debug GitLab CI pipelines](references/gitlab.md)
 
 ## Finish with evidence
 

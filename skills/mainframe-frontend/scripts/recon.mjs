@@ -289,4 +289,4 @@ const report = {
   ],
 };
 
-process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+process.stdout.write(`${JSON.stringify(report)}\n`);

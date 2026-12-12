@@ -12,8 +12,8 @@ holder, waiter, and affected request progress on the actual engine.
 
 Review loading strategy and query count at the affected path. Avoid accidental lazy I/O after a session closes, implicit I/O in async code, unbounded reads, per-row queries, and serialization that changes query behavior.
 
-For query and index work, use the shared
-[index checks](../../mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
+For query cost or blocking use [diagnosis](../../mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking).
+For index decisions use [index checks](../../mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
 Check actual ORM/client SQL and bindings against read benefit,
 write cost and concurrent progress where each is at risk.
 

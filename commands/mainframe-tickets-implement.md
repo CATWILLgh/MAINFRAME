@@ -8,10 +8,10 @@ work or deployment.
 
 ## Scope and authority
 
-Read the current project's `docs/tickets/AGENTS.md` before writing. Check
-layout, format and lifecycle. If missing or conflicting, report the need for
-explicit `mainframe-tickets-init`. Preserve directory states, string IDs,
-YAML, evidence, links and tracked or ignored ownership. Exclude `.campaigns/`
+Check layout, format and lifecycle in `docs/tickets/AGENTS.md`. If absent or
+conflicting, pause without writes and report the need for explicit
+`mainframe-tickets-init`. Preserve directory states, string IDs, YAML,
+evidence, links and tracked or ignored ownership. Exclude `.campaigns/`
 and `.migration/` from ticket scans.
 
 Select only `docs/tickets/open/ready/` records with `execution: autonomous`

@@ -390,4 +390,4 @@ const result = {
   metadata_omissions: [...omissions],
 };
 
-process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+process.stdout.write(`${JSON.stringify(result)}\n`);

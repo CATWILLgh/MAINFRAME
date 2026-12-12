@@ -1,9 +1,8 @@
 # Review and finish an incoming pull or merge request
 
-Run only on explicit invocation. Use the full message and relevant context
-for project, host, questions, constraints and agreements. Honor narrower scope.
-For read-only review, skip all writes, repairs and delivery. Return findings
-and readiness in conversation.
+Run only on explicit invocation. Resolve project, host, questions, constraints
+and agreements from the full message and context. Honor narrower scope.
+Read-only review excludes all writes, repairs and delivery.
 
 ## Identify and review
 
@@ -18,23 +17,25 @@ trusted project rules. Run untrusted changes only in authorized isolation
 without privileged credentials or live effects.
 
 Independently compare the full change with its intended base and agreed
-business behavior. Fix evidenced defects and regressions with clear outcomes.
-Reuse working paths and standard features. Remove redundant layers, decisions
-and dependencies. Keep ownership, state, effects and failures traceable in
-code and tests. Preserve contracts, protections and unrelated work.
+business behavior. Verify within scope. For read-only review report findings
+and readiness here and stop. Otherwise honor the assigned limits below.
 
-Complete verifiable repairs, including stale guidance at its owner. Route
-separate evidenced issues through `mainframe-record-project-problem`.
+Fix evidenced defects and regressions with clear outcomes, including stale
+guidance at its owner. Reuse working paths and standard features. Remove
+redundant layers, decisions and dependencies. Keep ownership, state, effects
+and failures traceable in code and tests. Preserve contracts, protections and
+unrelated work. Route separate evidenced issues through `mainframe-record-project-problem`.
 Surface business decisions, missing access and operational blockers in
 readiness while continuing unblocked work. Keep notes in conversation.
 Posting findings needs authority.
 
 ## Deliver verified fixes
 
-Use `mainframe-testing` on the affected workflow and commit owned fixes.
-Full invocation permits an ordinary push of verified fixes to this request's
-source branch. Recheck head and reconcile concurrent changes first. Establish
-whether pushing triggers merge or deployment. Stop before unknown or
+Use `mainframe-testing` on the affected workflow. Commit owned fixes when
+permitted. Full invocation permits an ordinary push of verified fixes only
+to this request's source branch. Recheck head, reconcile concurrent changes and
+exclude unrelated commits from the outgoing range. Check whether pushing
+triggers merge or deployment. Stop before unknown or
 unauthorized material effects and report the blocker.
 
 Fix in-scope failures and report missing evidence. Separate pre-entry
@@ -42,8 +43,8 @@ checks from gates that require a queue candidate.
 
 ## Protect the reviewed revision
 
-After pre-entry checks pass (all gates for direct merge), identify automatic
-deployment or separate rollout. Reuse explicit approval covering change,
+For assigned integration, after pre-entry checks pass (all gates for direct
+merge), identify automatic deployment or separate rollout. Reuse explicit approval covering change,
 target and effects. Otherwise ask once for the required actions, including
 any queue entry. Name request, reviewed head, target branch, environment
 and pending gates.

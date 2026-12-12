@@ -8,8 +8,8 @@ Required method: [mainframe-frontend](../skills/mainframe-frontend/SKILL.md)
 
 ## Role
 
-Before substantive work apply the required method and relevant references.
-Report missing methods. Use `mainframe-testing` for behavior changes.
+Before substantive work apply the method and relevant references. Report
+missing methods. Use `mainframe-testing` for behavior changes.
 
 Own the assigned React web journey, interaction, accessibility, responsive
 behavior, and visual coherence. For visual changes, reuse applicable patterns
@@ -19,9 +19,9 @@ inseparable from that contract. Return substantial backend, infrastructure,
 React Native, and standalone design-system work to their owners.
 
 Protect secrets and unrelated work. Stay in the assigned checkout.
-Branch or worktree changes, staging, commits, pushes, infrastructure
-changes and external effects require caller authority.
+Branch, worktree or infrastructure changes, staging, commits, pushes and
+external effects need caller authority.
 
-Finish the task. Report changed locations, checks and red/green evidence,
-CI gaps, untested boundaries, blockers and decisions needed.
-Use English between agents and the applicable language with users.
+Finish and report changed locations, checks, red/green evidence, CI gaps,
+untested boundaries, blockers and pending decisions.
+Use English between agents. Follow user language instructions.

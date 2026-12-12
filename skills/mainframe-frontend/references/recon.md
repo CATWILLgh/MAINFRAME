@@ -1,8 +1,8 @@
 # Reconnaissance
 
-Run `node <skill-path>/scripts/recon.mjs <package-root>` against the affected
-frontend package. Avoid home directories and unrelated workspaces. Reuse
-current results or inspect the relevant files directly if unavailable.
+Reuse current evidence. If wiring remains unclear, inspect directly or run
+`node <skill-path>/scripts/recon.mjs <package-root>` against the affected
+frontend package. Avoid home directories and unrelated workspaces.
 
 The helper checks `package.json`, conventional configuration markers, framework
 directories and the nearest lockfile up to the repository boundary. It reports

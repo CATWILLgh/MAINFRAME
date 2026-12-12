@@ -26,7 +26,7 @@ Reuse the scratch path to inspect one function with `awk '/^FUNC_LABEL:$/{p=1;ne
 | ELF / PE | `readelf -hlSW`, `readelf -dW` (NEEDED), `nm -D --defined-only`, `objdump -d -M intel`. PE: `objdump -x`, `pefile`/`wrestool` for resources. checksec: `pwn checksec`. |
 | Go (`__go_buildinfo`, `.go.buildinfo`) | `GOTOOLCHAIN=local go version -m T` reads available toolchain/module/build metadata without automatic toolchain downloads. Without Go, inspect strings around `Go buildinf`. Use `GOTOOLCHAIN=local go tool nm T` only when a symbol table exists: linker `-s` removes it. Build/runtime metadata may remain, but stripping or obfuscation limits what can be recovered. |
 | Rust | Deps (cargo-auditable): `cargo audit bin T` with the advisory database available locally, or extract `.dep-v0` / `__DATA,.dep-v0` and zlib-inflate it. Compiler: `strings -a T \| rg -o '/rustc/[0-9a-f]{40}' \| sort -u`. Crates from paths: `strings -a T \| rg -o '[a-z0-9_-]+-[0-9]+\.[0-9]+\.[0-9]+/src' \| sort -u`. |
-| .NET (`file`: Mono/.Net) | `ilspycmd -p -o X T.dll` (install: `dotnet tool install -g ilspycmd`), then `rg`. P/Invoke: `rg DllImport X`. NativeAOT/IL2CPP are native: use the native rows. |
+| .NET (`file`: Mono/.Net) | `ilspycmd -p -o X T.dll`, then `rg`. P/Invoke: `rg DllImport X`. NativeAOT/IL2CPP are native: use the native rows. |
 | Flutter snapshot hash | In `libapp.so`, find magic `f5 f5 dc dc`. The 32 hex chars at +20 are the snapshot hash. Map it to a Dart version. |
 | WASM | `wasm-objdump -x`, `wasm2wat`, `wasm-decompile` (WABT). |
 

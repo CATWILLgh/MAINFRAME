@@ -1,6 +1,6 @@
 ---
 name: mainframe-test-audit
-description: Assess existing tests or CI for missed regressions, misleading passes, flakiness or excessive cost. Keep the audit read-only.
+description: Audit existing tests or CI for missed regressions, false passes, flakiness or excess cost. Read-only during audit.
 ---
 
 # Audit existing tests and CI

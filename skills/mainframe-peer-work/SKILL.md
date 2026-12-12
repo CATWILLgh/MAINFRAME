@@ -1,6 +1,6 @@
 ---
 name: mainframe-peer-work
-description: Use an external coding-agent CLI for explicitly assigned work in that product.
+description: Delegate or resume explicitly assigned work through an external coding-agent CLI.
 ---
 
 # Work with an external agent peer
@@ -32,10 +32,11 @@ approvals and sandbox safeguards.
 
 ## Continue and verify
 
-Capture the exact session ID. Resume it for continuations or corrections
-of the same result. Never use latest-session shortcuts if work may overlap.
-Start fresh for a new result or after acceptance. Use background mode only by
-agreement with reliable completion signals. Prefer native waiting, attach or process completion.
+Propagate pauses and corrections. Resume only the exact session ID for the
+same result. Recheck account, root, scope and tool restrictions on resume.
+Start fresh after acceptance or for a new result. Background work requires
+agreement and reliable completion signals. Prefer native wait, attach or
+process completion. Reconcile active writers before taking over or reassigning.
 
 Inspect the peer's output, changes, evidence and checks before accepting claims.
 Exit status and summaries alone cannot prove the result. If the CLI, login,

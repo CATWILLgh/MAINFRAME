@@ -48,6 +48,25 @@ stays unused on the right. Other relevant methods may load.
 | `mainframe-self-monitoring` | Diagnose the misleading resource charts in the app diagnostics page. | Plan a standalone Grafana install. |
 | `mainframe-self-monitoring` | Add scoped container actions to the app diagnostics page. | Optimize this Dockerfile. |
 | `mainframe-test-audit` | Audit why this CI job stays green when its suite fails. | Add a regression test for duplicate form submission. |
+| `mainframe-argocd` | Why does an Argo CD Application keep reversing our scale change? | Trace an Argo Workflows DAG dependency. |
+| `mainframe-k3s` | Keep a single-replica Kubernetes Deployment serving during a Helm upgrade. | Correct the layout of our cluster icon. |
+| `mainframe-infrastructure` | Can merging this branch replace the running stage container? | Explain a failing string assertion in a CI log. |
+| `mainframe-ops-app-server-safety` | How can I safely restart the local app already listening on this port? | Explain a one-shot formatter failure. |
+| `mainframe-secrets` | How would you pass an indexed credential to a child process without exposing it? | Rename the password form label. |
+| `mainframe-curl-requests` | Review a curl download for unsafe redirects. | Design a fetch wrapper in the browser. |
+| `mainframe-keycloak-sso` | Why do mapped Keycloak groups lose access after re-login? | Review a Keycloak theme stylesheet. |
+| `mainframe-sentry` | Plan recovery of a self-hosted Sentry instance after an upgrade. | Configure the app's Sentry SDK. |
+| `mainframe-logging` | Add request correlation and redact structured worker errors. | Read these logs to identify which job failed. |
+| `mainframe-python-backend` | Review a Django worker for transaction leaks. | Explain a pandas notebook transform. |
+| `mainframe-typescript-backend` | Diagnose a stale Next.js Server Action response in TypeScript. | Align a Next.js client component in CSS. |
+| `mainframe-consequential-review` | Challenge the claim we can safely cut over the only payment writer. | Review a typo fix. |
+| `mainframe-harness-feedback` | How do I report a verified MAINFRAME adapter defect? | Explain an expected permission denial. |
+| `mainframe-openspec` | Review the assigned OpenSpec proposal and revise its acceptance cases. | Explain this OpenAPI schema. |
+| `mainframe-peer-work` | Plan how to resume the assigned task in a separate coding-agent CLI. | Outline the next step for this chat. |
+| `mainframe-record-project-problem` | How should I record a confirmed unrelated project bug for later? | Finish the bug fix assigned here. |
+| `mainframe-typescript-backend` | Review tenant isolation in Next.js server rendering with TypeScript. | Align a client-side navigation icon. |
+| `mainframe-leanrea` | Inventory modules inside this authorized packaged Python app. | List imports from these Python sources. |
+| `mainframe-research` | Resolve conflicting vendor claims about support using primary sources. | Locate a function in this checkout. |
 
 ## Observe and report
 

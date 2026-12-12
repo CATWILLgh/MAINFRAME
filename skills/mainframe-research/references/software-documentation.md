@@ -4,8 +4,9 @@
 
 Identify product, provider, package, API or protocol, version range, platform,
 channel and date. Separate CLI, desktop, hosted service, API, SDK, extension,
-plugin and admin surfaces. Verify installed versions from authorized local
-evidence. Avoid extending current, preview, beta, candidate, canary, deprecated
+plugin and admin surfaces. Use supplied or authorized version evidence. Return
+missing local checks to the owner on external-only assignments. Avoid extending
+current, preview, beta, candidate, canary, deprecated
 or moving-channel behavior to another release.
 
 ## Prefer owning sources

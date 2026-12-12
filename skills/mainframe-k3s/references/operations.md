@@ -30,9 +30,9 @@ filtered. Preserve command failures through output filters.
 
 ```bash
 set -eo pipefail
-kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" get nodes -o custom-columns=NAME:.metadata.name,UNSCHEDULABLE:.spec.unschedulable | sed -n '1,21p'
-kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" -n "$K3S_NAMESPACE" get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.phase | sed -n '1,21p'
-kubectl --context "$K3S_CONTEXT" --request-timeout="$K3S_API_TIMEOUT" -n "$K3S_NAMESPACE" get events --sort-by=.metadata.creationTimestamp -o custom-columns=TIME:.metadata.creationTimestamp,TYPE:.type,KIND:.involvedObject.kind | tail -n 20
+kubectl --context "${K3S_CONTEXT:?}" --request-timeout="${K3S_API_TIMEOUT:?}" get nodes -o custom-columns=NAME:.metadata.name,UNSCHEDULABLE:.spec.unschedulable | sed -n '1,21p'
+kubectl --context "${K3S_CONTEXT:?}" --request-timeout="${K3S_API_TIMEOUT:?}" -n "${K3S_NAMESPACE:?}" get pods -o custom-columns=NAME:.metadata.name,PHASE:.status.phase | sed -n '1,21p'
+kubectl --context "${K3S_CONTEXT:?}" --request-timeout="${K3S_API_TIMEOUT:?}" -n "${K3S_NAMESPACE:?}" get events --sort-by=.metadata.creationTimestamp -o custom-columns=TIME:.metadata.creationTimestamp,TYPE:.type,KIND:.involvedObject.kind | tail -n 20
 ```
 
 Define context/namespace from verified target metadata and a finite timeout

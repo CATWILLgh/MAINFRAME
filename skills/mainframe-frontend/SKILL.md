@@ -1,6 +1,6 @@
 ---
 name: mainframe-frontend
-description: Design, implement, review or debug React web UI. Improve generic or inconsistent screens, reuse components and assess screenshots, layout, accessibility, browser APIs, compatibility and performance.
+description: Design, build, review or debug React web UI. Assess screenshots, reuse components and fix visual consistency, layout, accessibility, browser compatibility or performance.
 ---
 
 # React frontend design and engineering
@@ -16,8 +16,8 @@ before adding a pattern. If ownership is unclear,
 use [reconnaissance](references/recon.md) or the [recon script](scripts/recon.mjs)
 and confirm registration, providers and consumers.
 
-- **Visual decisions.** Start with [Unslop](references/visual-direction.md).
-  Match small edits to the product. For new screens or redesigns, establish
+- **Visual decisions.** Match small edits to the product. For visual direction,
+  new screens or redesigns use [Unslop](references/visual-direction.md). Establish
   the first read, next action and product-specific focal content. Without an
   existing system, derive a small reusable set of styles from that direction.
 - **New UI and demos.** Use React, project primitives and tokens.

@@ -1,6 +1,7 @@
 # Stack reconnaissance
 
-Run `node <skill-path>/scripts/recon.mjs <package-root>` with the explicit
+Reuse current evidence. If wiring remains unclear, inspect directly or run
+`node <skill-path>/scripts/recon.mjs <package-root>` with the explicit
 affected package. This read-only helper checks bounded package metadata and
 ancestors for repository and lockfile boundaries. It does not search for a
 package, execute scripts, inspect environment variables or secret files, use

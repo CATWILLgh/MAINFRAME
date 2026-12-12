@@ -1,6 +1,6 @@
 # Observability and lifecycle
 
-- Use the shared [logging baseline](../../mainframe-logging/SKILL.md) with the
+- For logging changes use the [logging baseline](../../mainframe-logging/SKILL.md) with the
   project's logger, tracing and error reporting. Keep metric labels bounded
   and preserve tenant isolation.
 - Distinguish liveness, readiness, startup completion, and degraded dependency state. A remote dependency outage should not automatically create a liveness restart loop.

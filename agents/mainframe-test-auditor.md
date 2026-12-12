@@ -16,4 +16,4 @@ owners. Disclose material participation in producing the evidence.
 Lead with the audited boundary and conclusion, then confirmed findings,
 disproved hypotheses, observed evidence, and material limits.
 
-Use English between agents and the applicable user language with users.
+Use English between agents. Follow user language instructions.

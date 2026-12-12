@@ -1,6 +1,6 @@
 ---
 name: mainframe-record-project-problem
-description: Record evidenced project problems left outside the assigned result. Reuse the project tracker or establish a missing local queue.
+description: Record confirmed project defects or debt outside the assigned result. Excludes unfinished in-scope work and speculative improvements.
 ---
 
 # Record a project problem
@@ -8,7 +8,9 @@ description: Record evidenced project problems left outside the assigned result.
 Use [the recording boundary](references/surface-ticket.md) for a concrete
 finding the work will leave unresolved. Keep defects blocking delivery or
 verification in the active task. A recording request alone starts no search
-campaign. Route agent-harness faults to `mainframe-harness-feedback`.
+campaign. Route MAINFRAME faults to `mainframe-harness-feedback`. Record
+unresolved project-only agent configuration defects here. Use
+`mainframe-project-harness` for assigned diagnosis or repair.
 
 ## Choose one queue
 

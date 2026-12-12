@@ -9,9 +9,9 @@ Select cases for enabled channels and changed guarantees:
 
 | Boundary | Required distinguishing evidence |
 | --- | --- |
-| Event durability | Rollback emits nothing; committed event survives worker restart; enqueue failure is visible; concurrent replicas cannot silently lose work. |
+| Event durability | Rollback emits nothing. Durable events survive restart and concurrent workers. Expose enqueue failures and count best-effort drops. |
 | Delivery identity | Duplicate event, expired lease and uncertain response follow explicit duplicate policy; completed destinations/parts are not blindly retried. |
-| Routing | No-recipient/unknown channel fails explicitly; tenants cannot cross; settings changes do not redirect sensitive queued work. |
+| Routing | Reject unknown channels. Report absent recipients explicitly without broadcasting. Preserve tenant boundaries and queued destinations. |
 | Disable and expiry | Master/channel off and TTL are checked at attempts; pending pause/cancel and resume are defined; in-flight acceptance is reported honestly. |
 | Isolation | Slow destination does not hold up all channels; queue, concurrency, retries and payload sizes remain bounded. |
 | Secrets and settings | Reads expose presence, not values; keep/replace/clear work; stale concurrent saves are detected; provider errors do not leak credentials. |
@@ -26,7 +26,7 @@ For UI acceptance, exercise the [settings controls](interface.md#acceptance)
 in the actual app using synthetic configuration. Verify persistence, network
 effects and the native layout.
 
-For each enabled channel, record the tested revision/configuration and distinguish
+For each affected channel, record the tested revision/configuration and distinguish
 local tests, CI, provider acceptance, observed recipient receipt and unperformed
 steps. Plans alone cannot establish integration. Production tests and
 external registration or rotation each require authority for that action.

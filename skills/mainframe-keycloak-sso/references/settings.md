@@ -15,6 +15,8 @@ groups-claim selector, default access policy and ordered group-to-role mappings.
 Show a client-secret update field only for a backend confidential client. Use
 concrete role IDs from the project, not a copied example application's role list.
 
+Before testing or saving, verify any retained credential covers the proposed
+issuer, client and destination. Endpoint approval alone cannot authorize reuse.
 GET returns `hasClientSecret`, never the secret or its suffix. Distinguish secret
 operations explicitly: keep, replace with a nonempty value, and clear. A visual
 mask is a placeholder, not a value sent back to storage. Never interpret arbitrary

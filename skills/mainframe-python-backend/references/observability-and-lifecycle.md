@@ -1,6 +1,6 @@
 # Observability and lifecycle
 
-Use the shared [logging baseline](../../mainframe-logging/SKILL.md) with the
+For logging changes use the [logging baseline](../../mainframe-logging/SKILL.md) with the
 project's existing logger and error reporting. Keep metric labels bounded and
 propagate correlation across requests, jobs, outbound calls and realtime events.
 

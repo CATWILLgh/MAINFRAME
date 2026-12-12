@@ -31,8 +31,10 @@ production or credentials, or taking irreversible actions.
   Switch records where relevant. Check retention or discard and the actual
   submission recipient.
 
-For visual work, compare the same content, state, theme, zoom and viewport
-before and after. Verify actual viewport dimensions after resizing. Wait
+For visual work compare the same content, state, theme, zoom and viewport
+before and after.
+For new screens use the brief or closest shipped sibling as baseline.
+Verify actual viewport dimensions after resizing. Wait
 for relevant fonts, images and data. Inspect first paint for flashes.
 Use authorized screenshots where useful. Check
 the adjacent screen when changing a shared pattern. Verify the initial issues

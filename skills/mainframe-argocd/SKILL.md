@@ -1,6 +1,6 @@
 ---
 name: mainframe-argocd
-description: Argo CD GitOps application ownership, sync, drift, rollout, rollback, or deletion via CLI/API. Excludes Argo Workflows.
+description: Argo CD Applications and ApplicationSets, GitOps ownership, sync, drift, rollback and deletion. Excludes Argo Workflows.
 ---
 
 # Operate Argo CD against an explicit target
@@ -12,9 +12,11 @@ and withhold only the affected action.
 
 ## Identify what will actually change
 
-Resolve these identities before remote work.
+Before contact verify authority, environment, API server and transport,
+including the remote owner behind contexts, localhost, forwards or aliases.
+Use narrow authorized reads to establish these facts before changes.
 
-- Argo CD API server, environment, observed client/server versions and transport.
+- Observed client and server versions.
 - Application name **and its metadata namespace**, AppProject, destination
   cluster identity and workload namespace. Resolve each namespace independently,
   even if the names match.
@@ -24,9 +26,7 @@ Resolve these identities before remote work.
   unmanaged Application), automated sync, self-heal, prune, sync options and
   pending operation.
 
-Verify the remote owner behind a context, localhost, port-forward or in-cluster
-alias. Treat uncertain targets as shared and resolve ambiguity before writes.
-Use the same identity across CLI and REST.
+Treat uncertain targets as shared. Keep identity consistent across CLI and REST.
 
 ## Load the relevant reference
 

@@ -1,6 +1,6 @@
 ---
 name: mainframe-go-backend
-description: Design, change, debug or review Go APIs, services and workers, including migration to Go, Air live reload, transactions, locks, concurrency, retries, schema migrations and tests.
+description: Go API, service and worker design, debugging and review. Includes ports to Go, Air reload, concurrency, persistence, retries and tests.
 ---
 
 # Go backend engineering
@@ -31,20 +31,17 @@ Check that cancellation or retry leaves the intended durable state, releases
 resources and prevents duplicate effects.
 
 Use `mainframe-testing` for behavior changes and local/CI decisions.
-For design and review check
-[transactions](../mainframe-testing/references/transactions.md) for database concurrency,
-[provider queues](../mainframe-testing/references/provider-queues.md) for shared limits,
-dependent API calls or durable handoff, and [migrations](../mainframe-testing/references/migrations.md)
-for schema, index, constraint or data changes.
+In design and review check [concurrent reads or writes](../mainframe-testing/references/transactions.md),
+[shared quotas, dependent calls and durable handoff](../mainframe-testing/references/provider-queues.md)
+and [schema, index, constraint and data changes](../mainframe-testing/references/migrations.md)
+where relevant.
 
 ## Read for the affected behavior
 
-| Changed concern | Read |
-|---|---|
-| Module, workspace, commands, build tags, generated ownership, or toolchain | [runtime and packaging](references/runtime-and-packaging.md) |
-| HTTP, middleware, request/response contracts, sessions, authentication, or authorization | [HTTP and security](references/http-and-security.md) |
-| Queries, transactions, locks, pool pressure, migrations, or concurrent state transitions | [data and concurrency](references/data-and-concurrency.md) |
-| Outbound APIs, retries, rate limits, idempotency, or ambiguous external writes | [integrations and resilience](references/integrations-and-resilience.md) |
-| Goroutines, workers, schedulers, synchronization, pagination checkpoints, or realtime delivery | [background and lifecycle](references/background-and-lifecycle.md) |
-| Structured logs, correlation, and diagnostic coverage | [logging baseline](../mainframe-logging/SKILL.md) |
-| Focused tests, race checks and dependency boundaries | [testing](references/testing.md) |
+- [Modules, workspaces, build tags, commands, generated code ownership and toolchain](references/runtime-and-packaging.md)
+- [HTTP, middleware, contracts, sessions, authentication and authorization](references/http-and-security.md)
+- [Queries, transactions, locks, pools, migrations and concurrent transitions](references/data-and-concurrency.md)
+- [API calls, retries, rate limits, idempotency and uncertain writes](references/integrations-and-resilience.md)
+- [Goroutines, workers, schedulers, synchronization, pagination checkpoints and realtime](references/background-and-lifecycle.md)
+- [Structured logs, correlation and diagnostic coverage](../mainframe-logging/SKILL.md)
+- [Focused tests, races and dependency boundaries](references/testing.md)

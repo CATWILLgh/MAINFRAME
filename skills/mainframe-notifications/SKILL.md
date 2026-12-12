@@ -1,6 +1,6 @@
 ---
 name: mainframe-notifications
-description: Application notification routing, settings, templates, and delivery via Bitrix24, Telegram, webhooks, email, or Web Push. Excludes one-off sends and UI toasts.
+description: Application notifications via Bitrix24, Telegram, outbound webhooks, email or Web Push. Routing, templates, settings and retries. Excludes one-off sends and UI toasts.
 ---
 
 # Application notifications
@@ -44,7 +44,8 @@ and retry only eligible failed destinations or parts. Keep minimal evidence
 without credentials. Propagate settings revisions across replicas without
 wiping secrets or redirecting queued messages.
 
-Exercise controls, persistence, worker failures and each enabled channel.
+Exercise affected controls, persistence, worker failures and channels. Cover
+all enabled channels for shared delivery changes or full integration.
 Distinguish mocks, CI, provider acceptance and observed receipt. Report any
 untested channel and remaining operator steps. Never substitute channels
 silently. SMTP deployment belongs to infrastructure.

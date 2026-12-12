@@ -7,10 +7,10 @@ repairs, deployment and product-wide or release acceptance.
 
 ## Enforce ticket-only writes throughout
 
-Read the current project's `docs/tickets/AGENTS.md` before writing. Check
-layout, format and lifecycle. If missing or conflicting, report the need for
-explicit `mainframe-tickets-init`. Directories own state. Preserve string IDs,
-YAML, Markdown, links and tracked or ignored ownership. Exclude `.campaigns/`
+Check layout, format and lifecycle in `docs/tickets/AGENTS.md`. If absent or
+conflicting, pause without writes and report the need for explicit
+`mainframe-tickets-init`. Preserve directory states, string IDs, YAML,
+Markdown, links and tracked or ignored ownership. Exclude `.campaigns/`
 and `.migration/` from ticket scans and writes. Consult migration mappings
 only for historical links.
 
@@ -95,6 +95,7 @@ execution route, including `user-approved`. Apply exactly one outcome.
   in `Blocker`. The independence restriction above still applies.
 
 Validate YAML, Markdown, identity, destination and writable ticket links.
+Report links in ineligible tickets by ID without editing them.
 Leave no stale copy. Never edit existing terminal records or repeat identical
 evidence or transitions. For a recurrence use a new linked observation.
 Route incidental proven issues through the project's authorized ticket-only
