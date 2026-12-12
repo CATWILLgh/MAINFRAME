@@ -148,12 +148,12 @@ authorization or certainty.
   and disproved or duplicate claims to archive/rejected. An unavailable check
   may remain pending with an exact blocker. Persist only ticket edits.
 
-Handle pending user decisions only on explicit assignment. Record the
-agreement and scope under `User decision`. Set `execution: user-approved`
-for both ready and, if investigation is incomplete, needs-scope-review.
-Preserve that route through refinement. For a blocked check on completed work, return to
-needs-verification once approved and prerequisites exist. Approval alone
-neither requires reimplementation nor proves the check passed.
+Handle decisions only on explicit assignment. Record agreement and scope
+under `User decision`. For approved implementation, set `execution: user-approved`
+and keep it through refinement. Move to ready if investigated, otherwise to
+needs-scope-review. Return completed work to needs-verification once its
+check is approved and unblocked. Approval alone neither requires rework
+nor proves success.
 
 Process one finding or ticket at a time. Deduplicate by demonstrated behavior
 and mechanism. Keep independently fixable issues separate even with similar

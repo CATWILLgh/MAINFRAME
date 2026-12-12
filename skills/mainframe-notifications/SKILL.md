@@ -37,14 +37,12 @@ changes belong to `mainframe-infrastructure`, within the existing task authority
 
 ## Verify delivery
 
-Separate formatting, transport and administrative actions. Persist important
-events, expose enqueue failures and keep provider calls outside business
-transactions. Keep personal subscriptions tied to authenticated users.
-
-Preserve event identity across retries. Retain bounded evidence without excess
-content or credentials. Prevent replay to successful destinations. Propagate
-settings revisions across replicas without wiping secrets or redirecting
-queued messages.
+Separate formatting, transport and administration. Persist important events
+and expose enqueue failures. Call providers outside business transactions.
+Bind personal subscriptions to authenticated users. Preserve event identity
+and retry only eligible failed destinations or parts. Keep minimal evidence
+without credentials. Propagate settings revisions across replicas without
+wiping secrets or redirecting queued messages.
 
 Exercise controls, persistence, worker failures and each enabled channel.
 Distinguish mocks, CI, provider acceptance and observed receipt. Report any

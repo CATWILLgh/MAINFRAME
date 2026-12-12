@@ -6,7 +6,8 @@ current results or inspect the relevant files directly if unavailable.
 
 The helper checks `package.json`, conventional configuration markers, framework
 directories and the nearest lockfile up to the repository boundary. It reports
-up to 48 conventional task names and flags omissions among matching scripts.
+up to 48 conventional task names and 48 TypeScript configs, prioritizing
+exact tasks and `tsconfig.json`. Omissions mark the report partial.
 `design_candidates` reports `.docs/DESIGN.md` then `DESIGN.md` at the
 package root and again at the Git root when different. It also reports
 conventional theme/token files and common control roles from at most 128

@@ -191,18 +191,29 @@ const scriptTasks = new Set([
 const taskNames = Object.keys(scripts).filter((name) => (
   name.split(":").some((part) => scriptTasks.has(part) || scriptTasks.has(part.replace(/^(pre|post)/, "")))
 )).sort();
-const usefulScriptNames = taskNames.filter(name =>
+const validTasks = taskNames.filter(name =>
   typeof scripts[name] === "string" && /^[\w.:-]{1,128}$/.test(name)
-).slice(0, 48);
+);
+const nameLimit = 48;
+const usefulScriptNames = [
+  ...validTasks.filter(name => scriptTasks.has(name)),
+  ...validTasks.filter(name => !scriptTasks.has(name)),
+].slice(0, nameLimit).sort();
 
 const hasNext = has("next");
 const hasApp = existsDirectory("app") || existsDirectory("src/app");
 const hasPages = existsDirectory("pages") || existsDirectory("src/pages");
-const tsconfigs = fs.readdirSync(packageRoot)
-  .filter((name) => /^tsconfig(?:\.[^.]+)?\.json$/.test(name) && existsFile(name))
-  .sort();
-
 const limitations = componentConfig.limitation ? [componentConfig.limitation] : [];
+const tsconfigs = existsFile("tsconfig.json") ? ["tsconfig.json"] : [];
+for (const name of fs.readdirSync(packageRoot).sort()) {
+  if (!/^tsconfig\.[^.]+\.json$/.test(name) || !existsFile(name)) continue;
+  if (tsconfigs.length >= nameLimit) {
+    limitations.push("Some tsconfig names omitted");
+    break;
+  }
+  tsconfigs.push(name);
+}
+tsconfigs.sort();
 if (taskNames.length !== usefulScriptNames.length) limitations.push("Some script names omitted");
 // Fixed names only. Do not copy component names, design text or arbitrary paths
 // from a consuming repository into the report.

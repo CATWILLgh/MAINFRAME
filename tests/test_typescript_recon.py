@@ -256,6 +256,27 @@ class ReconReadBoundaryTests(unittest.TestCase):
         self.assertEqual(report["status"], "partial")
         self.assertEqual(report["runtime"]["declared_script_names"], sorted(names)[:48])
 
+    def test_frontend_keeps_entrypoints_when_aliases_fill_the_report(self):
+        names = ["dev", "preview", "start", "test"]
+        aliases = [f"build:target{i}" for i in range(60)]
+        (self.root / "package.json").write_text(json.dumps({"scripts": dict.fromkeys(names + aliases, "true")}))
+        for i in range(60):
+            (self.root / f"tsconfig.{i}.json").touch()
+        (self.root / "tsconfig.json").touch()
+        report = json.loads(self.run_recon("frontend").stdout)
+        runtime = report["runtime"]
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(len(runtime["declared_script_names"]), 48)
+        self.assertTrue(set(names) <= set(runtime["declared_script_names"]))
+        self.assertIn("tsconfig.json", runtime["typescript_config_files"])
+        self.assertLessEqual(len(runtime["typescript_config_files"]), 48)
+        self.assertIn("tsconfig", " ".join(report["limitations"]))
+        self.write_manifest("frontend", self.root / "package.json")
+        for i in range(47, 60):
+            (self.root / f"tsconfig.{i}.json").unlink()
+        (self.root / "tsconfig.zz.json").mkdir()
+        self.assertEqual(json.loads(self.run_recon("frontend").stdout)["status"], "complete")
+
     def test_frontend_design_locations_agree_across_recon_and_reminders(self):
         from installer.skill_profiles import design_markers
 

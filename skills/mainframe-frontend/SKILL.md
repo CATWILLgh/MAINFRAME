@@ -22,9 +22,9 @@ and confirm registration, providers and consumers.
   existing system, derive a small reusable set of styles from that direction.
 - **New UI and demos.** Use React, project primitives and tokens.
   Use [Stageshow](references/product-demos.md) for product illustrations and
-  demo scenes, Unslop for the surrounding page and real UI. Create and check
-  visual assets locally with existing files, CSS, SVG or product previews,
-  without subscriptions, external services, APIs, CDNs or new tools.
+  demo scenes, Unslop for the page and real UI. Prefer local assets, CSS,
+  SVG or product previews. Asset creation and checks should require no new
+  tools, subscriptions, external services, APIs or CDNs.
 - **Behavior changes.** Go directly to the affected interaction. Reuse
   existing primitives or native semantics. Keep permissions and durable
   business state on the server. Use `mainframe-testing` with

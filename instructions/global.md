@@ -11,7 +11,7 @@
 - Continue while authorized work or pending results can advance the goal.
   If only an external blocker remains, report it and the resumption condition.
   Follow host status rules and leave verification pending until inputs change.
-  On the first unchanged recheck use `mainframe-project-harness`.
+  Use `mainframe-project-harness` when the host rechecks that unchanged blocker.
   At handoff, name each unmet condition and next action.
 
 # Judgment and evidence

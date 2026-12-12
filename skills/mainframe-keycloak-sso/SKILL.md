@@ -42,9 +42,9 @@ the admin settings and role editor. Use project migrations with uniqueness
 and race handling. Before migration plan rollback that preserves existing
 users. Keep recovery login separate from SSO privileges.
 
-Apply saved revisions consistently across instances. Keep save, draft test
-and activation distinct. Complete each login under its starting configuration
-or explicitly reject a stale revision. Never mix realms or secrets.
+Draft tests never save or activate settings. Apply saved revisions, including
+enablement, consistently across instances. Finish login under its starting
+revision or reject it as stale. Never mix realms or secrets.
 
 Exercise real controls and login states with synthetic data. Report observed
 security and UI behavior, unresolved policy and remaining operator actions.
