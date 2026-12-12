@@ -37,21 +37,23 @@ source branch. Recheck head and reconcile concurrent changes first. Establish
 whether pushing triggers merge or deployment. Stop before unknown or
 unauthorized material effects and report the blocker.
 
-Require all pre-entry gates before queueing and all merge gates before
-merging. Check queue-only jobs on the actual integration candidate after
-authorized entry. Fix in-scope failures and identify missing evidence.
+Fix in-scope failures and report missing evidence. Separate pre-entry
+checks from gates that require a queue candidate.
 
 ## Protect the reviewed revision
 
-Once eligible, determine automatic deployment or separate rollout. Reuse
-explicit approval covering change, target and effects. Otherwise ask once,
-naming request, reviewed head, target branch, required environment and queue
-entry if needed for later gates. Respect refusal and subsequent instructions.
+After pre-entry checks pass (all gates for direct merge), identify automatic
+deployment or separate rollout. Reuse explicit approval covering change,
+target and effects. Otherwise ask once for the required actions, including
+any queue entry. Name request, reviewed head, target branch, environment
+and pending gates.
+Respect refusal and subsequent instructions.
 
 Recheck head, target and gates before acting. Revalidate changed evidence
 and renew approval only when coverage lapses. Require the host's protected
 route to enforce the reviewed revision. Stop and report if it cannot.
-Follow remaining gates through actual merge.
+After authorized entry check queue-only jobs on the actual candidate.
+Require all merge gates to pass and follow through actual merge.
 
 For authorized deployment use the verified merge result or its artifact.
 Confirm delivered revision and outcome at the agreed target. Reconcile

@@ -31,7 +31,7 @@ is guidance, not enforcement. Never broaden a role because the product cannot
 express a narrow rule.
 
 Preserve the delegation and task-specific model selection policy in the
-[global instruction](../../../instructions/global.md#agents). A role's routing
+[global instruction](../../../instructions/global.md#skills-and-delegation). A role's routing
 description identifies when it is useful; its availability does not require a
 spawn. Do not bake a preferred model, reasoning level, background mode, memory,
 or tool name into the canonical role.

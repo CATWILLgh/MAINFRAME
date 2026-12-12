@@ -4,11 +4,11 @@ Use this route in the primary Desktop session when an unchanged external
 blocker prevents all remaining work. First finish independent work, fix
 repairable failures, use new inputs and follow jobs you agreed to monitor.
 
-Compare the unmet condition and next possible action across rounds.
-Another ticket or a new check can still advance the goal. Rewording
-the same blocker cannot. On an unchanged blocker use the applicable pause
-route below. Report progress, checks and resumption condition. Save progress
-within write authority and leave verification pending.
+Compare the unmet condition and next action across rounds. Pursue new
+tickets or checks that can advance the goal. If the blocker is unchanged,
+report completed work, checks, the exact blocker and resumption condition.
+Save authorized progress and leave verification pending **before** using
+either pause route.
 
 **Pause on the goal card** preserves the goal for the caller. Resume on the
 same card or with `/goal resume` after the prerequisite changes. A textual

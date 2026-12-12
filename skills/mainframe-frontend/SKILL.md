@@ -5,14 +5,14 @@ description: Design, implement, review or debug React web UI. Improve generic or
 
 # React frontend design and engineering
 
-For discussion or review, give specific observations or a proposal. Check
+For discussion or review, give findings or a proposal without unrequested edits. Check
 feedback against screenshots, the rendered UI and product constraints.
 For changes, trace the journey through its package, data and tests.
 
-**Before adding or restyling UI**, look for the closest shipped screen. Follow
+**Before adding or restyling UI**, find the closest shipped screen. Follow
 available imports to [shared components](references/components-and-interaction.md),
-variants and theme tokens. Reuse the composition that already works. Identify
-the concrete gap before introducing a new pattern. When ownership is unclear,
+variants and theme tokens. Reuse working compositions. Identify the gap
+before adding a pattern. If ownership is unclear,
 use [reconnaissance](references/recon.md) or the [recon script](scripts/recon.mjs)
 and confirm registration, providers and consumers.
 
@@ -20,12 +20,11 @@ and confirm registration, providers and consumers.
   Match small edits to the product. For new screens or redesigns, establish
   the first read, next action and product-specific focal content. Without an
   existing system, derive a small reusable set of styles from that direction.
-- **New UI and demos.** Build in React with project primitives, tokens
-  and local assets. Use [Stageshow](references/product-demos.md) for product
-  illustrations and demo scenes. Use Unslop for the surrounding page and
-  real UI. Fill gaps with local CSS, SVG or product previews. Keep creation
-  and verification independent of subscriptions, external services, APIs,
-  CDNs and new tool installs.
+- **New UI and demos.** Use React, project primitives and tokens.
+  Use [Stageshow](references/product-demos.md) for product illustrations and
+  demo scenes, Unslop for the surrounding page and real UI. Create and check
+  visual assets locally with existing files, CSS, SVG or product previews,
+  without subscriptions, external services, APIs, CDNs or new tools.
 - **Behavior changes.** Go directly to the affected interaction. Reuse
   existing primitives or native semantics. Keep permissions and durable
   business state on the server. Use `mainframe-testing` with

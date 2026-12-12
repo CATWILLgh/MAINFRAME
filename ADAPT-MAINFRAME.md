@@ -22,7 +22,7 @@ Preserve authentication, credentials, protected stores, sessions, history,
 projects, worktrees, user instructions, unrelated config and dirty work.
 Keep canonical sources unchanged. Limit repository writes to ignored
 adaptation state, the non-secret credential index and authorized feedback.
-Exclude documentation, tests, development skills and local state from payload.
+Exclude repository documentation, tests, development skills and local state from payload.
 
 ## Select the maintained installer
 

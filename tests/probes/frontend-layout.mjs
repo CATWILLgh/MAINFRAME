@@ -3,6 +3,19 @@ import assert from "node:assert/strict";
 import { measureLayout } from "../../skills/mainframe-frontend/scripts/measure-layout.mjs";
 
 export async function checkLayout(context) {
+  // Headless browsers often hide scrollbars. Exercise classic gutters too.
+  const gutter = measureLayout({
+    ownerDocument: {
+      defaultView: { innerWidth: 1280, innerHeight: 720 },
+      documentElement: { clientWidth: 1265, clientHeight: 705, scrollWidth: 1300 },
+      createTreeWalker: () => ({ nextNode: () => null }),
+    },
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+    scrollWidth: 30, clientWidth: 25,
+  });
+  assert.deepEqual(gutter.viewport, [1280, 720]);
+  assert.equal(gutter.pageOverflow, 35);
+  assert.equal(gutter.regionOverflow, 5);
   const page = await context.newPage();
   try {
     for (const width of [360, 1040]) {
@@ -13,6 +26,7 @@ export async function checkLayout(context) {
         <input type="hidden" value="private-value"></section></main>`);
       const region = page.locator("main");
       const before = await region.evaluate(measureLayout);
+      assert.deepEqual(before.viewport, [width, 520]);
       assert.equal(before.pageOverflow, Math.max(460 - width, 0));
       assert.deepEqual(before.controlHeights.button, [31, 40]);
       assert.doesNotMatch(JSON.stringify(before), /private|Save/);

@@ -1,8 +1,8 @@
 # Local Go service reload
 
-Preserve an established development command and working reloader. Prefer
-one local command that starts and stops the processes it owns. Configure
-Air through the project's tool management with a compatible version.
+Keep the established dev command and working reloader. If a reloader is
+missing, configure compatible Air through project tooling. Prefer one
+local command that starts and stops only its own processes.
 Keep watchers out of production. Air automates building and replacing the Go
 process. In-memory state and connections can be lost on each change.
 

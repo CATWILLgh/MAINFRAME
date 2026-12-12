@@ -188,9 +188,12 @@ const scriptTasks = new Set([
   "build", "check", "dev", "e2e", "format", "generate", "lint", "preview",
   "start", "storybook", "test", "typecheck", "verify",
 ]);
-const usefulScriptNames = Object.keys(scripts).filter((name) => (
+const taskNames = Object.keys(scripts).filter((name) => (
   name.split(":").some((part) => scriptTasks.has(part) || scriptTasks.has(part.replace(/^(pre|post)/, "")))
 )).sort();
+const usefulScriptNames = taskNames.filter(name =>
+  typeof scripts[name] === "string" && /^[\w.:-]{1,128}$/.test(name)
+).slice(0, 48);
 
 const hasNext = has("next");
 const hasApp = existsDirectory("app") || existsDirectory("src/app");
@@ -200,6 +203,7 @@ const tsconfigs = fs.readdirSync(packageRoot)
   .sort();
 
 const limitations = componentConfig.limitation ? [componentConfig.limitation] : [];
+if (taskNames.length !== usefulScriptNames.length) limitations.push("Some script names omitted");
 // Fixed names only. Do not copy component names, design text or arbitrary paths
 // from a consuming repository into the report.
 const designCandidates = { guidance: [], styles: [], controls: {} };

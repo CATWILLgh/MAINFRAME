@@ -23,7 +23,7 @@ export function measureLayout(root) {
   }
   const sorted = values => [...values].sort((a, b) => a - b);
   return {
-    viewport: [page.clientWidth, page.clientHeight],
+    viewport: [doc.defaultView.innerWidth, doc.defaultView.innerHeight],
     pageOverflow: Math.max(0, page.scrollWidth - page.clientWidth),
     regionOverflow: Math.max(0, root.scrollWidth - root.clientWidth),
     controlHeights: Object.fromEntries([...controls].map(([key, values]) => [key, sorted(values)])),

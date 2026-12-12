@@ -1,7 +1,8 @@
 # Review and repair the current branch before release
 
 Run only on explicit invocation. Use caller prose and context for targets,
-questions and constraints. Honor narrower assignments including read-only.
+questions and limits. Honor narrower scope. In read-only reviews skip writes,
+repairs and commits.
 Full invocation permits local fixes and commits. Push, merge, release and
 live provider actions require separate authority. Preserve the current branch,
 checkout, unrelated work and partial staging. Honor single-branch requests.
@@ -32,8 +33,7 @@ Follow dependencies across commits, callers, data, configuration and consumers.
 Account for merges, reverts and superseded changes. Compare business intent,
 previously accepted behavior and current user outcomes in the integrated tree.
 Preserve intentional changes and existing paths. Look for loss, duplication,
-needless layers and reachable failures. Delegate only for a better result
-with suitable role, model and effort. Verify contributions in context.
+needless layers and reachable failures. Verify delegated work in context.
 
 Check risks exposed by each change.
 
@@ -83,13 +83,11 @@ decisions via authorized tickets or in the review if unavailable. Include
 behavior, evidence, options, consequences and acceptance. Keep blockers
 visible and finish available repairs.
 
-Use `mainframe-testing`. Establish faithful failure evidence for defects and
-confirm assertions detect them. Verify each batch and rerun affected earlier
-checks in the combined tree. Reuse unaffected evidence. Keep local work
-bounded with faithful synthetic fixtures and isolated verified local PostgreSQL
-when needed. Other real services and expensive suites default to authorized CI.
-Measure bottlenecks before optimizing tests or CI. Preserve meaningful
-assertions, scenarios and gates. Inspect required CI for the revision and event.
+Use `mainframe-testing` and its local/CI boundaries. Show that assertions
+catch observed defects. Verify each batch in the combined tree, rerun affected
+earlier checks and reuse unaffected evidence. Inspect required CI for the
+revision and event. Measure bottlenecks before optimizing tests or CI.
+Preserve meaningful assertions, scenarios and gates.
 
 Make local Conventional Commits of verified owned batches. Include pre-existing
 changes only when assigned and checked. Preserve inseparable staging and name

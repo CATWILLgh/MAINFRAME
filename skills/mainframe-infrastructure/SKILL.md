@@ -54,8 +54,6 @@ Keep security checks and least privilege intact. Prefer the smallest reversible,
 idempotent change.
 
 Use [verification](references/verification.md) for diagnosis and changes.
-Re-read changed resources and check the product-facing result.
-
-Follow the [map contract](references/infrastructure-map.md) to create or update
-project context. Use the [example](assets/infrastructure.example.json) only for
-structure. Return precise proposed corrections when edits are outside scope.
+Follow the [map contract](references/infrastructure-map.md) for project maps.
+Use the [example](assets/infrastructure.example.json) only for structure.
+Propose precise corrections when edits are outside scope.

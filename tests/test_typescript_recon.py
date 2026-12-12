@@ -244,6 +244,18 @@ class ReconReadBoundaryTests(unittest.TestCase):
         self.assertFalse((self.root / MARKER).exists())
         self.assertEqual(json.loads(output.stdout)["runtime"]["declared_script_names"], sorted(names))
 
+    def test_frontend_bounds_script_names_and_omits_urls(self):
+        names = [f"test:{i}" for i in range(60)]
+        (self.root / "package.json").write_text(json.dumps({
+            "scripts": dict.fromkeys([f"dev:https://example.invalid/{MARKER}", *names], "true"),
+        }))
+        output = self.run_recon("frontend")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertNotIn(MARKER, output.stdout)
+        report = json.loads(output.stdout)
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["runtime"]["declared_script_names"], sorted(names)[:48])
+
     def test_frontend_design_locations_agree_across_recon_and_reminders(self):
         from installer.skill_profiles import design_markers
 

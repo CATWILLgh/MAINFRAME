@@ -24,12 +24,12 @@ cache and side-effect boundaries for duplicate work or stale state. Verify
 context cleanup. Protect secrets in source, errors, traces, fixtures,
 telemetry and serialized output.
 
-Use `mainframe-testing` for behavior changes and local/CI decisions. During
-design and review pair the relevant stack method with
+Use `mainframe-testing` for behavior changes and local/CI decisions.
+For design and review check
 [transactions](../mainframe-testing/references/transactions.md) for database concurrency,
 [provider queues](../mainframe-testing/references/provider-queues.md) for shared limits,
 dependent API calls or durable handoff, and [migrations](../mainframe-testing/references/migrations.md)
-for schema, index, constraint and data rollout work.
+for schema, index, constraint or data changes.
 
 ## Read for the affected behavior
 

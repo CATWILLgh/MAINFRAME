@@ -15,13 +15,14 @@ by a real scheduling or isolation need and preserve shared limits.
 | Can reads share work? | Reuse an in-flight call or cached result only for equivalent inputs, tenant, access, version and freshness. One cancelled waiter must leave other consumers intact. |
 | Is this a replay? | Bind a stable identity to one authorized intent and its payload. Reject conflicting reuse. Preserve distinct intentional writes even with identical bodies. |
 
-Enforce each shared budget once across replicas, through the existing owner,
-coordinated admission or safe allocations. A full allowance per process
-multiplies traffic. At dispatch account for every attempt under provider
-rules, adjusting for response cost. With unknown limits bound concurrency
-conservatively and measure. Honor provider throttle signals and retry times
-across the affected scope. Give retries one owner, a deadline, backoff and
-jitter. Bound backlog, expire obsolete work safely and prevent starvation
+Enforce each quota across replicas through one owner, coordinated admission
+or safe allocations. Count every attempt at dispatch and reconcile actual
+cost. For hard weighted limits, reserve a safe upper bound first. Until limits
+are known, cap aggregate rate, burst and in-flight work conservatively.
+Measure actual sends.
+Honor provider throttle signals and retry times across the affected scope.
+Give retries one owner, a deadline, backoff and jitter.
+Bound backlog, expire obsolete work safely and prevent starvation
 when prioritizing interactive traffic. Let other eligible work run while
 one key waits for a prerequisite or cooldown.
 
