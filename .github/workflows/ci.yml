@@ -53,7 +53,7 @@ jobs:
       - name: Validate repository structure
         run: python3 -m unittest discover -s tests -p 'test_*.py'
 
-      - name: Verify DSH desktop access, plugin UI and ordinary sessions
+      - name: Test DSH access, plugin UI and session contracts with fixtures
         working-directory: plugins/dsh
         run: >-
           node --test activity-analytics/host.test.mjs message-time/test.mjs
@@ -84,7 +84,9 @@ jobs:
             test_dev_servers_delivery.DevServersDeliveryTests.test_release_binary_through_both_registered_desktop_callbacks
 
       - name: Check shell syntax
-        run: bash -n shared/credentials/mainframe-secret shared/credentials/install.sh
+        run: |
+          bash -n shared/credentials/mainframe-secret
+          bash -n shared/credentials/install.sh
 
       - name: Check changed whitespace
         shell: bash

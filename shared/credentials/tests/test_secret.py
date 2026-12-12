@@ -118,12 +118,52 @@ class SecretCommandTests(unittest.TestCase):
         self.assertEqual(self.run_secret("set", "TOKEN", "--clipboard").returncode, 0)
         self.clipboard.unlink()
         self._write_executable("grep", '#!/bin/sh\n/usr/bin/grep "$@"\nexit 2\n')
-        for arguments in (("copy", "TOKEN"), ("run", "TOKEN", "--", "touch", str(self.clipboard))):
+        for arguments in (("list",), ("copy", "TOKEN"), ("run", "TOKEN", "--", "touch", str(self.clipboard))):
             with self.subTest(operation=arguments[0]):
                 result = self.run_secret(*arguments)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
+                self.assertIn("could not read", result.stderr)
+                self.assertNotIn("synthetic-value", result.stderr)
                 self.assertFalse(self.clipboard.exists())
+
+    def test_empty_edited_value_cannot_reach_a_consumer(self):
+        directory = self.config / "credentials"
+        directory.mkdir(parents=True)
+        (directory / "secrets.env").write_text("EMPTY=''\n")
+        for args in (("get", "EMPTY"), ("copy", "EMPTY"), ("run", "EMPTY", "--", "touch", str(self.clipboard))):
+            with self.subTest(operation=args[0]):
+                result = self.run_secret(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(self.clipboard.exists())
+
+    def test_grep_binary_diagnostic_is_not_a_value_or_name(self):
+        directory = self.config / "credentials"
+        directory.mkdir(parents=True)
+        (directory / "secrets.env").write_bytes(b"TOKEN=bad\0value\n")
+        self._write_executable("grep", '#!/bin/sh\necho "Binary file matches"\n')
+        for args in (("get", "TOKEN"), ("copy", "TOKEN"), ("list",)):
+            with self.subTest(operation=args[0]):
+                result = self.run_secret(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(self.clipboard.exists())
+
+    def test_run_reads_one_store_generation(self):
+        directory = self.config / "credentials"
+        directory.mkdir(parents=True)
+        (directory / "secrets.env").write_text("FIRST='one'\nSECOND='one'\n")
+        (directory / "replacement").write_text("FIRST='two'\nSECOND='two'\n")
+        self._write_executable("grep", '''#!/bin/sh
+/usr/bin/grep "$@" || exit $?
+dir="$XDG_CONFIG_HOME/credentials"
+if [ -f "$dir/replacement" ]; then mv "$dir/replacement" "$dir/secrets.env"; fi
+''')
+        result = self.run_secret("run", "FIRST", "SECOND", "--", "sh", "-c",
+                                 'test "$FIRST" = one && test "$SECOND" = one')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((directory / "replacement").exists())
 
     def test_failed_name_scan_stops_run_before_consumer(self) -> None:
         self.clipboard.write_text("synthetic-value", encoding="utf-8")

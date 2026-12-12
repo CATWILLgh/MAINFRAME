@@ -27,6 +27,26 @@ test('HTTP combines caller abort and fixed deadline, uses manual redirects and c
  assert.equal(deadline,30000);assert.equal(options.redirect,'manual');assert.equal(result.truncated,true);assert.ok(Buffer.byteLength(result.body)<=65536);assert.equal(cancelled,true);
  controller.abort();assert.equal(options.signal.aborted,true);assert.equal(result.headers,undefined);
 });
+test('redaction expansion stays within the returned byte limit',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>new Response('界'+'x'.repeat(65530)));
+ const result=await httpOperation(metadata,{token:'x'},{url:metadata.url});
+ assert.equal(result.truncated,true);
+ assert.ok(Buffer.byteLength(result.body)<=65536);
+ assert.ok(result.body.startsWith('界[REDACTED]'));
+ assert.doesNotMatch(result.body,/x|�/);
+});
+test('raw truncation does not expose a credential split across chunks',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>new Response(new ReadableStream({
+  start(stream) {
+   stream.enqueue(Buffer.from('a'.repeat(65530)+secret.token.slice(0,6)));
+   stream.enqueue(Buffer.from(secret.token.slice(6)));
+   stream.close();
+  }
+ })));
+ const result=await httpOperation(metadata,secret,{url:metadata.url});
+ assert.equal(result.truncated,true);
+ assert.match(result.body,/^a+$/);
+});
 test('a stream error keeps the status but discards partial data',async t=>{
  t.mock.method(globalThis,'fetch',async()=>new Response(new ReadableStream({
   start(stream){stream.error(new Error('synthetic-sensitive-detail'));}

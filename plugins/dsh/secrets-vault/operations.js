@@ -6,12 +6,24 @@ import { fileURLToPath } from 'node:url';
 
 const askpassHelper = fileURLToPath(new URL('./ssh-askpass', import.meta.url));
 
-export function redact(value, secret) {
+export function redact(value, secret, truncated=false) {
   const parts = Object.values(secret || {}).filter(v => typeof v === 'string' && v.length > 0);
   const variants = new Set(parts.flatMap(v => [v, encodeURIComponent(v), Buffer.from(v).toString('base64'), ...v.split('\n').filter(s => s.length > 20)]));
   let text = String(value);
-  for (const v of [...variants].sort((a,b) => b.length-a.length)) text = text.split(v).join('[REDACTED]');
+  const longestFirst = [...variants].sort((a,b) => b.length-a.length);
+  for (const v of longestFirst) text = text.split(v).join('[REDACTED]');
+  // The discarded chunk can contain the rest of a credential. Withhold
+  // the uncertain tail after masking complete matches.
+  if (truncated && longestFirst.length) text = text.slice(0, Math.max(0,text.length-longestFirst[0].length));
   return text;
+}
+const outputLimit = 65536;
+function boundedOutput(key, text, secret, truncated) {
+  const clean = redact(text, secret, truncated);
+  if (Buffer.byteLength(clean) <= outputLimit) return {[key]:clean, truncated};
+  // Streaming decoding drops an incomplete final UTF-8 character.
+  const prefix = Buffer.from(clean).subarray(0, outputLimit);
+  return {[key]:new TextDecoder('utf-8',{ignoreBOM:true}).decode(prefix,{stream:true}), truncated:true};
 }
 export function approvedOrigin(metadata, target) {
   if (metadata.allowAgentUse !== true) throw new Error('Enable agent use in the vault first.');
@@ -39,7 +51,7 @@ export async function httpOperation(metadata, secret, args, signal, onDispatch) 
       const {done,value} = await reader.read();
       if (done) break;
       bytes += value.length;
-      if (bytes > 65536) { truncated = true; break; }
+      if (bytes > outputLimit) { truncated = true; break; }
       chunks.push(value);
     }
   } catch {
@@ -50,9 +62,9 @@ export async function httpOperation(metadata, secret, args, signal, onDispatch) 
   }
   const text = Buffer.concat(chunks).toString('utf8');
   const secrets = {...secret, authorization, basic:Buffer.from(`${metadata.username || ''}:${secret.password || ''}`).toString('base64')};
-  return {status:response.status, body:redact(text,secrets), truncated};
+  return {status:response.status, ...boundedOutput('body',text,secrets,truncated)};
 }
-export function runProcess(command, args, {env, input, signal, limit=65536, detached=false, onSpawn}={}) {
+export function runProcess(command, args, {env, input, signal, limit=outputLimit, detached=false, onSpawn}={}) {
   return new Promise((resolve,reject)=>{
     const child=spawn(command,args,{env,stdio:['pipe','pipe','pipe'],signal,detached});
     if (onSpawn) child.once('spawn',onSpawn);
@@ -144,6 +156,6 @@ export async function sshOperation(metadata, secret, args, signal, onDispatch) {
   if (metadata.port != null && (!Number.isInteger(metadata.port) || metadata.port < 1 || metadata.port > 65535)) throw new Error('Invalid SSH port.');
   return withSshAgent(secret, signal, async env => {
     const result=await runProcess('/usr/bin/ssh',sshArguments(metadata,args,env.SSH_AUTH_SOCK),{env:{...env,SSH_ASKPASS_REQUIRE:'never'},signal,onSpawn:onDispatch});
-    return {...result,output:redact(result.output,secret)};
+    return {exitCode:result.exitCode,...boundedOutput('output',result.output,secret,result.truncated)};
   });
 }

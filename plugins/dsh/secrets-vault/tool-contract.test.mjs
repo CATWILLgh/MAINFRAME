@@ -104,6 +104,8 @@ test('closed eight-action contract rejects malformed and action-inapplicable fie
   {action:'http',id:'0',url:'https://synthetic.invalid',body:'{}'},
   {action:'http',id:'0',url:'https://synthetic.invalid',method:'GET',body:''},
   {action:'http',id:'0',url:'https://synthetic.invalid',method:'HEAD',body:'{}'},
+  {action:'http',id:'0',url:'https://synthetic.invalid',method:'POST',body:'{invalid syntax'},
+  {action:'list',query:'a\0b'},
   {action:'ssh',id:'0'},{action:'ssh',id:'0',command:'x'.repeat(16385)},
   {action:'update_metadata',id:'0',url:'https://unapproved.invalid'},
   {action:'prepare',port:0},{action:'prepare',port:65536},{action:'prepare',port:1.5},

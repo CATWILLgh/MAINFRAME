@@ -14,14 +14,17 @@ One Host owns the store for its lifetime, including when locked. A canonical-pat
 
 The core is portable Node.js code, but POSIX permissions and directory fsync are currently tested on macOS. Windows filesystem durability/ACL behavior is not certified. Agent SSH operations still require local OpenSSH/Unix sockets; clipboard import still uses macOS `pbpaste`. Portable storage does not imply cross-platform support for every adapter operation.
 
-## Upgrade to 2.0.11
+## Upgrade to 2.0.12
 
 With `ok: true`, check HTTP `status` or SSH `exitCode` and verify the effect.
 `VAULT_REMOTE_NOT_STARTED` means local setup failed. On cancellation or
 `VAULT_REMOTE_UNCONFIRMED` (including SSH exit 255 or no exit status),
-reconcile the target before repeating a write. Interrupted HTTP reads retain
-the status. Uncertain SSH results retain the exit and truncation fields
-and omit output. Omit request bodies on GET and HEAD.
+reconcile the target before repeating a write. HTTP body read errors retain
+the received status. Caller cancellation rejects the call. Uncertain SSH
+results keep the exit and truncation fields and omit output. Omit bodies on
+GET and HEAD. Other request bodies must be valid JSON. Returned HTTP bodies
+and SSH output are capped at 65536 bytes after redaction. On raw truncation,
+the final portion is withheld to reduce exposure of partial values.
 
 ### Host evidence for 2.0.9
 

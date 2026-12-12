@@ -199,7 +199,8 @@ CI and local fixtures cover these delivery boundaries.
 
 - `python3 -B -m unittest discover -s shared/credentials/tests` checks isolated
   lookup and administration. Missing stores stay absent on lookup and failed
-  reads prevent delivery.
+  reads or empty entries prevent delivery. A multi-name run must use one
+  generation across atomic replacements.
 - `node --test plugins/dsh/secrets-vault/{tool-contract,http-synthetic,ssh-synthetic}.test.mjs`
   distinguishes local setup, remote responses and uncertain effects offline.
   `PYTHONPATH=tests python3 -B -m unittest test_dsh_package` checks all four
@@ -225,6 +226,8 @@ procedure without replaying this development suite or starting model probes.
 For database and API guidance, run
 `PYTHONPATH=tests python3 -B -m unittest test_codex_skill_reminder test_skill_profiles test_delivery_parity`.
 These local and CI checks cover reminder scope and packaged review links.
+For partial upgrades, `PYTHONPATH=tests python3 -B -m unittest test_installer test_zcode_current -k skill_only`
+checks missing sibling files and preservation of unselected packages.
 Use [decision cases](tests/probes/instruction-decisions.md) for competing
 writes, shared quotas and recovery. Delivery alone cannot prove those decisions.
 
