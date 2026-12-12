@@ -233,6 +233,17 @@ class ReconReadBoundaryTests(unittest.TestCase):
         )
         path.write_text(manifest, encoding="utf-8")
 
+    def test_frontend_finds_preview_and_lifecycle_scripts_without_running_them(self):
+        names = ["dev", "preview", "preview:local", "prepreview", "pretest", "postbuild"]
+        (self.root / "package.json").write_text(json.dumps({
+            "scripts": dict.fromkeys([*names, "view", "previewer"], f"touch {MARKER}"),
+        }))
+        output = self.run_recon("frontend")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertNotIn(MARKER, output.stdout)
+        self.assertFalse((self.root / MARKER).exists())
+        self.assertEqual(json.loads(output.stdout)["runtime"]["declared_script_names"], sorted(names))
+
     def test_frontend_design_locations_agree_across_recon_and_reminders(self):
         from installer.skill_profiles import design_markers
 

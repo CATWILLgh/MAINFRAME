@@ -1,11 +1,12 @@
 # Browser verification
 
-Use the project's configured route or an authorized alternative that can
-observe the affected behavior. If no route exists, prefer an available native
-interactive browser. Check support for the required input, viewport, download
-or API. Try another permitted route if blocked. Ask only for missing authority
-or a material setup decision, including new installs or service startup when
-needed. Record new routes where project configuration is in scope.
+Use the configured route or an authorized equivalent. Otherwise prefer a
+native interactive browser. Check required input, viewport, download or API
+support. If clicks silently fail, try a harmless known-working control.
+Switch permitted routes if blocked. A request can verify the API while
+the click remains unverified. Keep that distinction in acceptance.
+Ask only for missing authority or material setup decisions, including
+installs or service startup. Record new routes when configuration is in scope.
 
 Use authorized local or test environments. Keep simulations distinct from
 live observations. Visual checks alone never justify spending money, changing
@@ -31,8 +32,9 @@ production or credentials, or taking irreversible actions.
   submission recipient.
 
 For visual work, compare the same content, state, theme, zoom and viewport
-before and after. Wait for relevant fonts, images and data. Inspect the first
-paint separately for flashes. Use authorized screenshots where useful. Check
+before and after. Verify actual viewport dimensions after resizing. Wait
+for relevant fonts, images and data. Inspect first paint for flashes.
+Use authorized screenshots where useful. Check
 the adjacent screen when changing a shared pattern. Verify the initial issues
 were fixed and revise any new distractions, wrapping or lost hierarchy.
 

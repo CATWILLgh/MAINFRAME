@@ -360,9 +360,11 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):
             return None
     name, path = chosen
     location = json.dumps(str(path), ensure_ascii=True)
-    note = detector.SKILL_ADVISORIES.get(name, 'Apply if relevant and still needed, within assigned authority.')
+    note = 'Apply if relevant and still needed, within assigned authority.'
+    if advice := detector.SKILL_ADVISORIES.get(name):
+        note += ' ' + advice
     if name == 'mainframe-frontend' and len(frontend_reads) == 1:
         markers = profile.design_markers(frontend_reads.pop(), project)
         if markers:
-            note += ' Check these package paths first: ' + ', '.join(markers) + '.'
+            note += ' Possible package-relative sources: ' + ', '.join(markers) + '.'
     return f'MAINFRAME skill reminder: `{name}` at {location}. {note}'

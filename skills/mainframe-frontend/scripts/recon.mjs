@@ -184,11 +184,12 @@ const componentConfig = (() => {
 const scripts = pkg.scripts && typeof pkg.scripts === "object" && !Array.isArray(pkg.scripts)
   ? pkg.scripts
   : {};
+const scriptTasks = new Set([
+  "build", "check", "dev", "e2e", "format", "generate", "lint", "preview",
+  "start", "storybook", "test", "typecheck", "verify",
+]);
 const usefulScriptNames = Object.keys(scripts).filter((name) => (
-  name.split(":").some((part) => [
-    "build", "check", "dev", "e2e", "format", "generate", "lint", "preview",
-    "start", "storybook", "test", "typecheck", "verify",
-  ].includes(part.replace(/^(pre|post)/, "")))
+  name.split(":").some((part) => scriptTasks.has(part) || scriptTasks.has(part.replace(/^(pre|post)/, "")))
 )).sort();
 
 const hasNext = has("next");

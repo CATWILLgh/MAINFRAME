@@ -176,6 +176,8 @@ class ReminderTests(unittest.TestCase):
             message = self.invoke()
             self.assertIn("mainframe-frontend", message)
             self.assertIn("recon.mjs", message)
+            self.assertIn("within assigned authority", message)
+            self.assertNotIn("Check these package paths first", message)
             if recipient == "parent":
                 self.assertIn(".docs/DESIGN.md, DESIGN.md", message)
                 self.assertIn("src/components/ui", message)

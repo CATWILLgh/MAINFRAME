@@ -351,9 +351,8 @@ _BACKUP_NOTE = (
 )
 SKILL_ADVISORIES = {
     "mainframe-frontend": (
-        "For UI work, follow a sibling screen to its shared controls and tokens "
-        "before adding variants. If ownership is unclear, check this skill's scripts/recon.mjs. "
-        "Compare the rendered result."
+        "For visual changes, trace sibling controls and tokens before adding variants. "
+        "Use this skill's scripts/recon.mjs if unclear. Check the rendered result."
     ),
 }
 
