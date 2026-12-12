@@ -18,7 +18,7 @@ def normalized(text):
 
 
 class DeliveryParityTests(unittest.TestCase):
-    def test_review_branch_index_checks_link_resolves_in_both_installed_layouts(self):
+    def test_data_checks_resolve_in_both_installed_layouts(self):
         source = inventory(ROOT)
         with tempfile.TemporaryDirectory() as directory:
             for kind in ADAPTERS:
@@ -32,6 +32,18 @@ class DeliveryParityTests(unittest.TestCase):
                     target = (command.parent / link[1]).resolve()
                     self.assertEqual(target, adapter.skills / "mainframe-testing/references/performance.md")
                     self.assertEqual(artifacts[target][2], "skills.mainframe-testing")
+                    entries = [command] + [
+                        adapter.skills / f"mainframe-{name}/SKILL.md"
+                        for name in ("testing", "go-backend", "python-backend", "typescript-backend", "rust")
+                    ]
+                    for entry in entries:
+                        with self.subTest(entry=entry):
+                            links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]+)?\)", artifacts[entry][0].decode())
+                            targets = {(entry.parent / link).resolve() for link in links}
+                            for method in ("transactions.md", "provider-queues.md"):
+                                target = adapter.skills / "mainframe-testing/references" / method
+                                self.assertIn(target, targets)
+                                self.assertEqual(artifacts[target][2], "skills.mainframe-testing")
 
     def test_all_codex_commands_are_explicit_with_their_own_argument_policy(self):
         source = inventory(ROOT)

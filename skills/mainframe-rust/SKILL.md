@@ -23,6 +23,8 @@ Check the crate manifest, inherited workspace settings, `rust-toolchain.toml`
 when present and relevant CI command. Preserve edition, minimum supported Rust
 version, feature defaults, platforms, dependencies and API compatibility.
 
+For competing database operations check [transactions](../mainframe-testing/references/transactions.md).
+For shared or dependent API work check [provider queues](../mainframe-testing/references/provider-queues.md).
 Use the shared [migration method](../mainframe-testing/references/migrations.md)
 with the crate's database client and runner for schema, migration, index
 or constraint work.

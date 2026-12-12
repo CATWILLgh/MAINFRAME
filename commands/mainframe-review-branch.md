@@ -44,12 +44,15 @@ Check risks exposed by each change.
   targets, actual interactions, legacy findings in context and measured
   benefit of replacements.
 - Trace sync and async admission, ordering, capacity and durable completion.
+  Check shared quotas and result dependencies in
+  [provider queues](../skills/mainframe-testing/references/provider-queues.md).
   Exercise overlap, slow dependencies, retry and cancellation where relevant.
   Check starvation, lost and repeated effects. Reconcile ambiguous external
   outcomes before replay.
-- Separate pool, lock, query and queue times. Inspect transaction scope and
-  scaling with data and traffic. Under realistic load compare completions,
-  latency and limiting resources. For repairs add a regression test that
+- Separate pool, lock, query and queue times. Inspect transaction scope,
+  [invariants](../skills/mainframe-testing/references/transactions.md)
+  under contention and scaling with data and traffic. Under realistic load
+  compare completions, latency and limiting resources. For repairs add a regression test that
   rejects the observed cost or contention.
   Use the real engine for engine semantics. For query or index changes apply
   [index checks](../skills/mainframe-testing/references/performance.md#prove-index-usefulness-and-cost)

@@ -114,12 +114,18 @@ Apply the matching engine's method. ClickHouse has separate
 
 ## Diagnose database cost and blocking
 
+When designing a feature, estimate query count and data volume per user
+action or job at realistic cardinalities. Limit selected columns and rows.
+Check for per-item round trips, unbounded scans and repeated writes before
+choosing a cache, index or extra workers.
+
 Trace connection acquisition, each query or batch, transaction lifetime, and
 resource release. Measure pool wait separately from execution, and identify
 the waiter and holder before calling a timeout a lock or pool problem. Count
-work across realistic small and large inputs. Inspect plan rows, loops, and
-I/O where relevant. Preserve ordering, pagination, authorization, and write
-semantics when replacing or batching queries.
+statements, rows and bytes per useful result across small and large inputs.
+Inspect plan rows, loops and I/O where relevant. Compare bounded batches or
+set operations when work grows per item. Preserve ordering, pagination,
+authorization and write semantics when replacing or batching queries.
 
 When repeated reads persist state, compare the first import, an unchanged
 replay, and a real update. Count executed statements and rows affected by writes
@@ -130,8 +136,10 @@ Use engine evidence for locks, isolation, plans, and migrations. Test blocking
 with distinct sessions and a barrier, then check progress, cancellation, and
 connection cleanup. Where the protocol permits, release transactions and
 connections before a queue, quota, or provider wait. Check lock order across
-the affected paths. Verify the actual bottleneck before raising timeouts,
-retries, concurrency, or pool capacity.
+the affected paths. Follow the wait chain to its root, including idle open
+transactions. Compare transaction age, lock duration and query time. Sum pool
+limits across processes and replicas against available database capacity.
+Verify the bottleneck before raising timeouts, retries, concurrency or pool size.
 
 For PostgreSQL, use bounded `pg_stat_activity` and `pg_blocking_pids` evidence
 when lock attribution matters, and existing statement statistics when

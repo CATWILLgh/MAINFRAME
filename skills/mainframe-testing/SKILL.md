@@ -1,6 +1,6 @@
 ---
 name: mainframe-testing
-description: Design, run or repair tests and CI for TDD, regressions, performance, database checks, migrations and GitHub or GitLab gates.
+description: Design, run or repair tests and CI for TDD, regressions, performance, database checks, migrations and GitHub or GitLab gates. Plan or review transactions, lock contention and shared API queues.
 ---
 
 # Verify the changed behavior
@@ -31,6 +31,8 @@ Keep audit-only work read-only. Establish findings before authorized repairs.
 | Decision | Reference |
 | --- | --- |
 | Project strategy, test levels, or the project verification map | [Shared strategy](references/strategy.md) |
+| Concurrent reads or writes, isolation, ACID, lock scope or commit recovery | [Transactions](references/transactions.md) |
+| Shared API limits, duplicate marketplace requests, durable handoff or dependent jobs | [Provider queues](references/provider-queues.md) |
 | Latency, resource use, queries, index benefit or contention | [Performance and database checks](references/performance.md) |
 | Schema, migration, index, constraint, or data rollout design and verification | [Migration method](references/migrations.md) |
 | Red/green/refactor, regression design, or an inherited implementation | [Behavior and TDD](references/tdd.md) |

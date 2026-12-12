@@ -30,8 +30,11 @@ timers, transactions, connections and response bodies explicit lifetimes.
 Check that cancellation or retry leaves the intended durable state, releases
 resources and prevents duplicate effects.
 
-Use `mainframe-testing` for behavior changes and local/CI decisions. Pair
-the data reference with the shared [migration method](../mainframe-testing/references/migrations.md)
+Use `mainframe-testing` for behavior changes and local/CI decisions. During
+design and review pair the relevant stack method with
+[transactions](../mainframe-testing/references/transactions.md) for database concurrency,
+[provider queues](../mainframe-testing/references/provider-queues.md) for shared limits,
+dependent API calls or durable handoff, and [migrations](../mainframe-testing/references/migrations.md)
 for schema, index, constraint and data rollout work.
 
 ## Read for the affected behavior

@@ -87,6 +87,8 @@ knowledge. Resolve material decisions before correcting the responsible owner.
 Keep shared project method in the entrypoint, cross-task facts behind the
 map, domain method in focused skills and useful deterministic checks in
 scripts. Avoid duplicates and repository-shaped catalogs.
+Where relevant, link the verified owners of database invariants and outbound
+API dispatch so new paths reuse existing transaction and quota controls.
 
 For software, use `mainframe-testing` and its `references/strategy.md` when
 available. Link and reconcile the existing verification map or start one

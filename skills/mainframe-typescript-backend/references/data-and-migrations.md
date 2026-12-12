@@ -6,7 +6,7 @@
 - Preserve the installed data-access mechanism and major version. Do not introduce a second ORM or database abstraction for convenience.
 - Select only required fields and relations. Correct demonstrated query or loading problems rather than imposing universal eager loading or repository patterns.
 - Parameterize raw queries and preserve the target engine's types, collation, null, transaction, locking, isolation, constraint, and index semantics.
-- Use a transaction only when operations must commit or fail together. Verify callback, nesting, retry, timeout and connection behavior on the installed client.
+- Use the transaction client throughout when operations need atomic commit, a consistent snapshot or shared locks. Verify isolation, callback, nesting, retry, timeout and connection behavior on the installed client.
 - Make concurrency ownership explicit. A read followed by a write is not atomic unless the database contract makes it so.
 - Own pools and clients once per intended process or request lifecycle. Prevent connection multiplication in hot-reload, serverless, worker, and test environments.
 - Release transactions and pool slots before waiting for a queue, quota, or upstream response whenever the protocol permits. Measure the lock holder, waiter, and request progress on the actual engine when changing contention.

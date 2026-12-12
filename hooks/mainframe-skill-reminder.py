@@ -349,7 +349,14 @@ _BACKUP_NOTE = (
     "Reuse adequate recovery points. For necessary authorized backups specify protected "
     "destination, restore check, retention and cleanup owner."
 )
+_BACKEND_NOTE = (
+    "For DB work check ACID, lock duration and query cost. For API jobs reuse shared "
+    "quota control across replicas and gate dependent calls on confirmed results."
+)
 SKILL_ADVISORIES = {
+    "mainframe-go-backend": _BACKEND_NOTE,
+    "mainframe-python-backend": _BACKEND_NOTE,
+    "mainframe-typescript-backend": _BACKEND_NOTE,
     "mainframe-frontend": (
         "For visual changes, trace sibling controls and tokens before adding variants. "
         "Use this skill's scripts/recon.mjs if unclear. Check the rendered result."

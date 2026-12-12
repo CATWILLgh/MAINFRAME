@@ -3,11 +3,11 @@
 Trace the actual delivery guarantee. Preserve the existing queue, worker,
 scheduler, retry, routing, serialization and observability conventions.
 
-Coordinate enqueueing with commit through the existing outbox or after-commit
-path. Check recovery if enqueue fails after commit. Acknowledge only after
+For required work use the existing outbox or a recoverable after-commit
+path. Check recovery on crash or enqueue failure after commit. Acknowledge only after
 the required durable outcome. Bound retries, distinguish permanent failures
-and use stable identities to prevent repeated irreversible effects on replay
-or partial completion.
+and protect irreversible effects with stable identities and reconciliation
+on replay or partial completion.
 
 Trace what the caller waits for and what the worker owns. Verify that terminal
 outcomes, including a no-op, release capacity for the next eligible item.

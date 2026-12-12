@@ -102,6 +102,9 @@
   cannot prove completion. Keep optional checks outside acceptance gates.
   For hot paths, shared capacity or database contention, measure successful
   completion and affected cost or wait under the same workload.
+- During design and review use `mainframe-testing` for database invariants,
+  lock duration and query cost. Before adding API queues trace existing
+  dispatchers, shared quotas and dependencies on prior results.
 - All implementers use `mainframe-testing` for behavior changes. Observe or
   reuse a focused red, fix, then refactor on green. Check prose and low-risk
   reversible edits proportionately. Use `mainframe-test-audit` for assigned

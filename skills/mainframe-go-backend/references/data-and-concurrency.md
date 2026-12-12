@@ -24,8 +24,8 @@ engine. Verify that the request can progress at the intended capacity or
 returns its defined bounded failure without losing or duplicating work.
 
 Treat context cancellation, serialization conflicts, deadlocks, and stale
-versions as defined outcomes. Retry only the intended transaction scope with a
-bounded termination rule. Use `errors.Is` with the selected database package's
+versions as defined outcomes. For retryable aborts bound retries of the whole
+transaction including decisions. Use `errors.Is` with the selected database package's
 documented sentinel errors rather than comparing error text.
 
 For query and index work, use the shared

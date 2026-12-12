@@ -709,6 +709,9 @@ invocation-policy metadata stays silent; the bounded fallback accepts only a
 simple explicit opt-in mapping, rather than guessing YAML semantics.
 A uniquely identified project engineering skill must be bound by project guidance.
 Testing routes to the implementation method, not automatically to test audit.
+Go, Python and TypeScript backend suggestions include one conditional reminder
+about transaction safety, database cost, shared API quotas and dependent calls.
+This uses existing read and role candidates without inferring a database or provider.
 React candidates need package and application-entry evidence. Standalone
 component libraries and React Native stay silent. A frontend suggestion
 points to sibling components and visual verification. For one confirmed

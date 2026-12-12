@@ -154,6 +154,24 @@ class ReminderTests(unittest.TestCase):
         self.data['tool_input']['command']='cat server/app.py'
         self.assertIsNone(self.invoke())
 
+    def test_backend_read_and_each_backend_role_get_one_shared_advisory(self):
+        note = detector.SKILL_ADVISORIES.get("mainframe-python-backend")
+        self.assertTrue(note)
+        self.assertEqual(self.invoke().count(note), 1)
+        self.assertIsNone(self.invoke())
+        for language in ("go", "python", "typescript"):
+            name = f"mainframe-{language}-backend"
+            skill = self.home / "skills" / name / "SKILL.md"
+            skill.parent.mkdir(exist_ok=True)
+            shutil.copyfile(ROOT / "skills" / name / "SKILL.md", skill)
+            self.data.update(hook_event_name="SubagentStart", agent_id=name,
+                             agent_type=f"{name}-engineer")
+            with self.subTest(role=name):
+                message = self.invoke()
+                self.assertIn(name, message)
+                self.assertEqual(message.count(note), 1)
+                self.assertIsNone(self.invoke())
+
     def test_react_read_and_role_get_one_reuse_hint_each(self):
         skill = self.home / "skills/mainframe-frontend/SKILL.md"
         skill.parent.mkdir()
@@ -176,6 +194,7 @@ class ReminderTests(unittest.TestCase):
             message = self.invoke()
             self.assertIn("mainframe-frontend", message)
             self.assertIn("recon.mjs", message)
+            self.assertNotIn(detector.SKILL_ADVISORIES["mainframe-python-backend"], message)
             self.assertIn("within assigned authority", message)
             self.assertNotIn("Check these package paths first", message)
             if recipient == "parent":

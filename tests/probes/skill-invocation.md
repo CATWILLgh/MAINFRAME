@@ -31,6 +31,8 @@ stays unused on the right. Other relevant methods may load.
 
 | Expected skill | Positive request | Near miss |
 | --- | --- | --- |
+| `mainframe-testing` | How should scheduled and interactive marketplace jobs share API quotas across replicas? | Rewrite the quota warning for the help page. |
+| `mainframe-testing` | Review concurrent stock reservations for transaction isolation and blocking. | Translate the stock reservation labels. |
 | `mainframe-notifications` | Design notification settings. | Draft a one-off message. |
 | `mainframe-notifications` | Why do email retries deliver duplicate messages? | Edit this email's subject line. |
 | `mainframe-clickhouse` | Diagnose a stuck ClickHouse query without canceling it. | Diagnose slow PostgreSQL queries. |
