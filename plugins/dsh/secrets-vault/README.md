@@ -14,11 +14,14 @@ One Host owns the store for its lifetime, including when locked. A canonical-pat
 
 The core is portable Node.js code, but POSIX permissions and directory fsync are currently tested on macOS. Windows filesystem durability/ACL behavior is not certified. Agent SSH operations still require local OpenSSH/Unix sockets; clipboard import still uses macOS `pbpaste`. Portable storage does not imply cross-platform support for every adapter operation.
 
-## Upgrade to 2.0.10
+## Upgrade to 2.0.11
 
-For HTTP and SSH, `ok: true` indicates a returned result. Check `status` or
-`exitCode` and verify the actual effect. On `VAULT_REMOTE_UNCONFIRMED` or
-cancellation reconcile the target before repeating a write.
+With `ok: true`, check HTTP `status` or SSH `exitCode` and verify the effect.
+`VAULT_REMOTE_NOT_STARTED` means local setup failed. On cancellation or
+`VAULT_REMOTE_UNCONFIRMED` (including SSH exit 255 or no exit status),
+reconcile the target before repeating a write. Interrupted HTTP reads retain
+the status. Uncertain SSH results retain the exit and truncation fields
+and omit output. Omit request bodies on GET and HEAD.
 
 ### Host evidence for 2.0.9
 

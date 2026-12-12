@@ -78,6 +78,9 @@ class PackageTests(unittest.TestCase):
                     self.assertEqual(manifest['peerDependencies']['@deepseek-ai/dsh-session-title'], '0.2.2-rc.1 || 0.2.3-alpha.2')
                     self.assertEqual(manifest['peerDependencies']['zod'], '4.4.3 || 4.6.6')
                 if name == 'secrets-vault':
+                    self.assertEqual(item['version'], '2.0.11')
+                    self.assertEqual(manifest['version'], item['version'])
+                    self.assertFalse(any(path.endswith('.test.mjs') for path in packed.getnames()))
                     self.assertEqual(packed.getmember('package/ssh-askpass').mode, 0o755)
                     self.assertIn('package/core/index.js', packed.getnames())
                     self.assertNotIn('package/legacy-guard.test.mjs', packed.getnames())

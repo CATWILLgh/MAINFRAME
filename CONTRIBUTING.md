@@ -200,8 +200,8 @@ CI and local fixtures cover these delivery boundaries.
 - `python3 -B -m unittest discover -s shared/credentials/tests` checks isolated
   lookup and administration. Missing stores stay absent on lookup and failed
   reads prevent delivery.
-- `node --test plugins/dsh/secrets-vault/tool-contract.test.mjs` distinguishes
-  a remote response from an unknown outcome without credentials or network.
+- `node --test plugins/dsh/secrets-vault/{tool-contract,http-synthetic,ssh-synthetic}.test.mjs`
+  distinguishes local setup, remote responses and uncertain effects offline.
   `PYTHONPATH=tests python3 -B -m unittest test_dsh_package` checks all four
   archives. Record live Host acceptance separately.
 

@@ -58,6 +58,7 @@ jobs:
         run: >-
           node --test activity-analytics/host.test.mjs message-time/test.mjs
           secrets-vault/host.test.mjs secrets-vault/ui-contract.test.mjs secrets-vault/tool-contract.test.mjs
+          secrets-vault/http-synthetic.test.mjs secrets-vault/ssh-synthetic.test.mjs
           session-collaboration/*.test.js ../../tests/probes/dsh_desktop_admission.test.mjs
 
       - name: Test hooks

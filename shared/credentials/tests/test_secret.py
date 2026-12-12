@@ -85,6 +85,27 @@ class SecretCommandTests(unittest.TestCase):
                 self.assertFalse(self.clipboard.exists())
                 self.assertFalse(config.exists())
 
+    def test_unreachable_config_does_not_confirm_absence(self) -> None:
+        self.config.mkdir()
+        (self.config / "file").touch()
+        (self.config / "dangling").symlink_to(self.config / "absent")
+        hidden = self.config / "hidden"
+        hidden.mkdir(mode=0o700)
+        hidden.chmod(0)
+        self.addCleanup(hidden.chmod, 0o700)
+        ancestors = [self.config / "file", self.config / "dangling"]
+        if not os.access(hidden, os.X_OK):
+            ancestors.append(hidden)
+        for parent in ancestors:
+            for arguments in (("list",), ("del", "TOKEN")):
+                with self.subTest(parent=parent.name, action=arguments[0]):
+                    result = self.run_secret(
+                        *arguments, environment=self.environment | {"XDG_CONFIG_HOME": str(parent / "nested")},
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("store unavailable", result.stderr)
+
     def test_invalid_store_directory_is_not_an_empty_store(self) -> None:
         self.config.mkdir()
         (self.config / "credentials").touch()

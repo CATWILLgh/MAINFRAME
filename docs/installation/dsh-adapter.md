@@ -18,7 +18,7 @@ is paused development source excluded from the release package build.
 
 ## Desktop Host qualification
 
-The table records earlier builds. Vault 2.0.10 clarifies remote outcomes
+The table records earlier builds. Vault 2.0.11 clarifies remote outcomes
 and Collaboration 0.5.5 carries revised agent guidance. These packages
 need separate Host qualification.
 

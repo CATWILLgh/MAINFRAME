@@ -40,7 +40,7 @@ SOURCE_FILES = {
         'recovery-host.test.mjs', 'recovery-store.js', 'recovery-ui.test.mjs',
         'recovery.test.mjs', 'recovery-durability.test.mjs', 'modal-requests.test.mjs', 'tool-diagnostics.test.mjs',
         'ssh-askpass', 'ssh-askpass.cjs', 'private-ui.js', 'ui-contract.test.mjs',
-        'discovery-benchmark.mjs', 'http-synthetic.test.mjs', 'tool-contract.test.mjs',
+        'discovery-benchmark.mjs', 'http-synthetic.test.mjs', 'ssh-synthetic.test.mjs', 'tool-contract.test.mjs',
         'vault-store.js', 'core/index.js', 'core/core.test.mjs', 'core/ownership.test.mjs', 'core/README.md',
         'locale/en.json', 'locale/ru.json',
     },

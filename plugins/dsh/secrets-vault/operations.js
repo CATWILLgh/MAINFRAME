@@ -20,25 +20,42 @@ export function approvedOrigin(metadata, target) {
   if (allowed.protocol !== 'https:' || url.protocol !== 'https:' || allowed.username || allowed.password || url.username || url.password || allowed.origin !== url.origin) throw new Error('Only the user-approved HTTPS origin is allowed.');
   return url;
 }
-export async function httpOperation(metadata, secret, args, signal) {
+export async function httpOperation(metadata, secret, args, signal, onDispatch) {
   const url = approvedOrigin(metadata, args.url);
   if (!['GET','HEAD','POST','PUT','PATCH','DELETE'].includes(args.method || 'GET')) throw new Error('Unsupported HTTP method.');
   let authorization;
   if (metadata.kind === 'token' && typeof secret.token === 'string') authorization = `Bearer ${secret.token}`;
   else if (metadata.kind === 'password' && typeof secret.password === 'string') authorization = `Basic ${Buffer.from(`${metadata.username || ''}:${secret.password}`).toString('base64')}`;
   else throw new Error('This credential cannot authenticate an HTTP request.');
-  const response = await fetch(url, {method:args.method || 'GET', headers:{authorization,'content-type':'application/json'}, body:args.body, redirect:'manual', signal:AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])])});
+  const request = new Request(url, {method:args.method || 'GET', headers:{authorization,'content-type':'application/json'}, body:args.body, redirect:'manual', signal:AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])])});
+  request.signal.throwIfAborted();
+  onDispatch?.();
+  const response = await fetch(request);
   // Never return headers (Set-Cookie and Location can carry credentials).
   const reader = response.body?.getReader();
   let bytes = 0, chunks = [], truncated = false;
-  if (reader) try { while (true) { const {done,value} = await reader.read(); if (done) break; bytes += value.length; if (bytes > 65536) { truncated = true; break; } chunks.push(value); } } finally { await reader.cancel().catch(()=>{}); }
+  if (reader) try {
+    while (true) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      bytes += value.length;
+      if (bytes > 65536) { truncated = true; break; }
+      chunks.push(value);
+    }
+  } catch {
+    signal?.throwIfAborted();
+    return {status:response.status,bodyUnavailable:true};
+  } finally {
+    await reader.cancel().catch(()=>{});
+  }
   const text = Buffer.concat(chunks).toString('utf8');
   const secrets = {...secret, authorization, basic:Buffer.from(`${metadata.username || ''}:${secret.password || ''}`).toString('base64')};
   return {status:response.status, body:redact(text,secrets), truncated};
 }
-export function runProcess(command, args, {env, input, signal, limit=65536, detached=false}={}) {
+export function runProcess(command, args, {env, input, signal, limit=65536, detached=false, onSpawn}={}) {
   return new Promise((resolve,reject)=>{
     const child=spawn(command,args,{env,stdio:['pipe','pipe','pipe'],signal,detached});
+    if (onSpawn) child.once('spawn',onSpawn);
     let output='',bytes=0,error;
     const timer=setTimeout(()=>child.kill('SIGKILL'),30000);
     const collect=chunk=>{bytes+=chunk.length; if(bytes<=limit) output+=chunk.toString('utf8'); else child.kill('SIGKILL');};
@@ -119,13 +136,14 @@ export async function withSshAgent(secret, signal, operation) {
 export function sshArguments(metadata, args, socket) {
   return ['-F','/dev/null','-o','BatchMode=yes','-o','PreferredAuthentications=publickey','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','IdentityFile=none','-o','ConnectTimeout=15','-o',`IdentityAgent=${socket}`,'-p',String(metadata.port || 22),'--',`${metadata.username}@${metadata.host}`,args.command];
 }
-export async function sshOperation(metadata, secret, args, signal) {
+export async function sshOperation(metadata, secret, args, signal, onDispatch) {
   if (metadata.allowAgentUse !== true || metadata.kind !== 'ssh-key') throw new Error('Enable agent SSH use in the vault first.');
-  if (!/^[a-zA-Z0-9._-]+$/.test(metadata.host || '') || !/^[a-zA-Z0-9._-]+$/.test(metadata.username || '') || metadata.host.startsWith('-') || metadata.username.startsWith('-')) throw new Error('Set a valid SSH host and username in the vault.');
+  if (![metadata.host,metadata.username].every(value=>typeof value==='string' && /^[a-zA-Z0-9._][a-zA-Z0-9._-]*$/.test(value)))
+    throw new Error('Set a valid SSH host and username in the vault.');
   if (typeof args.command !== 'string' || args.command.trimStart().startsWith('-')) throw new Error('Invalid remote command.');
   if (metadata.port != null && (!Number.isInteger(metadata.port) || metadata.port < 1 || metadata.port > 65535)) throw new Error('Invalid SSH port.');
   return withSshAgent(secret, signal, async env => {
-    const result=await runProcess('/usr/bin/ssh',sshArguments(metadata,args,env.SSH_AUTH_SOCK),{env:{...env,SSH_ASKPASS_REQUIRE:'never'},signal});
+    const result=await runProcess('/usr/bin/ssh',sshArguments(metadata,args,env.SSH_AUTH_SOCK),{env:{...env,SSH_ASKPASS_REQUIRE:'never'},signal,onSpawn:onDispatch});
     return {...result,output:redact(result.output,secret)};
   });
 }

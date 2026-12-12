@@ -7,20 +7,23 @@ import {hasAuthenticationService, isPrivateUiPeer} from './private-ui.js';
 import {ownedEffects} from './test-effects.mjs';
 
 // Pure Host fixture; no clipboard, network, process or credential store access.
-async function fixture({httpOperation=async()=>({status:200})}={}) {
+async function fixture({httpOperation=async()=>({status:200}),sshOperation=async()=>({exitCode:0})}={}) {
  const source=(await readFile(new URL('./index.js',import.meta.url),'utf8')).split('export const inject')[1];
  const owner=ownedEffects(),peer={},calls=[],notifications=[];let tool,route;
  const rows=Array.from({length:105},(_,i)=>({id:String(i),metadata:{name:`Synthetic ${i}`,kind:'token',allowAgentUse:true,url:'https://synthetic.invalid/',tags:['fixture']},revision:1,updated:String(i),created:String(i)}));
+ Object.assign(rows[104].metadata,{kind:'ssh-key',host:'synthetic.invalid',username:'fixture'});
  const store={status:async()=>({exists:true,unlocked:true}),list:async()=>{calls.push('list');return rows;},listPage:async options=>{calls.push(['page',options]);return {records:rows.slice(options.offset||0,(options.offset||0)+(options.limit||100)),total:105,nextOffset:(options.offset||0)+(options.limit||100)<105?(options.offset||0)+(options.limit||100):null};},getMetadata:async id=>{calls.push('metadata');return rows.find(r=>r.id===id);},internalGet:async()=>{calls.push('secret');return {token:'SYNTHETIC-SECRET'};},save:async()=>({id:'saved'}),updateMetadata:async()=>({id:'updated'}),dispose:async()=>{}};
  const ctx={...owner,connection:{browserPeer:peer,admit:()=>({peer}),fetch:{register:value=>{route=value;return()=>{};}}},tools:{register:value=>{tool=value;return()=>{};}},systemPrompt:{section:()=>()=>{}},agents:{get:id=>({inject:message=>notifications.push({id,message})})}};
- vm.runInNewContext('const inject'+source.replace(/export /g,'')+';apply(ctx,{profileDirectory:"/synthetic-unused"});',{ctx,hasAuthenticationService,isPrivateUiPeer,path,process:{env:{}},Response,URL,Buffer,VaultStore:class{constructor(){return store;}},RecoveryStore:class{status(){return {}; }},httpOperation,sshOperation:async()=>({exitCode:0}),importClipboard:async()=>({id:'saved'})});
+ vm.runInNewContext('const inject'+source.replace(/export /g,'')+';apply(ctx,{profileDirectory:"/synthetic-unused"});',{ctx,hasAuthenticationService,isPrivateUiPeer,path,process:{env:{}},Response,URL,Buffer,VaultStore:class{constructor(){return store;}},RecoveryStore:class{status(){return {}; }},httpOperation,sshOperation,importClipboard:async()=>({id:'saved'})});
  const ui=async args=>(await route.fetch(new Request('http://synthetic.invalid/api/secrets-vault/ui',{method:'POST',headers:{'x-secrets-vault-ui':'1','content-type':'application/json'},body:JSON.stringify(args)}))).json();
  return {tool,calls,ui,notifications,dispose:owner.dispose};
 }
 test('remote failures preserve HTTP evidence and distinguish uncertain writes from vault errors',async t=>{
  let attempts=0;
- const f=await fixture({httpOperation:async()=>{
+ const f=await fixture({httpOperation:async(_row,_secret,_args,_signal,dispatch)=>{
+  dispatch();
   if (++attempts===1) return {status:503,body:'Unavailable'};
+  if (attempts===3) return {status:202,bodyUnavailable:true};
   throw Object.assign(new Error('synthetic-sensitive-detail'),{code:'EIO'});
  }});
  t.after(f.dispose);
@@ -32,7 +35,39 @@ test('remote failures preserve HTTP evidence and distinguish uncertain writes fr
  assert.equal(uncertain.ok,false);
  assert.equal(uncertain.error.code,'VAULT_REMOTE_UNCONFIRMED');
  assert.doesNotMatch(JSON.stringify(uncertain),/synthetic-sensitive-detail|SYNTHETIC-SECRET/);
- assert.equal(attempts,2);
+ const partial=await f.tool.execute(args,{});
+ assert.equal(partial.status,202);
+ assert.equal(partial.ok,false);
+ assert.equal(partial.error.code,'VAULT_REMOTE_UNCONFIRMED');
+ assert.equal(attempts,3);
+});
+test('SSH distinguishes local failure, interrupted execution and a returned exit status',async t=>{
+ let step=0;
+ const f=await fixture({sshOperation:async(_row,_secret,_args,_signal,dispatch)=>{
+  if(++step===1)throw new Error('synthetic-sensitive-detail');
+  dispatch();
+  if(step===2)return {exitCode:null,truncated:true,output:'synthetic-sensitive-detail'};
+  if(step===3)return {exitCode:255,truncated:false,output:'synthetic-sensitive-detail'};
+  return {exitCode:1,truncated:false,output:'failed'};
+ }});
+ t.after(f.dispose);
+ const args={action:'ssh',id:'104',command:'synthetic'};
+ const local=await f.tool.execute(args,{});
+ assert.equal(local.ok,false);
+ assert.equal(local.error.code,'VAULT_REMOTE_NOT_STARTED');
+ const interrupted=await f.tool.execute(args,{});
+ assert.equal(interrupted.ok,false);
+ assert.equal(interrupted.error.code,'VAULT_REMOTE_UNCONFIRMED');
+ assert.equal(interrupted.exitCode,null);
+ assert.equal(interrupted.truncated,true);
+ assert.doesNotMatch(JSON.stringify([local,interrupted]),/synthetic-sensitive-detail|SYNTHETIC-SECRET/);
+ const transport=await f.tool.execute(args,{});
+ assert.equal(transport.exitCode,255);
+ assert.equal(transport.error.code,'VAULT_REMOTE_UNCONFIRMED');
+ assert.doesNotMatch(JSON.stringify(transport),/synthetic-sensitive-detail/);
+ const returned=await f.tool.execute(args,{});
+ assert.equal(returned.exitCode,1);
+ assert.equal(returned.output,'failed');
 });
 test('discovery delegates bounded paging and metadata lookups avoid full catalog clones',async()=>{
  const f=await fixture();
@@ -66,6 +101,9 @@ test('closed eight-action contract rejects malformed and action-inapplicable fie
   {action:'http'},{action:'http',id:'0',url:'http://synthetic.invalid'},
   {action:'http',id:'0',url:'https://elsewhere.invalid'},
   {action:'http',id:'0',url:'https://synthetic.invalid',body:'x'.repeat(65537)},
+  {action:'http',id:'0',url:'https://synthetic.invalid',body:'{}'},
+  {action:'http',id:'0',url:'https://synthetic.invalid',method:'GET',body:''},
+  {action:'http',id:'0',url:'https://synthetic.invalid',method:'HEAD',body:'{}'},
   {action:'ssh',id:'0'},{action:'ssh',id:'0',command:'x'.repeat(16385)},
   {action:'update_metadata',id:'0',url:'https://unapproved.invalid'},
   {action:'prepare',port:0},{action:'prepare',port:65536},{action:'prepare',port:1.5},
