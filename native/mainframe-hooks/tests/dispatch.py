@@ -279,6 +279,15 @@ def boundary_cases(layout):
     assert layout.invoke(layout.native(BEFORE, layout.states / "echo"), raw) == raw, (
         layout.product, "fallback changed the original bytes",
     )
+    # Python-only callbacks have their own input limits above the shell limit.
+    large = pack(layout.event("Edit", {"content": "x" * 300_000}, "PostToolUse"))
+    hooks = ["mainframe-post-edit"]
+    if layout.product == "codex":
+        hooks.append("mainframe-code-quality")
+    for hook in hooks:
+        assert layout.invoke(layout.native(hook, layout.states / "echo"), large) == large, (
+            layout.product, hook, "oversized shell limit applied to an edit",
+        )
 
 
 def main(binary):

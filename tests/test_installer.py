@@ -811,6 +811,9 @@ class InstallationTests(unittest.TestCase):
         unresolved = json.loads(self.invoke_payload("mainframe-code-quality", continued).stdout)
         self.assertEqual(set(unresolved), {"systemMessage"})
         self.assertIn("unresolved", unresolved["systemMessage"])
+        self.assertIn("Completion blocked:", blocked["reason"])
+        self.assertNotIn("Completion blocked:", unresolved["systemMessage"])
+        self.assertIn(blocked["reason"].removeprefix("Completion blocked: "), unresolved["systemMessage"])
 
         self.assertEqual(self.invoke_payload("mainframe-code-quality", event("PreToolUse", "repair")).stdout, "")
         source.write_text("package sample\n", encoding="utf-8")

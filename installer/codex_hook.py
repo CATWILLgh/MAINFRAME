@@ -46,7 +46,7 @@ FALLOW_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
 FALLOW_MAX_BYTES = 2_000_000
 FALLOW_MAX_PATHS = 64
 FALLOW_PRE_TTL = 15 * 60
-FALLOW_ATTRIBUTION_UNAVAILABLE = "Fallow structural review was unavailable: the addressed TS/JS patch could not be reconstructed unambiguously. Review the changed structure; this advisory does not block the edit or completion."
+FALLOW_ATTRIBUTION_UNAVAILABLE = "Fallow unavailable (non-blocking). Ambiguous TS/JS patch. Review the changed structure manually."
 
 
 def _event_key(data: dict, kind: str) -> str | None:
@@ -485,7 +485,8 @@ def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
                 "reason": result.block_reason,
             })
         if result.block_reason:
-            reason = "MAINFRAME quality check remains unresolved at completion recheck: " + result.block_reason
+            detail = result.block_reason.removeprefix("Completion blocked: ")
+            reason = f"MAINFRAME quality issues unresolved on recheck: {detail}"
             # A hard stop here would suppress another hook's continuation.
             return _bound_output({"systemMessage": reason})
         # Keep unresolved state without starting a repeated automatic Stop loop.

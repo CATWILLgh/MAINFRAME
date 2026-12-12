@@ -350,16 +350,16 @@ _BACKUP_NOTE = (
     "destination, restore check, retention and cleanup owner."
 )
 _BACKEND_NOTE = (
-    "For DB work check ACID, lock duration and query cost. For API jobs reuse shared "
-    "quota control across replicas and gate dependent calls on confirmed results."
+    "Check DB ACID, lock duration and query cost. Share API quotas across replicas. "
+    "Wait for confirmed results before dependent calls."
 )
 SKILL_ADVISORIES = {
     "mainframe-go-backend": _BACKEND_NOTE,
     "mainframe-python-backend": _BACKEND_NOTE,
     "mainframe-typescript-backend": _BACKEND_NOTE,
     "mainframe-frontend": (
-        "For visual changes, trace sibling controls and tokens before adding variants. "
-        "Use this skill's scripts/recon.mjs if unclear. Check the rendered result."
+        "Before new variants, trace sibling controls and tokens. "
+        "If unclear use scripts/recon.mjs here. Verify rendered UI."
     ),
 }
 

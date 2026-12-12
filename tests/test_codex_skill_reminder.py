@@ -198,13 +198,30 @@ class ReminderTests(unittest.TestCase):
             self.assertIn("within assigned authority", message)
             self.assertNotIn("Check these package paths first", message)
             if recipient == "parent":
+                self.assertIn("if relevant", message)
                 self.assertIn(".docs/DESIGN.md, DESIGN.md", message)
                 self.assertIn("src/components/ui", message)
             else:
+                self.assertIn("Required by this role", message)
+                self.assertNotIn("if relevant", message)
                 self.assertNotIn("DESIGN.md", message)
             self.assertNotIn("src/theme.ts", message)
             self.assertNotIn("private-marker", message)
             self.assertIsNone(self.invoke())
+
+        from unittest.mock import patch
+        is_file = Path.is_file
+        def inaccessible_marker(path):
+            if path == self.project.resolve() / ".docs/DESIGN.md":
+                raise PermissionError("marker inaccessible")
+            return is_file(path)
+
+        self.data.update(hook_event_name="PostToolUse", agent_id="marker-race")
+        with patch.object(Path, "is_file", inaccessible_marker):
+            message = self.invoke()
+        self.assertIn("mainframe-frontend", message)
+        self.assertNotIn(".docs/DESIGN.md", message)
+        self.assertIsNone(self.invoke())
 
     def test_role_start_is_exact_and_deduplicates_with_reads(self):
         skill=self.home/'skills/mainframe-research/SKILL.md';skill.parent.mkdir(parents=True)

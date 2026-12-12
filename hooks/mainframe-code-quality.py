@@ -2778,11 +2778,7 @@ def _issue_advisory(messages: Iterable[str]) -> str | None:
     body = "\n".join(f"  - {message}" for message in shown)
     if len(unique) > MAX_MESSAGE_ROWS:
         body += f"\n  - … {len(unique) - MAX_MESSAGE_ROWS} more unavailable checks"
-    return (
-        "Code-quality protection unavailable; verify directly:\n"
-        + body
-        + "\nNo clean result or hook block is implied."
-    )
+    return "Code-quality protection unavailable for these checks (non-blocking), verify directly:\n" + body
 
 
 def _join_notes(*notes: str | None) -> str | None:

@@ -4,9 +4,9 @@ Use this maintained route when the user sends the bootstrap from the open
 MAINFRAME repository. It replaces manual per-file adaptation for Codex. Keep
 the user-facing file-only invocation unchanged.
 
-For [local Rust acceleration](native-hook-releases.md#local-desktop-acceleration)
-or the scoped dev-server advisory on Desktop `0.177.1` and `0.173.0-alpha.4.1`, use the
-[native hook build and delivery procedure](native-hook-releases.md#dev-server-advisory).
+See [local Rust acceleration](native-hook-releases.md#local-desktop-acceleration)
+for eligible builds. For the [dev-server advisory](native-hook-releases.md#dev-server-advisory)
+use the scoped procedure on Desktop `0.177.1` and `0.173.0-alpha.4.1`.
 
 ## Establish the target and plan
 
@@ -43,8 +43,8 @@ the verified collaboration interface and installs the Fallow detector plus a
 non-blocking `PostToolUse` advisory for supported exact patches. Fallow uses
 bounded in-memory reconstruction of addressed files. A `PreToolUse` check
 captures a short-lived hash for verified new TS/JS files. See the
-[hook runtime dependencies](components/hooks.md#runtime-support). The native callback gives
-Fallow seven seconds within its ten-second handler timeout.
+[hook runtime dependencies](components/hooks.md#runtime-support). Both
+post-edit layouts allow seven seconds for Fallow.
 
 Quality completion checks now bind both primary `Stop` and worker
 `SubagentStop`, with worker state isolated by native session and agent identity.

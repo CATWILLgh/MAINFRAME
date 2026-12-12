@@ -386,10 +386,11 @@ def zcode_main(args, root, parser):
     disabling_legacy_reminder = args.action == "disable" and args.hook == ZCODE_RETIRED_SKILL_REMINDER
     if args.hook and args.hook not in (*ZCODE_HOOK_NAMES, DEV_SERVERS) and not disabling_legacy_reminder:
         parser.error("Unknown maintained ZCode hook")
+    scoped_dispatch = args.dispatch and version == DISPATCH_ONLY_RUNTIME
     adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing,
-                    require_credential_index=not (args.rebind_credential_index or args.dev_servers
+                    require_credential_index=not (scoped_dispatch or args.rebind_credential_index or args.dev_servers
                                                   or args.hook == DEV_SERVERS or args.action == "recover"))
-    if args.dispatch and version == DISPATCH_ONLY_RUNTIME:
+    if scoped_dispatch:
         return scoped_delivery(args, adapter, hook_tools=zcode_runtime_tools(version, args.surface))
     if args.dev_servers or args.rebind_credential_index:
         return scoped_delivery(args, adapter)

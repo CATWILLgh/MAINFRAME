@@ -13,8 +13,8 @@ binary is released. Runtime execution uses local files only.
 
 The [release workflow](../../.github/workflows/native-hooks-release.yml)
 builds one binary on each corresponding architecture. Linux builds use musl.
-Each runner compares the release executable with the Python selection bridge
-and exercises dev-server registrations for both products in disposable profiles.
+Each runner checks selection and dispatch parity with Python and exercises
+registered callbacks for both products in disposable profiles.
 Local development can exercise the same behavior on its host:
 
 ```sh
@@ -65,7 +65,10 @@ The [dev-server advisory](#dev-server-advisory) remains independently configured
   the options select a scoped update of an existing same-source Desktop
   installation. It requires owned hook files and the existing composite Bash
   and TODO registrations. It updates the bridge, detectors, local binary,
-  those two callbacks and their bookkeeping. Keep the options on verification.
+  those two callbacks and their bookkeeping. It leaves the credential index
+  alone. Since all detectors are updated, apply can provision shared
+  [runtime dependencies](components/hooks.md#runtime-support), even on rollback.
+  Keep the options on verification.
 
 After applying, reload Desktop and review changed commands, including each
 Codex callback in `dispatch_activation`. Preserve disabled entries. Confirm

@@ -46,7 +46,7 @@ EDIT_BLANK_CHARACTERS = (" \t\r\n\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\
                          "\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
 FALLOW_SUFFIXES = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"})
 FALLOW_MAX_BYTES = 2_000_000
-FALLOW_UNAVAILABLE = "Fallow structural review was unavailable: the native edit response could not be attributed exactly. Completion was not blocked; verify the addressed TS/JS edit manually."
+FALLOW_UNAVAILABLE = "Fallow unavailable (non-blocking). Native edit attribution failed. Review the TS/JS edit manually."
 
 
 def _native_value(data: dict, snake: str, camel: str):

@@ -98,8 +98,10 @@ pub(super) fn run(
         canonical.arg("--tool-cwd-override");
     }
     let expected = if codex { BRIDGE } else { ZCODE };
-    // A changed bridge owns the stream, including its own size limit.
-    let status = if !matches_source(bridge, expected) {
+    // Python-only edits and changed bridges own the stream and its size limit.
+    let status = if matches!(name, "mainframe-post-edit" | "mainframe-code-quality")
+        || !matches_source(bridge, expected)
+    {
         canonical.status()?
     } else {
         let limit = if codex && matches!(name, "mainframe-todo-limits" | "mainframe-fallow-quality")
