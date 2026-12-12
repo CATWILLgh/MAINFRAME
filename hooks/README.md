@@ -9,6 +9,9 @@ cross-product installation method lives in the
 The files in this directory define product-agnostic behavior; globally installed
 adapter copies supply native event names, payload and output encoding, paths,
 timeouts, registration, and permissions.
+The optional [Rust callback path](../docs/installation/native-hook-releases.md#local-desktop-acceleration)
+uses the same event and detector contracts. Keep source checks and differential
+fixtures current when changing an accelerated path.
 
 Automatic project checks must work after supported adapter installation and
 native activation, without additional consumer-project setup or agent invocation.

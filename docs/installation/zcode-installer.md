@@ -1,5 +1,9 @@
 # Install MAINFRAME into ZCode Desktop
 
+On **4.2.0.11320** the [hook transport checks](native/zcode-evidence.md#desktop-42011320-hook-transport)
+support [local acceleration and rollback](native-hook-releases.md#local-desktop-acceleration)
+on an existing installation. Full delivery on this build awaits role and discovery checks.
+
 Full updates on **4.1.2.11125** preserve an installed dev-server advisory,
 including its native callback toggle and disable marker. To add it to an
 existing installation, follow the [native hook delivery procedure](native-hook-releases.md#dev-server-advisory).

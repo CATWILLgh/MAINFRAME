@@ -4,13 +4,15 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
 
 #[path = "../../../hooks/mainframe-dev-servers.rs"]
 mod dev_servers;
+mod dispatch;
 mod listeners;
+mod neutral;
 
 const HOOK: &str = "mainframe-subagent-selection";
 const INPUT_LIMIT: usize = 262_144;
@@ -105,62 +107,8 @@ fn plain_response(input: &[u8]) -> Option<&'static [u8]> {
     }
 }
 
-fn run_selection(python: &OsStr, bridge: &Path, state: &OsStr) -> io::Result<ExitCode> {
-    let root = bridge.parent().unwrap_or(Path::new("."));
-    let disabled = root.join(format!(".disabled-{HOOK}"));
-    if state.is_empty() || disabled.exists() || !bridge.is_file() {
-        return Ok(ExitCode::SUCCESS);
-    }
-    let mut canonical = Command::new(python);
-    canonical
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .arg("-B")
-        .arg(bridge)
-        .arg(HOOK)
-        .arg(state);
-    let detectors = root.join("detectors");
-    let detector = detectors.join(format!("{HOOK}.py"));
-    let status = if !matches_source(bridge, BRIDGE) {
-        canonical.status()?
-    } else {
-        let mut input = Vec::new();
-        io::stdin()
-            .lock()
-            .take(INPUT_LIMIT as u64 + 1)
-            .read_to_end(&mut input)?;
-        // The Python bridge loads the detector after it receives the event.
-        // Check the installed detector at the same point during an update.
-        if input.len() > INPUT_LIMIT || disabled.exists() {
-            return Ok(ExitCode::SUCCESS);
-        }
-        let response = plain_response(&input).or_else(|| ordinary_allow(&input).then_some(&[][..]));
-        if let Some(bytes) = response {
-            // Python -B disables bytecode writes but still loads existing
-            // caches, whose executing policy may differ from the source.
-            if env::var_os("PYTHONPYCACHEPREFIX").is_none()
-                && !detectors.join("__pycache__").exists()
-                && matches_source(&detector, DETECTOR)
-            {
-                io::stdout().lock().write_all(bytes)?;
-                return Ok(ExitCode::SUCCESS);
-            }
-        }
-        let mut child = canonical.stdin(Stdio::piped()).spawn()?;
-        // Close the pipe before wait so the bridge can finish its bounded read.
-        let write = child.stdin.take().expect("piped stdin").write_all(&input);
-        let status = child.wait()?;
-        if let Err(error) = write {
-            if error.kind() != io::ErrorKind::BrokenPipe {
-                return Err(error);
-            }
-        }
-        status
-    };
-    Ok(if status.success() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+fn selection(input: &[u8]) -> Option<&'static [u8]> {
+    plain_response(input).or_else(|| ordinary_allow(input).then_some(&[][..]))
 }
 
 #[derive(Deserialize)]
@@ -209,7 +157,30 @@ fn main() -> io::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         [mode, python, bridge, state] if mode == "codex-selection" => {
-            run_selection(python, Path::new(bridge), state)
+            dispatch::run("codex", python, Path::new(bridge), HOOK, state, false)
+        }
+        [mode, product, root] if mode == "--check-dispatch" => {
+            if dispatch::compatible(product, Path::new(root)) {
+                println!("dispatch-v1");
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Ok(ExitCode::FAILURE)
+            }
+        }
+        [mode, product, python, bridge, name, state, flags @ ..] if mode == "dispatch" => {
+            let override_cwd =
+                flags.len() == 1 && flags[0] == "--tool-cwd-override" && product == "codex";
+            if !flags.is_empty() && !override_cwd {
+                return Ok(ExitCode::FAILURE);
+            }
+            dispatch::run(
+                product.to_str().unwrap_or_default(),
+                python,
+                Path::new(bridge),
+                name.to_str().unwrap_or_default(),
+                state,
+                override_cwd,
+            )
         }
         [mode, product] if mode == "dev-servers" && (product == "codex" || product == "zcode") => {
             // Lifecycle payloads may include other native metadata. Oversize or

@@ -24,7 +24,7 @@ from installer.core import transact
 from installer.shared import inventory
 
 
-def probe(engine: Path, expected_version: str) -> dict:
+def probe(engine: Path, expected_version: str, build=None) -> dict:
     with tempfile.TemporaryDirectory(prefix="mainframe-codex-contract-") as temporary:
         base = Path(temporary).resolve()
         source, home, workspace = (base / name for name in ("source", "home", "workspace"))
@@ -40,7 +40,7 @@ def probe(engine: Path, expected_version: str) -> dict:
         for name in ("mainframe-secret", "credentials-index.template.md"):
             shutil.copyfile(ROOT / "shared/credentials" / name, credentials / name)
         adapter = Codex(source, home, version=expected_version, surface="desktop")
-        changes, _ = adapter.plan(instructions_reviewed=True)
+        changes, _ = adapter.plan(instructions_reviewed=True, dispatch_build=build)
         transact(changes, adapter.journal, adapter.allowed)
         config = adapter.codex / "config.toml"
         config.write_text('cli_auth_credentials_store = "file"\n' + config.read_text()
@@ -80,5 +80,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--expected-version", default=CURRENT_DESKTOP_RUNTIME)
+    parser.add_argument("--native-hooks-binary", type=Path)
+    parser.add_argument("--native-hooks-sha256")
     arguments = parser.parse_args()
-    print(json.dumps(probe(arguments.engine.resolve(), arguments.expected_version), indent=2))
+    if bool(arguments.native_hooks_binary) != bool(arguments.native_hooks_sha256):
+        parser.error("Supply both a trusted native hook executable and its SHA-256.")
+    build = (arguments.native_hooks_binary, arguments.native_hooks_sha256) if arguments.native_hooks_binary else None
+    print(json.dumps(probe(arguments.engine.resolve(), arguments.expected_version, build), indent=2))

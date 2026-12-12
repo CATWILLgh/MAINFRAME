@@ -8,8 +8,10 @@ active hook section.
 
 ## Reviewed Codex and ZCode events
 
-This table covers Codex Desktop `0.173.0-alpha.4.1` and ZCode Desktop
-`4.1.2.11125`. Evidence and activation details are version-specific.
+This table covers Codex Desktop `0.177.1` and ZCode Desktop
+`4.1.2.11125`. On Codex, skip target reads for explicitly remote operations.
+Recorded reviews can evaluate decisions but never start edit tracking.
+Evidence and activation details are version-specific.
 [Codex](../native/codex.md) · [ZCode](../native/zcode-evidence.md#desktop-41211125-public-contract)
 
 | Canonical hook | Codex | ZCode |

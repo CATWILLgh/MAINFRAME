@@ -23,11 +23,14 @@ the requested surface.
 
 | Product | Full delivery mapping | Other maintained paths |
 | --- | --- | --- |
-| [Codex Desktop](docs/installation/codex-installer.md) | Engine `0.173.0-alpha.4.1` | `0.166.0-alpha.5.1` and `0.167.0-alpha.3.2` support skill-only updates of an existing installation. |
+| [Codex Desktop](docs/installation/codex-installer.md) | Engine `0.177.1` | `0.166.0-alpha.5.1` and `0.167.0-alpha.3.2` support skill-only updates of an existing installation. |
 | [Codex CLI](docs/installation/codex-installer.md) | Engine `0.153.4` | Read-only native discovery is available on the inspected CLI. |
 | [ZCode Desktop](docs/installation/zcode-installer.md) | Build `4.1.2.11125` | Existing installs support skill updates on `3.17.2.9661` and the project harness skill alone on `4.0.0.10870`. |
 
-Existing Codex Desktop `0.173.0-alpha.4.1` and ZCode Desktop `4.1.2.11125`
+[Local Rust acceleration](docs/installation/native-hook-releases.md#local-desktop-acceleration)
+is optional. ZCode Desktop `4.2.0.11320` supports only the scoped hook update
+on an existing installation. Existing Codex Desktop `0.177.1` and
+`0.173.0-alpha.4.1` and ZCode Desktop `4.1.2.11125`
 installations have a scoped route for the [dev-server advisory](docs/installation/native-hook-releases.md#dev-server-advisory).
 
 Some hooks have narrower native bindings. Codex retains partial shell guards

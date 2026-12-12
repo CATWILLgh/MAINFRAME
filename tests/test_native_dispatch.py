@@ -1,0 +1,302 @@
+"""Full Desktop installation with an explicitly trusted local hook build."""
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from installer.codex import Codex, CURRENT_DESKTOP_RUNTIME as CODEX
+from installer.zcode import ZCode, CURRENT_DESKTOP_RUNTIME as ZCODE, hook_registration, TODO_HOOK
+from installer.core import Conflict, digest, transact
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = os.environ.get("MAINFRAME_TEST_NATIVE_BINARY")
+
+
+def run(cmd, data, **options):
+    return subprocess.run(cmd, input=json.dumps(data).encode(), capture_output=True,
+                          check=True, timeout=5, **options).stdout
+
+
+class NativeDispatchTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.home = base / "home with 'quotes'"
+        self.root = base / "source"
+        for name in ("LICENSES", "installer", "agents", "commands", "instructions", "skills", "hooks", "plugins"):
+            shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns("__pycache__", "native-hooks-release.json"))
+        for name in ("shared/credentials/mainframe-secret", "shared/credentials/credentials-index.template.md",
+                     ".gitignore", "install.py", "ADAPTATION.example.json", "native/mainframe-hooks/Cargo.toml"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, self.root / name)
+        self.binary = base / "build"
+        if BINARY:
+            shutil.copy(BINARY, self.binary)
+        else:
+            self.binary.write_text('#!/bin/sh\ncase "$1" in\n--check-dispatch) echo dispatch-v1;;\n'
+                                   'dispatch) echo accelerated;;\n*) exit 1;;\nesac\n')
+        self.binary.chmod(0o700)
+        self.checksum = digest(self.binary.read_bytes())
+
+    def adapter(self, product):
+        cls, version = (Codex, CODEX) if product == 'codex' else (ZCode, ZCODE)
+        adapter = cls(self.root, self.home, version=version, surface="desktop")
+        self.addCleanup(adapter.clean_event_state)
+        return adapter
+
+    def apply(self, adapter, **options):
+        changes, report = adapter.plan(instructions_reviewed=True, **options)
+        transact(changes, adapter.journal, adapter.allowed)
+        return report
+
+    def test_delivery(self):
+        for product in ("codex", "zcode"):
+            with self.subTest(product=product):
+                adapter = self.adapter(product)
+                self.apply(adapter)
+                build = (self.binary, self.checksum)
+                report = self.apply(adapter, dispatch_build=build)
+                if product == "codex":
+                    self.assertIn("mainframe-todo-limits", str(report["dispatch_activation"]))
+                self.assertEqual(adapter.plan()[1]["changes"], [])
+                receipt = adapter.receipt()
+                self.assertEqual(receipt["dispatch_sha256"], self.checksum)
+                binary = adapter.hooks / ("mainframe-hooks-" + self.checksum)
+                self.assertEqual(binary.read_bytes(), self.binary.read_bytes())
+                self.assertEqual(binary.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(adapter.plan_todo()[1]["changes"], [])
+                guard, danger = self.check_callbacks(product, adapter, receipt, binary)
+                if product == "zcode":
+                    config = json.loads(adapter.config.read_bytes())
+                    config["hooks"]["events"]["PreToolUse"][0]["hooks"][0]["enabled"] = False
+                    adapter.config.write_text(json.dumps(config))
+                report = self.apply(adapter, python_hooks=True)
+                if product == "codex":
+                    self.assertIn("mainframe-todo-limits", str(report["dispatch_activation"]))
+                self.assertFalse(binary.exists())
+                self.assertNotIn("dispatch_sha256", adapter.receipt())
+                if product == "zcode":
+                    self.assertFalse(adapter.receipt()["hook_groups"]["PreToolUse"][0]["hooks"][0]["enabled"])
+                self.assertIn(b"deny", run(guard, danger))
+                self.apply(adapter, dispatch_build=build)
+                self.apply(adapter, remove=True)
+                self.assertFalse(binary.exists())
+                self.assertEqual(run(guard, danger), b"")
+
+    def check_callbacks(self, product, adapter, receipt, binary):
+        todo = next(h for g in receipt["hook_groups"]["PreToolUse"] for h in g["hooks"]
+                    if "mainframe-todo-limits" in str(h))
+        command = shlex.split(todo["command"]) if product == "codex" else [todo["command"], *todo["args"]]
+        self.assertIn(self.checksum, str(command))
+        tool, args = (("apply_patch", "*** Begin Patch\n*** Update File: README.md\n*** End Patch")
+                      if product == "codex" else ("Edit", {"file_path": "README.md"}))
+        event = dict(tool_name=tool, tool_input=args, hook_event_name="PreToolUse", cwd=str(self.home))
+        self.assertEqual(run(command, event), b"" if BINARY else b"accelerated\n")
+        shell = receipt["hook_groups"]["PreToolUse"][0]["hooks"][0]
+        guard = shlex.split(shell["command"]) if product == "codex" else [shell["command"], *shell["args"]]
+        self.assertIn(self.checksum, str(guard))
+        danger = dict(event, tool_name="Bash", tool_input={"command": "mainframe-secret get SYNTHETIC"})
+        if BINARY:
+            self.assertIn(b"deny", run(guard, danger))
+        marker = adapter.hooks / ".disabled-mainframe-todo-limits"
+        marker.touch()
+        self.assertEqual(run(command, event), b"")
+        marker.unlink()
+        binary.rename(binary.with_suffix(".missing"))
+        self.assertIn(b"deny", run(guard, danger))
+        binary.with_suffix(".missing").rename(binary)
+        binary.write_bytes(b"#!/bin/sh\necho untrusted\n")
+        self.assertIn(b"deny", run(guard, danger))
+        with self.assertRaises(Conflict):
+            adapter.plan()
+        binary.write_bytes(self.binary.read_bytes())
+        return guard, danger
+
+    def test_reject_unverified_build(self):
+        adapter = self.adapter("codex")
+        for checksum in ("", "a" * 64):
+            with self.assertRaises(Conflict):
+                adapter.plan(dispatch_build=(self.binary, checksum))
+        self.assertFalse(adapter.receipt_path.exists())
+        self.binary.write_text("#!/bin/sh\necho obsolete\n")
+        with self.assertRaisesRegex(Conflict, "Rebuild"):
+            adapter.plan(dispatch_build=(self.binary, digest(self.binary.read_bytes())))
+
+    def installer(self):
+        spec = importlib.util.spec_from_file_location("install_fixture", self.root / "install.py")
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        return cli
+
+    def test_installer_entrypoint(self):
+        cli = self.installer()
+        flags = ["--native-hooks-binary", str(self.binary), "--native-hooks-sha256", self.checksum]
+        for product, version in (("codex", CODEX), ("zcode", ZCODE)):
+            options = ["--home", str(self.home), "--surface", "desktop", "--runtime-version", version]
+
+            def invoke(action, *extra):
+                with patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(cli.main([product, action, *options, *extra]), 0)
+                    return json.loads(out.getvalue())
+
+            with (self.subTest(product=product), patch.object(Path, "cwd", return_value=self.root),
+                  patch.object(cli, "ensure_runtime", return_value={"ready": True}) as provision,
+                  patch.object(cli, "runtime_status", return_value={"ready": True})):
+                for bad in (flags[:2], [*flags, "--python-hooks"], [*flags, "--todo"]):
+                    with patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
+                        invoke("plan", *bad)
+                self.assertEqual(invoke("plan", *flags)["dispatch_sha256"], self.checksum)
+                provision.assert_not_called()
+                self.assertFalse(self.adapter(product).receipt_path.exists())
+                self.assertTrue(invoke("apply", *flags)["applied"])
+                self.assertTrue(invoke("verify")["structure_matches"])
+                self.assertTrue(invoke("apply", "--python-hooks")["applied"])
+                self.assertTrue(invoke("verify")["structure_matches"])
+
+    def test_zcode_scoped_upgrade_of_legacy_todo_preserves_toggle(self):
+        adapter = self.adapter("zcode")
+        self.apply(adapter)
+        for path in (adapter.config, adapter.receipt_path):
+            doc = json.loads(path.read_bytes())
+            events = doc["hook_groups"] if path == adapter.receipt_path else doc["hooks"]["events"]
+            todo = next(h for group in events["PreToolUse"] for h in group["hooks"] if TODO_HOOK in h["args"])
+            todo["args"][1] = todo["args"][1].replace('${3:+$3:}$PATH', '$3:$PATH')
+            if path == adapter.config:
+                todo["enabled"] = False
+            path.write_text(json.dumps(doc))
+        transact(adapter.plan_todo()[0], adapter.journal, adapter.allowed)
+        self.assertEqual(adapter.plan_todo()[1]["changes"], [])
+        groups = json.loads(adapter.config.read_bytes())["hooks"]["events"]["PreToolUse"]
+        callback, = [h for group in groups for h in group["hooks"] if TODO_HOOK in h["args"]]
+        self.assertFalse(callback["enabled"])
+        self.assertNotIn('PATH="$3:$PATH"', callback["args"][1])
+
+    def test_zcode_420_scoped_update_only(self):
+        from installer.runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS
+        cli = self.installer()
+        adapter = self.adapter("zcode")
+        options = ["--surface", "desktop", "--runtime-version", "4.2.0.11320", "--home", str(self.home)]
+        flags = ["--native-hooks-binary", str(self.binary), "--native-hooks-sha256", self.checksum]
+
+        def invoke(action, *extra, fails=False):
+            args = ["zcode", action, *options, *extra]
+            with (patch.object(Path, "cwd", return_value=self.root),
+                  patch.object(cli, "ensure_runtime", return_value={"ready": True}) as provision,
+                  patch.object(cli, "runtime_status", return_value={"ready": True}) as status,
+                  patch("sys.stdout", new_callable=io.StringIO) as out):
+                if fails:
+                    with self.assertRaises(Conflict):
+                        cli.main(args)
+                    provision.assert_not_called()
+                    return
+                self.assertEqual(cli.main(args), 0)
+                expected = provision if action == "apply" else status
+                expected.assert_called_once_with(self.home, CODE_QUALITY_TOOLS + FALLOW_TOOLS)
+                return json.loads(out.getvalue())
+
+        invoke("plan", *flags, fails=True)
+        self.apply(adapter)
+        invoke("plan", fails=True)
+        doc = json.loads(adapter.config.read_bytes())
+        events = doc["hooks"]["events"]
+        events["PreToolUse"][0]["hooks"][0]["enabled"] = False
+        events["SessionStart"].append({"matcher": "resume", "hooks": [{"command": "custom"}]})
+        adapter.config.write_text(json.dumps(doc))
+        role = next(adapter.agents.glob("*.md"))
+        role.write_text("custom role")
+        detector = self.root / "hooks/mainframe-code-quality.py"
+        detector.write_bytes(detector.read_bytes() + b"\n")
+        invoke("apply", *flags)
+        self.assertEqual((adapter.hooks / "detectors" / detector.name).read_bytes(), detector.read_bytes())
+        self.assertTrue(invoke("verify", *flags)["scoped_update_matches"])
+        self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
+        self.assertFalse(adapter.receipt()["hook_groups"]["PreToolUse"][0]["hooks"][0]["enabled"])
+        invoke("apply", "--python-hooks")
+        self.assertTrue(invoke("verify", "--python-hooks")["scoped_update_matches"])
+        self.assertNotIn("dispatch_sha256", adapter.receipt())
+        self.assertEqual(json.loads(adapter.config.read_bytes()), doc)
+        self.assertEqual(role.read_text(), "custom role")
+        events["PreToolUse"].append(events["PreToolUse"][0])
+        adapter.config.write_text(json.dumps(doc))
+        invoke("plan", *flags, fails=True)
+
+    def test_codex_split_upgrade_keeps_indices_and_runs_fast_and_blocking_paths(self):
+        adapter = self.adapter("codex")
+        adapter.version = "0.159.2"
+        self.apply(adapter)
+        adapter.version = "0.173.0-alpha.4.1"
+        self.apply(adapter)
+        path = adapter.codex / "hooks.json"
+        original = path.read_bytes()
+        adapter.version = "0.177.1"
+        report = self.apply(adapter, dispatch_build=(self.binary, self.checksum))
+        groups = json.loads(path.read_bytes())["hooks"]
+        self.assertIn("mainframe-pre-shell", report["dispatch_activation"]["callbacks"]["PreToolUse"])
+        self.assertEqual(len(groups["PreToolUse"][0]["hooks"]), 2)
+        self.assertEqual(len(groups["PostToolUse"][0]["hooks"]), 2)
+        if BINARY:
+            marker = self.home / "interpreter-used"
+            spy = self.home / "spy"
+            spy.write_text(f'#!/bin/sh\ntouch {shlex.quote(str(marker))}\nexec {shlex.quote(sys.executable)} "$@"\n')
+            spy.chmod(0o700)
+            for hook in groups["PreToolUse"][0]["hooks"]:
+                command = shlex.split(hook["command"])
+                command[5] = str(spy)
+                event = dict(tool_name="Bash", tool_input={"command": "git status"}, hook_event_name="PreToolUse")
+                self.assertEqual(run(command, event), b"")
+                self.assertFalse(marker.exists())
+            command = shlex.split(groups["PreToolUse"][0]["hooks"][0]["command"])
+            command[5] = str(spy)
+            event["tool_input"]["command"] = "git reset --hard"
+            self.assertIn(b"deny", run(command, event))
+            self.assertTrue(marker.exists())
+        self.apply(adapter, python_hooks=True)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_zcode_fallback_does_not_add_the_worktree_to_path(self):
+        adapter = self.adapter("zcode")
+        self.apply(adapter)
+        fake_git = self.home / "git"
+        fake_git.write_text("#!/bin/sh\ntouch unexpected-git\n")
+        fake_git.chmod(0o700)
+        event = dict(hook_event_name="PreToolUse", tool_name="Write", cwd=str(self.home),
+                     tool_input={"file_path": ".docs/todos/sample.md", "content": "incomplete"})
+        for options in ({}, {"dispatch_build": (self.binary, self.checksum)}):
+            if options:
+                self.apply(adapter, **options)
+                # The native callback must also fall back safely without a binary.
+                if not BINARY:
+                    (adapter.hooks / ("mainframe-hooks-" + self.checksum)).unlink()
+            callback = next(h for g in adapter.receipt()["hook_groups"]["PreToolUse"]
+                            for h in g["hooks"] if TODO_HOOK in h.get("args", []))
+            result = run([callback["command"], *callback["args"]], event, cwd=self.home)
+            self.assertFalse((self.home / "unexpected-git").exists())
+            self.assertIn(b"deny", result)
+
+    def test_native_migration_preserves_foreign_todo(self):
+        for product in ("codex", "zcode"):
+            with self.subTest(product=product):
+                adapter = self.adapter(product)
+                if product == "codex":
+                    path = adapter.codex / "hooks.json"
+                    document = {"hooks": {"PreToolUse": [adapter.todo_group()]}}
+                else:
+                    path = adapter.config
+                    todo = hook_registration(adapter.hooks, TODO_HOOK, adapter.event_state)
+                    document = {"hooks": {"events": {"PreToolUse": [{"matcher": "Write|Edit", "hooks": [todo]}]}}}
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(document))
+                self.apply(adapter)
+                existing = path.read_bytes()
+                with self.assertRaises(Conflict):
+                    adapter.plan(dispatch_build=(self.binary, self.checksum))
+                self.assertEqual(existing, path.read_bytes())

@@ -9,13 +9,17 @@ import subprocess
 import tempfile
 import tomllib
 
-from .core import Change, Conflict, digest, encode_json, observed, reconcile_files, regular_bytes
+from .core import Change, Conflict, digest, json_change, observed, reconcile_files, regular_bytes
 from .shared import inventory
 from .state import reconcile_state, set_component
 
 NAME = "mainframe-dev-servers"
 COMPONENT = "hooks." + NAME
-VERSIONS = {"codex": "0.173.0-alpha.4.1", "zcode": "4.1.2.11125"}
+VERSIONS = {"codex": "0.177.1", "zcode": "4.1.2.11125"}
+
+
+def supported(product, version):
+    return version == VERSIONS[product] or (product == "codex" and version == "0.173.0-alpha.4.1")
 
 
 def _owned_executable(receipt, hooks_dir):
@@ -36,7 +40,7 @@ def controlled_hooks(names, receipt, hooks_dir):
 
 def retain_dev_servers(adapter, product, receipt, artifacts, remove):
     """Keep the elected binary during a full update of its exact Desktop mapping."""
-    if remove or adapter.surface != "desktop" or adapter.version != VERSIONS[product]:
+    if remove or adapter.surface != "desktop" or not supported(product, adapter.version):
         return False
     _, old = _owned_executable(receipt, adapter.hooks)
     if not old:
@@ -189,12 +193,6 @@ def _merge_registration(events, receipt, product, hooks_dir, old, checksum):
     return enabled
 
 
-def _json_change(path, snapshot, value, component):
-    before, mode = snapshot
-    after = before if before is not None and json.loads(before) == value else encode_json(value)
-    return Change.from_snapshot(path, snapshot, after, mode or 0o600, component)
-
-
 def retire_registration(events, receipt, product, hooks_dir):
     """Apply the scoped removal contract before a full adapter reconciles its other groups."""
     groups = deepcopy(receipt.get("hook_groups", {}))
@@ -212,7 +210,7 @@ def dev_servers_handoff(product, version, disabled):
 
 
 def plan_dev_servers(adapter, product, source_binary=None, checksum=None, *, remove=False):
-    if adapter.surface != "desktop" or (not remove and adapter.version != VERSIONS[product]):
+    if adapter.surface != "desktop" or (not remove and not supported(product, adapter.version)):
         raise Conflict(f"The development server hook requires {product} Desktop {VERSIONS[product]}.")
     if regular_bytes(adapter.journal) is not None:
         raise Conflict("Recover the interrupted installation before changing the development server hook.")
@@ -261,7 +259,7 @@ def plan_dev_servers(adapter, product, source_binary=None, checksum=None, *, rem
     disabled = ((adapter.hooks / (".disabled-" + NAME)).exists()
                 or (product == "zcode" and (hooks.get("enabled") is False or not callback_enabled)))
     handoff = dev_servers_handoff(product, adapter.version, disabled)
-    changes.append(_json_change(config_path, config_snapshot, config, "hook registration"))
+    changes.append(json_change(config_path, config_snapshot, config, "hook registration"))
     if state is not None and (not remove or old):
         row = source["components"]["hooks"][NAME]
         prior_row = state["components"]["hooks"].get(NAME, {})
@@ -271,8 +269,8 @@ def plan_dev_servers(adapter, product, source_binary=None, checksum=None, *, rem
               or prior_row.get("source") != row["source"]):
             state["components"]["hooks"][NAME] = deepcopy(row)
             set_component(state, ("hooks", NAME), delivery="installed", verification="pending", next_action=handoff)
-        changes.append(_json_change(adapter.state_path, state_snapshot, state, "adaptation state"))
-    changes.append(_json_change(adapter.receipt_path, receipt_snapshot, receipt, "ownership receipt"))
+        changes.append(json_change(adapter.state_path, state_snapshot, state, "adaptation state"))
+    changes.append(json_change(adapter.receipt_path, receipt_snapshot, receipt, "ownership receipt"))
     changes = [change for change in changes if change.needed]
     return changes, {"target": str(target), "surface": adapter.surface, "runtime_version": adapter.version,
                      "delivery_mode": "existing-installation development server hook only",

@@ -22,6 +22,42 @@ class HookStateTests(unittest.TestCase):
     def claim(self, scope="scope", operation="operation"):
         return codex_hook.claim_event({"session_id": scope, "tool_use_id": operation}, self.state)
 
+    def test_patch_review_and_remote_target_do_not_observe_local_edits(self):
+        data = {"session_id": "scope", "tool_use_id": "child", "parent_tool_use_id": "outer",
+                "tool_name": "apply_patch", "cwd": str(self.state.parent),
+                "tool_input": "*** Begin Patch\n*** Add File: .docs/todos/a.ts\n+hello\n*** End Patch"}
+        def invoke(name, event="PreToolUse", **fields):
+            payload = dict(data, hook_event_name=event, **fields)
+            return codex_hook.dispatch(name, self.state, io.BytesIO(json.dumps(payload).encode()))
+
+        with patch.object(codex_hook, "_cwd", return_value=None) as cwd, patch.object(codex_hook, "_load_detector") as load:
+            for name in ("mainframe-code-quality", "mainframe-fallow-quality"):
+                self.assertIsNone(invoke(name, review_only=True))
+            for name in ("mainframe-code-quality", "mainframe-fallow-quality", "mainframe-todo-limits",
+                         "mainframe-commit-checkpoint", codex_hook.POST_EDIT_TRANSPORT):
+                for event in ("PreToolUse", "PostToolUse"):
+                    self.assertIsNone(invoke(name, event, tool_target_is_remote=True))
+            cwd.assert_not_called()
+            load.assert_not_called()
+        with patch.object(codex_hook, "_load_detector") as load:
+            load.return_value.check_patch.return_value = "TODO guard"
+            self.assertIn("deny", str(invoke("mainframe-todo-limits", review_only=True)))
+        self.assertFalse(self.state.exists())
+
+    def test_intercepted_patch_uses_child_identity_and_workspace_owner(self):
+        owner = self.state.parent.resolve()
+        nested = owner / "nested"
+        nested.mkdir()
+        data = {"session_id": "scope", "tool_use_id": "child", "parent_tool_use_id": "outer",
+                "tool_name": "apply_patch", "cwd": str(nested), "workspace_cwd": str(owner),
+                "tool_target_is_remote": False, "hook_event_name": "PreToolUse",
+                "tool_input": "*** Begin Patch\n*** Add File: a.py\n+hello\n*** End Patch"}
+        with patch.object(codex_hook, "_load_detector") as load:
+            load.return_value.capture_before.return_value = SimpleNamespace(advisory=None)
+            codex_hook.dispatch("mainframe-code-quality", self.state, io.BytesIO(json.dumps(data).encode()))
+            self.assertEqual(load.return_value.capture_before.call_args.args,
+                             ("scope", str(owner), "child", [str(nested / "a.py")]))
+
     def test_concurrent_duplicate_delivery_has_one_claim(self):
         self.assertTrue(self.claim(operation="initialize"))
         with ThreadPoolExecutor(max_workers=8) as pool:

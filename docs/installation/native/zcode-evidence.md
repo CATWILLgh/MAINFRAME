@@ -1,5 +1,36 @@
 # ZCode bundled runtime hook evidence
 
+## Desktop 4.2.0.11320 hook transport
+
+The macOS application's plist identifies build `4.2.0.11320`. Its shipped
+`Contents/Resources/glm/zcode.cjs` has SHA-256
+`cef22d5b7c8fd5dcc068a6638fe1c588b07c65a1e84b75565d5b221569357c9b`.
+The [source probe](../../../tests/probes/zcode_current_contract.cjs) verifies
+the digest before running the [4.2 hook fixture](../../../tests/probes/zcode_420_hooks.cjs).
+
+```sh
+node tests/probes/zcode_current_contract.cjs /Applications/ZCode.app/Contents/Resources/glm/zcode.cjs 4.2.0.11320
+```
+
+The extracted functions register an enabled process callback and pass literal
+argv, the event working directory, and native JSON stdin to a synthetic
+execution port. PreToolUse, PostToolUse and PostToolUseFailure retain the
+same session and tool-call identifiers. Successful Edit passes the raw
+response, and the fixture checks Write and Edit response construction in
+the shipped source. The tool executor checks PreToolUse denial before
+running the tool and forwards post-hook advice to model context.
+
+The fixture checks main-runtime Bash cwd persistence, outside-workspace reset,
+SessionStart on fork and repeated compaction, and the three-continuation Stop
+cap. Advice alone at Stop still produces no continuation. The observed Agent
+schemas omit per-call model and effort, and the ordinary child runtime
+constructor omits the primary hook runner.
+
+This pass covers the existing primary-runtime hook transport in
+`~/.zcode/cli/config.json`. Full discovery, custom role loading and
+selection, goal verification, and live Desktop activation require separate
+evidence. The 4.2 role loader delegates to a new document and state parser.
+
 ## Desktop 4.1.2.11125 public contract
 
 The [public-contract probe](../../../tests/probes/zcode_current_contract.cjs)

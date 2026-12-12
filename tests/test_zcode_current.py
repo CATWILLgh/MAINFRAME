@@ -732,6 +732,7 @@ class CurrentZCodeBundleTests(unittest.TestCase):
                                    ("4.1.2.11126", "Unreviewed ZCode build"),
                                    (ZCODE_400, "Different bundle for ZCode"),
                                    (ZCODE_412, "Different bundle for ZCode"),
+                                   ("4.2.0.11320", "Different bundle for ZCode"),
                                    ("3.18.2.10443", "Different bundle for ZCode")):
                 with self.subTest(build=build):
                     result = subprocess.run(["node", str(probe), str(bundle), build],
@@ -751,10 +752,9 @@ class CurrentZCodeBundleTests(unittest.TestCase):
         result = subprocess.run([node, str(probe), str(bundle), build],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(
-            f"ZCode {build} source-only hook, exact edit response, Stop cap, selection and child-boundary probes passed.",
-            result.stdout.splitlines(),
-        )
+        contract = ("hook transport, exact edit response, Stop cap, and Agent schema/child boundary"
+                    if build == "4.2.0.11320" else "hook, exact edit response, Stop cap, selection and child-boundary")
+        self.assertIn(f"ZCode {build} source-only {contract} probes passed.", result.stdout.splitlines())
 
     @unittest.skipUnless(shutil.which("node"), "Node is needed to run the source probe")
     def test_goal_skill_probe_rejects_unknown_build_and_wrong_runtime(self):

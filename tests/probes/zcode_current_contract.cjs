@@ -13,6 +13,7 @@ const pins = new Map([
   ['3.18.2.10443', '08726b5ef69e1e9072828baa4656713cb3aac93bb096938681278c5600312b2c'],
   ['4.0.0.10870', '0de95ddd65d7712a3beeccc8ee6de53ea0ce96338eb427e52b2717ba2f3afe19'],
   ['4.1.2.11125', '4d21a0e0fce9d961c80de5f11045cf56d7ccc890aae76f513f3437901e284b1d'],
+  ['4.2.0.11320', 'cef22d5b7c8fd5dcc068a6638fe1c588b07c65a1e84b75565d5b221569357c9b'],
 ]);
 assert.ok(pins.has(build), `Unreviewed ZCode build ${build}: inspect the public contract before adding a pin`);
 const bytes = readFileSync(bundle);
@@ -192,6 +193,12 @@ if (build === '4.0.0.10870' || build === '4.1.2.11125' || build === '3.18.2.1044
     console.error(error);
     process.exitCode = 1;
   });
+} else if (build === '4.2.0.11320') {
+  const verify = require('./zcode_420_hooks.cjs');
+  verify({ source, region, fn, includes }).then(reportSuccess, error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 } else if (build === '3.18.0.10300') {
   verifyCurrentBuild().then(reportSuccess, error => {
     console.error(error);
@@ -269,6 +276,9 @@ if (build === '4.0.0.10870' || build === '4.1.2.11125' || build === '3.18.2.1044
 }
 
 function reportSuccess() {
-  console.log(`ZCode ${build} source-only hook, exact edit response, Stop cap, selection and child-boundary probes passed.`);
+  const check = build === '4.2.0.11320'
+    ? 'hook transport, exact edit response, Stop cap, and Agent schema/child boundary'
+    : 'hook, exact edit response, Stop cap, selection and child-boundary';
+  console.log(`ZCode ${build} source-only ${check} probes passed.`);
   process.exitCode = 0;
 }

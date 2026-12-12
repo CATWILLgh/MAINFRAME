@@ -1,6 +1,6 @@
 # Codex orientation
 
-Last reviewed 2026-12-07 for Desktop engine `0.173.0-alpha.4.1`.
+Last reviewed 2026-12-12 for Desktop engine `0.177.1`.
 
 Use the [maintained Codex installer](../codex-installer.md) for its inspected
 runtime mapping. This page owns native evidence and revalidation decisions;
@@ -8,6 +8,32 @@ the installer owns repeatable packaging and lifecycle operations. Recheck the
 version, effective home/configuration layers, and requested Desktop/CLI surface.
 Revisit the relevant official contract when a mapping or observed behavior
 changes instead of repeating full adaptation research for an unchanged runtime.
+
+## Desktop 0.177.1 hook transport
+
+ChatGPT Desktop `26.1209.22210` build `38863` ships engine `0.177.1` with
+SHA-256 `8dfbdacd12c84dcb0e709eafd7372f160c1b07d25c444ef60ca5854a01edf301`.
+Compared with the preceding mapping, the reviewed instruction, skill and
+role loaders, hook output schemas and SessionStart advisory contract remain
+compatible. Command trust still depends on the declaration at a given
+[event and handler position](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/hooks/src/lib.rs#L119-L130).
+Review [changed declarations](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/hooks/src/engine/discovery.rs#L1046-L1094)
+after upgrading, retaining user disables.
+
+The [tool event schema](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/hooks/schema/generated/pre-tool-use.command.input.schema.json)
+distinguishes recorded reviews from execution and flags remote targets.
+The bridge keeps local review decisions without creating pending quality
+or Fallow state. Explicitly remote patches skip local file checks. Remote
+Bash retains context-free guards. For [intercepted shell patches](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/core/tests/suite/hooks_intercepted_patch_tests.rs#L741-L770)
+the matched pre/post pair uses the inner tool ID. Paths resolve from the
+effective tool directory and attribution uses the outer workspace.
+
+The [catalog probe](../../../tests/probes/codex_desktop_contract.py) ran
+with the bundled engine in two disposable homes, once with Python and once
+with the [local build options](../native-hook-releases.md#local-desktop-acceleration).
+Both runs discovered 27 skills, ten command projections and ten hooks with
+zero diagnostics. New hooks were untrusted. Catalog discovery leaves live
+activation, event execution and role permission enforcement unverified.
 
 ## Desktop 0.173.0-alpha.4.1 full upgrade
 

@@ -223,7 +223,10 @@ def _edit_patch(data: dict, patch: str) -> str:
 
 
 def _workspace(data: dict, *, timeout: float = 2) -> str | None:
-    cwd = _cwd(data)
+    # Intercepted shell patches resolve filenames at the tool cwd, while
+    # completion and attribution belong to the outer workspace.
+    cwd = (_cwd({"cwd": data["workspace_cwd"]})
+           if data.get("parent_tool_use_id") and "workspace_cwd" in data else _cwd(data))
     if cwd is None:
         return None
     try:
@@ -590,6 +593,16 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
     event = data.get("hook_event_name")
+    # A remote target can carry the host cwd. A recorded review has no
+    # matching post event. Keep decision hooks, avoid false observations.
+    remote = data.get("tool_target_is_remote") is True
+    review = data.get("review_only") is True
+    if remote and data.get("tool_name") == "apply_patch":
+        return None
+    if review and name in {"mainframe-code-quality", "mainframe-fallow-quality"}:
+        return None
+    if (remote or review) and name == "mainframe-skill-reminder":
+        return None
     if name == "mainframe-subagent-selection":
         return _dispatch_selection(data)
     if name == "mainframe-fallow-quality":
@@ -665,7 +678,7 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
         message = result.advisory
     else:
         message = detector.advisory_message(command)
-    if isinstance(message, str) and message and claim_event(data, state, name):
+    if isinstance(message, str) and message and not review and claim_event(data, state, name):
         return _context(event, message)
     return None
 
@@ -679,6 +692,7 @@ def dispatch(name: str, state: Path, stream: BinaryIO, *, tool_cwd_override: boo
         return None
     shell_cwd = None
     if (tool_cwd_override and name in {PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT}
+            and data.get("tool_target_is_remote") is not True
             and data.get("hook_event_name") == "PreToolUse" and data.get("tool_name") == "Bash"):
         # The reviewed host runs the callback in its fallback cwd. Only local
         # exec can override cwd in stdin. Equality also occurs for remote tools.

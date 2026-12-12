@@ -1,7 +1,8 @@
 # MAINFRAME native hook releases
 
-The [Rust CLI](../../native/mainframe-hooks/Cargo.toml) includes the Codex
-subagent-selection accelerator and the [dev-server advisory](#dev-server-advisory).
+The [Rust CLI](../../native/mainframe-hooks/Cargo.toml) includes
+[Desktop callback acceleration](#local-desktop-acceleration), Codex
+subagent selection and the [dev-server advisory](#dev-server-advisory).
 For subagent selection, the Python bridge and detector remain the
 reference for decisions and support older registrations. The native process
 checks their installed source identity before taking a shortcut. A newer
@@ -21,9 +22,10 @@ cd native/mainframe-hooks
 cargo test --locked
 cargo build --locked --release
 python3 -B tests/parity.py target/release/mainframe-hooks
+python3 -B tests/dispatch.py target/release/mainframe-hooks
 python3 -B tests/dev_servers.py target/release/mainframe-hooks
 MAINFRAME_TEST_NATIVE_BINARY="$PWD/target/release/mainframe-hooks" \
-  PYTHONPATH=../../tests:../.. python3 -B -m unittest \
+  PYTHONPATH=../../tests:../.. python3 -B -m unittest test_native_dispatch \
   test_codex_current.CurrentCodexDeliveryTests.test_pinned_native_selection_through_installer
 ```
 
@@ -31,6 +33,58 @@ Use Python 3.11 or later for the differential runner. The crate pins the Rust
 toolchain and dependency lockfile. A manual run of **Native hook release**
 rehearses the four builds and produces a downloadable Actions artifact without
 creating a GitHub Release. Normal pull requests run the host parity check in CI.
+
+## Local Desktop acceleration
+
+Opt in with a reviewed local build. The default installation needs no Rust
+toolchain. From the repository root, run the plan for the selected Desktop.
+
+```sh
+(cd native/mainframe-hooks && cargo build --locked --release)
+binary="$PWD/native/mainframe-hooks/target/release/mainframe-hooks"
+checksum=$(shasum -a 256 "$binary" | cut -d ' ' -f 1)
+python3 -B install.py codex plan --surface desktop \
+  --native-hooks-binary "$binary" --native-hooks-sha256 "$checksum"
+python3 -B install.py zcode plan --surface desktop \
+  --native-hooks-binary "$binary" --native-hooks-sha256 "$checksum"
+```
+
+The checksum binds the chosen bytes. Establish trust in the build first.
+Even `plan` and `verify` run the supplied executable's `--check-dispatch` in
+a temporary layout with planned Python sources. They download nothing.
+Review the plan scope before an authorized `apply`. Repeat with `verify`
+using the same options. For rollback, replace both build options with
+`--python-hooks` throughout. This returns the selected callbacks to Python.
+The [dev-server advisory](#dev-server-advisory) remains independently configured.
+
+- On extended full Desktop mappings, these options run a full update.
+  Later full updates retain the local digest. Codex uses the same binary for
+  selection. Switch back to Python before selecting a pinned release with
+  `--native-selection`.
+- On [ZCode 4.2.0.11320](native/zcode-evidence.md#desktop-42011320-hook-transport)
+  the options select a scoped update of an existing same-source Desktop
+  installation. It requires owned hook files and the existing composite Bash
+  and TODO registrations. It updates the bridge, detectors, local binary,
+  those two callbacks and their bookkeeping. Keep the options on verification.
+
+After applying, reload Desktop and review changed commands, including each
+Codex callback in `dispatch_activation`. Preserve disabled entries. Confirm
+ordinary operations and synthetic Bash and TODO denials in the intended
+profile. A recorded digest alone cannot establish trust or execution.
+
+The registered wrapper checks the binary digest with `/usr/bin/openssl`.
+Missing or mismatched bytes leave stdin for Python. Rust skips Python only
+for recognized neutral Bash, TODO, Codex skill-reminder and Fallow events
+with matching sources. Ambiguity, source changes and possible stale detector
+bytecode route through the original bridge. Rebuild and repeat the opt-in
+after a policy change to restore matching shortcuts. ZCode Bash with an
+existing session database goes directly to Python to refresh the root TTL.
+Checkpoint and code-quality analysis stay in the shared Python callback.
+
+Measure local launch cost with `python3 -B native/mainframe-hooks/tests/benchmark.py "$binary"`.
+The fixture interleaves two Python controls with the accelerated registration
+and checks output equality. Include the extra launch on fallback when
+evaluating a workload.
 
 ## Publish and pin a version
 
@@ -57,7 +111,7 @@ creating a GitHub Release. Normal pull requests run the host parity check in CI.
 
 4. Add the verified manifest as `installer/native-hooks-release.json` in a
    reviewed source change. This subsequent commit makes a release eligible for
-   installation from a clone. With no pin, installations use Python and make
+   installation from a clone. With no pin or local opt-in, installations use Python and make
    no release request. The workflow never writes pins to `main`.
 
 ## Subagent-selection installation and recovery
@@ -88,7 +142,7 @@ disable settings, and verify an allowed and a denied selection there.
 
 ## Dev-server advisory
 
-Codex Desktop engine `0.173.0-alpha.4.1` and ZCode Desktop build
+Codex Desktop engines `0.177.1` and `0.173.0-alpha.4.1` and ZCode Desktop build
 `4.1.2.11125` support a scoped update to an existing installation from this
 checkout. A single synchronous `SessionStart` registration matches `compact`
 and `resume`. Ordinary prompts, shell commands and new chats incur no callback.
@@ -128,7 +182,7 @@ the same file for both products on that machine. From the repository root:
 binary="$PWD/native/mainframe-hooks/target/release/mainframe-hooks"
 checksum=$(shasum -a 256 "$binary" | cut -d ' ' -f 1)
 python3 -B install.py codex plan --surface desktop --dev-servers \
-  --runtime-version 0.173.0-alpha.4.1 --dev-servers-binary "$binary" --dev-servers-sha256 "$checksum"
+  --runtime-version 0.177.1 --dev-servers-binary "$binary" --dev-servers-sha256 "$checksum"
 python3 -B install.py zcode plan --surface desktop --dev-servers \
   --dev-servers-binary "$binary" --dev-servers-sha256 "$checksum"
 ```
@@ -140,8 +194,8 @@ copies the verified build into the profile under a digest-specific name.
 Later `verify --surface desktop --dev-servers` uses that receipt without the
 binary options. Use the same observed Codex version option as for the plan.
 A scoped `uninstall --surface desktop --dev-servers` removes the owned binding.
-Full updates on the same supported Desktop build preserve the installed binary,
-its registration and its disable setting. A full plan for a different mapping
+Full updates on supported advisory builds preserve the installed binary,
+its registration and its disable setting. A full plan outside those mappings
 reports retirement of this version-specific hook.
 Scoped delivery checks that existing adaptation state names this checkout and
 Desktop profile. Both scoped and full removal preserve manual callback edits

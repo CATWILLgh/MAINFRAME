@@ -1,0 +1,76 @@
+"""Opt-in local acceleration of existing Desktop callbacks, with Python fallback."""
+from pathlib import Path
+import os
+import re
+import subprocess
+import tempfile
+
+from .core import Conflict, digest, observed, regular_bytes
+
+
+def prepare(adapter, product, previous, artifacts, build, python_hooks):
+    """Probe only explicitly supplied binaries, never run a profile file in plan."""
+    prior = previous.get("dispatch_sha256")
+    if python_hooks or (build is None and prior is None):
+        return None
+    if build is not None:
+        source, checksum = build
+        if not source.is_absolute() or not os.access(source, os.X_OK):
+            raise Conflict("Supply the absolute path to an executable native hook build.")
+    else:
+        checksum = prior
+    if not isinstance(checksum, str) or not re.fullmatch("[0-9a-f]{64}", checksum):
+        raise Conflict("Expected a complete native hook SHA-256.")
+    path = adapter.hooks / ("mainframe-hooks-" + checksum)
+    record = previous.get("files", {}).get(str(path), {})
+    data, mode = observed(path)
+    if data is not None and (not record.get("owned") or record.get("sha256") != checksum
+                             or digest(data) != checksum or mode != record.get("mode")):
+        raise Conflict("Preserve the unowned or edited native hook executable.")
+    if build is None:
+        if data is None or mode != 0o700 or record.get("component") != "hook transport native":
+            raise Conflict("Restore the verified native hook build or select --python-hooks.")
+    else:
+        data = regular_bytes(source)
+        if not data or digest(data) != checksum:
+            raise Conflict("The selected build does not match --native-hooks-sha256.")
+        # Verify the exact bytes that will be installed against planned support files.
+        with tempfile.TemporaryDirectory(prefix="mainframe-dispatch-") as directory:
+            root = Path(directory)
+            probe = root / "probe"
+            probe.write_bytes(data)
+            probe.chmod(0o700)
+            for target, (payload, *_) in artifacts.items():
+                if target.is_relative_to(adapter.hooks) and target.suffix == ".py":
+                    dest = root / target.relative_to(adapter.hooks)
+                    dest.parent.mkdir(exist_ok=True, parents=True)
+                    dest.write_bytes(payload)
+            result = subprocess.run([probe, "--check-dispatch", product, root], stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=5)
+            if (result.returncode, result.stdout, result.stderr) != (0, b"dispatch-v1\n", b""):
+                raise Conflict("Rebuild mainframe-hooks against the current bridge and detectors.")
+    if not os.access("/usr/bin/openssl", os.X_OK):
+        raise Conflict("Native callback verification requires /usr/bin/openssl.")
+    artifacts[path] = (data, 0o700, "hook transport native", False)
+    return checksum
+
+
+def prefix(product, checksum, override=False):
+    """Run before the original Python command. Keep stdin untouched until verified."""
+    if not checksum:
+        return ""
+    if not re.fullmatch("[0-9a-f]{64}", checksum):
+        raise Conflict("Invalid native callback checksum.")
+    name, state, path = (("$3", "$4", '${5:+$5:}$PATH') if product == "codex"
+                         else ("$4", "$5", '${3:+$3:}$PATH'))
+    flag = " --tool-cwd-override" if override else ""
+    # When a ZCode session DB exists every Bash call refreshes it. Avoid two launches.
+    ready = ('{ [ "$4" != mainframe-before-shell ] || [ ! -e "$5/events.sqlite3" ]; } && '
+             if product == "zcode" else "")
+    return (f'bin="$1/mainframe-hooks-{checksum}"; if {ready}'
+            '[ -f "$bin" ] && [ ! -L "$bin" ] && [ -x "$bin" ] && '
+            'hash=$(/usr/bin/openssl dgst -sha256 -r 2>/dev/null < "$bin") && '
+            f'[ "${{hash%% *}}" = "{checksum}" ]; then '
+            f'PATH="{path}" "$bin" dispatch {product} "$2" "$1/bridge.py" '
+            f'"{name}" "{state}"{flag} 2>/dev/null; '
+            'case $? in 126|127) ;; *) exit 0 ;; esac; fi; ')
