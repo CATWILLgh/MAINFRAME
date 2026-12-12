@@ -28,7 +28,10 @@
   coverage. Use a cheap isolated baseline when needed. Neither mutation
   infrastructure nor reconstructed failure history is required for every test.
 - Test actual database constraints, transactions and migrations on the correct engine. Test serialization and generated artifacts through what their consumers receive.
-- Make test names and failures explain the contract. Keep fixtures minimal. Avoid entire production dumps, credentials, universal helper abstractions and large unrelated setup.
+- Make test names and failures explain the contract.
+  Group cases by behavior. Use tables for the same check with different
+  inputs. Keep expected outcomes visible and mutable setup isolated per case.
+  Share minimal fixture builders where they clarify intent. Avoid entire production dumps, credentials, universal helper abstractions and large unrelated setup.
 - Preserve meaningful regression coverage during refactoring. Document requirement changes that justify revised tests. Never rewrite expectations to match a defect.
 
 ## Exceptions must preserve truth

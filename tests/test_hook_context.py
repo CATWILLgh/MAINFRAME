@@ -27,7 +27,7 @@ class HookContextTests(unittest.TestCase):
                 state = root / "state"
                 work = root / "workspace"
                 work.mkdir()
-                path = work / "Service.java"
+                path = work / "ServiceTest.java"
                 path.write_text("// existing\n" * 800)
                 detectors = root / "detectors"
                 detectors.mkdir()
@@ -44,7 +44,7 @@ class HookContextTests(unittest.TestCase):
                         event = {"session_id": "session", "cwd": str(work), "tool_use_id": str(i),
                                  "hook_event_name": "PreToolUse"}
                         if adapter is codex_hook:
-                            command = ("*** Begin Patch\n*** Update File: Service.java\n@@\n"
+                            command = (f"*** Begin Patch\n*** Update File: {path.name}\n@@\n"
                                        + "".join("+" + line for line in added.splitlines(True)) + "*** End Patch\n")
                             event.update(tool_name="apply_patch", tool_input={"command": command})
                         else:
@@ -56,6 +56,7 @@ class HookContextTests(unittest.TestCase):
                         if i == 1:
                             self.assertIsNone(result)
                     output = result["hookSpecificOutput"]
+                    self.assertIn("assertions", output["additionalContext"])
                     self.assertIn("800 -> 1000", output["additionalContext"])
                     self.assertNotIn("permissionDecision", output)
                     self.assertIsNone(invoke(adapter.POST_EDIT_TRANSPORT, event))

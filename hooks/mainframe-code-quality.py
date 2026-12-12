@@ -1046,7 +1046,7 @@ _FUNCTION_KIND = {
     "java": "Java method", "kotlin": "Kotlin function",
 }
 FUNCTION_LIMITS = {"Python function": 60, **dict.fromkeys(_FUNCTION_KIND.values(), 100)}
-FILE_GROWTH_STEP = 200
+FILE_GROWTH_STEPS = ((3000, 25), (2000, 50), (1200, 100), (0, 200))
 FUNCTION_GROWTH_STEP = 40
 MAX_GROWTH_PATHS = 64
 MAX_GROWTH_BASES = 32
@@ -1416,12 +1416,14 @@ def _growth_findings(
 
     kind = _FUNCTION_KIND.get(_NATIVE_DIALECT.get(path.suffix.lower()), "Python function")
 
-    def measure(key, old, size, limit, step, function=None):
+    def measure(key, old, size, limit, function=None):
         if type(old) is not int or old < 0 or size <= limit:
             return
         base = bases.get(key, old)
         if type(base) is not int or not limit < base <= old:
             base = old
+        step = FUNCTION_GROWTH_STEP if function else next(
+            delta for minimum, delta in FILE_GROWTH_STEPS if base >= minimum)
         if old <= limit or size - base >= step:
             if function is None:
                 findings.append(GrowthFinding(path, "file", None, None, base, size))
@@ -1430,13 +1432,12 @@ def _growth_findings(
         elif size > base and len(remaining) < MAX_GROWTH_BASES:
             remaining[key] = base
 
-    measure("file", previous.get("lines"), current.lines, FILE_LENGTH_THRESHOLD, FILE_GROWTH_STEP)
+    measure("file", previous.get("lines"), current.lines, FILE_LENGTH_THRESHOLD)
     functions = previous.get("functions", previous.get("python_functions"))
     if isinstance(functions, dict) and current.functions:
         for key, metric in current.functions.items():
             if metric:
-                measure(key, functions.get(key, 0), metric.lines, FUNCTION_LIMITS[kind],
-                        FUNCTION_GROWTH_STEP, metric)
+                measure(key, functions.get(key, 0), metric.lines, FUNCTION_LIMITS[kind], metric)
     if remaining or findings:
         history[path_key] = {"revision": scan.revision, "bases": remaining, "updated": time.time()}
     return findings
@@ -3061,6 +3062,16 @@ def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> st
     )
 
 
+def _test_source(path: Path, workspace: Path) -> bool:
+    relative = Path(_display_path(path, workspace))
+    stem = relative.stem
+    return (any(part.lower() in {"test", "tests", "__tests__", "spec", "specs"}
+                for part in relative.parts[:-1])
+            or stem.lower().startswith(("test_", "test-"))
+            or stem.lower().endswith(("_test", "_spec", ".test", ".spec", "-test"))
+            or stem.endswith(("Test", "Tests", "Spec")))
+
+
 def _growth_advisory(rows: list[GrowthFinding], workspace: Path) -> str:
     locations: list[str] = []
     for i, row in enumerate(rows):
@@ -3080,11 +3091,14 @@ def _growth_advisory(rows: list[GrowthFinding], workspace: Path) -> str:
         change = (f"crossed {limit} lines" if row.before <= limit
                   else f"grew by {row.after - row.before} lines")
         locations.append(f"{row.kind}: {path} {change} ({row.before} -> {row.after})")
-    return (
-        "Code structure review (no forced split):\n"
-        + _bounded_locations(locations)
-        + "\nTrace callers. Reuse an existing owner or extract a distinct responsibility. Keep cohesive code together."
-    )
+    tests = {_test_source(row.path, workspace) for row in rows}
+    advice = []
+    if False in tests:
+        advice.append("Trace callers. Reuse an existing owner or separate independent responsibilities.")
+    if True in tests:
+        advice.append("Group tests by behavior. Keep assertions visible and fixtures isolated.")
+    return ("Code structure review (no forced split):\n"
+            + _bounded_locations(locations) + "\n" + " ".join(advice))
 
 
 def record_after(

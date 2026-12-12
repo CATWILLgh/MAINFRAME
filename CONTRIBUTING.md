@@ -247,8 +247,8 @@ Judge actual visual improvements separately on the affected screen.
 
 Run `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_growth test_hook_context`
 for [structure advice](hooks/README.md#adapt-mainframe-code-quality). Local and
-CI discovery cover first crossings, net growth, revision gaps, bounded state
-and one advisory through both post-edit transports. Size alone never blocks.
+CI discovery cover first crossings, adaptive net growth, revision gaps, bounded state
+and test-specific advice once through both post-edit transports. Size alone never blocks.
 The [native checks](docs/installation/native-hook-releases.md#build-and-verify)
 cover Go, JS/JSX, TS/TSX, Rust, PHP, Java and Kotlin spans, invalid snapshots
 and Desktop callbacks with the actual binary. Check the 100 → 101 crossing, cumulative growth,

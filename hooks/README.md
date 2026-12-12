@@ -420,7 +420,7 @@ named functions and methods with usable measurements on both sides.
 
 | Scope | First review | Further review |
 | --- | --- | --- |
-| `CODE_EXTENSIONS` except SQL, plus `.phtml` | Cross from ≤400 to >400 lines | 200 more lines |
+| `CODE_EXTENSIONS` except SQL, plus `.phtml` | Cross from ≤400 to >400 lines | +200 below 1200, +100 from 1200, +50 from 2000, +25 from 3000 |
 | Python via AST | Cross from ≤60 to >60 lines | 40 more lines |
 | Go, JS/JSX, TS/TSX, Rust, PHP, Java and Kotlin with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
 
@@ -474,11 +474,13 @@ Keep [Fallow](#adapt-mainframe-fallow-quality) complexity and clone advice
 independent. A simple, long function can warrant a size review alone.
 
 For already large code, measure net growth from the first observed size or
-the last threshold reached. Subtract reductions and restart from a new low.
+the last reported size. Pick the step from that baseline, subtract reductions
+and restart from a new low.
 Report a large jump once within the existing row and message bounds.
 Advise tracing callers, reusing an existing owner and separating independent
 responsibilities. Line counts alone cannot justify splitting cohesive code.
-SQL, configuration and standalone markup and styles retain their own checks.
+For test paths, group cases by behavior and preserve visible assertions and
+isolated fixtures. Path conventions are hints. SQL, configuration and standalone markup and styles retain their own checks.
 
 These are local review defaults. [ESLint](https://eslint.org/docs/latest/rules/max-lines)
 and [Checkstyle](https://checkstyle.org/checks/sizes/filelength.html) use different

@@ -176,6 +176,36 @@ class GrowthTests(unittest.TestCase):
         self.assertEqual(QUALITY.check_completion("scope", self.project, state_root=self.state),
                          QUALITY.QualityResult())
 
+    def test_growth_step_depends_on_unreported_base_even_across_bands(self):
+        for base, step in ((1199, 200), (1200, 100), (1999, 100), (2000, 50),
+                           (2999, 50), (3000, 25), (7000, 25)):
+            with self.subTest(base=base):
+                self.file = self.project / f"worker{base}.java"
+                self.file.write_text(source_lines(base))
+                self.assertEqual(self.edit(source_lines(base + step - 1)), "")
+                self.assertEqual(self.edit(source_lines(base + 1)), "")
+                self.assertIn(f"{base} -> {base + step}", self.edit(source_lines(base + step)))
+        self.assertEqual(self.edit(source_lines(410)), "")
+        self.assertEqual(self.edit(source_lines(609)), "")
+        self.assertIn("410 -> 610", self.edit(source_lines(610)))
+
+    def test_test_advice_is_specific_to_relative_path_and_preserves_assertions(self):
+        workspace = self.project / "tests"
+        def advice(*names):
+            return QUALITY._growth_advisory([
+                QUALITY.GrowthFinding(workspace / name, "file", None, None, 3000, 3025)
+                for name in names], workspace)
+        for name in ("tests/api.rs", "test_api.py", "api_test.go", "View.spec.tsx",
+                     "api.test.js", "__tests__/view.ts", "ServiceTest.java", "test-upgrade.sh"):
+            note = advice(name)
+            self.assertIn("assertions", note, name)
+            self.assertNotIn("Trace callers", note)
+        for name in ("app.go", "contest.ts", "latest/api.php", "Testament.java"):
+            self.assertNotIn("assertions", advice(name))
+        mixed = advice("api.go", "api_test.go")
+        for text in ("Trace callers", "assertions", "api_test.go"):
+            self.assertIn(text, mixed)
+
     def test_file_policy_covers_code_except_sql_and_includes_php_templates(self):
         for extension in QUALITY._EDIT_EXTENSIONS:
             with self.subTest(extension=extension):
