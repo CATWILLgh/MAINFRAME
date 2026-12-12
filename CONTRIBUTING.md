@@ -209,7 +209,10 @@ CI and local fixtures cover these delivery boundaries.
 For Rust hooks, compare the executable with the installed Python bridge using
 `parity.py` and `dispatch.py`. Exercise upgrades, rollback and registered
 callbacks with `test_native_dispatch` and the advisory fixtures in disposable
-profiles. Follow the [native release and verification guide](docs/installation/native-hook-releases.md).
+profiles. With `MAINFRAME_TEST_NATIVE_BUNDLE` set to the absolute build directory,
+run `test_native_bundle` locally and in CI. Check routing, one hash per requested
+group, isolation of parser failures and preservation of bounded installations.
+Follow the [native release and verification guide](docs/installation/native-hook-releases.md).
 
 Validate changed skills with an appropriate skill validator. Review their
 triggers and realistic decision boundaries; use an independent behavioral probe

@@ -79,8 +79,10 @@ jobs:
           python3 -B tests/parity.py target/debug/mainframe-hooks
           python3 -B tests/dispatch.py target/debug/mainframe-hooks
           python3 -B tests/dev_servers.py target/debug/mainframe-hooks
+          python3 -B tests/dispatch.py target/debug/mainframe-dispatch
+          MAINFRAME_TEST_NATIVE_BUNDLE="$PWD/target/debug" \
           MAINFRAME_TEST_NATIVE_BINARY="$PWD/target/debug/mainframe-hooks" PYTHONPATH=../../tests:../.. python3 -B -m unittest \
-            test_native_dispatch \
+            test_native_dispatch test_native_bundle \
             test_dev_servers_delivery.DevServersDeliveryTests.test_release_binary_through_both_registered_desktop_callbacks
 
       - name: Check shell syntax

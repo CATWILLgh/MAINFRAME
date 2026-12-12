@@ -211,11 +211,11 @@ class NativeDispatchTests(unittest.TestCase):
         self.check_growth("build.gradle.kts", b"configureProject()",
                           "fun configureProject() {", "    finish()", "}")
 
-    def check_growth(self, filename, binding, header, anchor, footer):
+    def check_growth(self, filename, binding, header, anchor, footer, *, build=None):
         for product in ("codex", "zcode"):
             with self.subTest(product=product):
                 adapter = self.adapter(product)
-                self.apply(adapter, dispatch_build=(self.binary, self.checksum))
+                self.apply(adapter, dispatch_build=build or (self.binary, self.checksum))
                 command = self.quality_commands(adapter, product)
                 workspace = self.home / product / filename.replace(".", "-")
                 workspace.mkdir(parents=True)

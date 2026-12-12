@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import native_dispatch
+from . import native_bundle, native_dispatch
 from .dev_servers import (NAME as DEV_SERVERS, supported as supports_dev_servers, controlled_hooks,
                           dev_servers_handoff, retain_dev_servers, retained_registration,
                           retirement_report, retire_marker, retire_registration)
@@ -767,10 +767,13 @@ class ZCode:
             previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
         )
         dispatch_sha256 = None
+        metrics = {}
         if not remove:
             if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
                     self.surface != "desktop" or self.version not in EXTENDED_HOOK_RUNTIMES):
                 raise Conflict("Local acceleration requires a fully mapped ZCode Desktop runtime.")
+            if self.surface == "desktop" and self.version in CONTENT_UPDATE_RUNTIMES | SKILL_DELIVERY_RUNTIMES:
+                native_dispatch.preserve_bounded_transport(self, previous, artifacts)
             dispatch_sha256, metrics = native_dispatch.prepare(
                 self, "zcode", previous, artifacts, dispatch_build, python_hooks)
         keep_dev_servers = retain_dev_servers(self, "zcode", previous, artifacts, remove)
@@ -934,6 +937,7 @@ class ZCode:
                         verified[row["verification"]] += 1
         retirement = {} if keep_dev_servers else retirement_report(previous, remove, "zcode")
         return changes, {**retirement, "dispatch_sha256": dispatch_sha256, "planned_delivery": planned,
+                         **native_bundle.report(metrics),
                          "planned_verification": verified,
                          "unsupported_full_contracts": ({
                              **limitations,
@@ -962,6 +966,13 @@ class ZCode:
             selected[path] = files.get(path, {})
             if selected[path].get("component") != "hook transport native" or selected[path].get("sha256") != old:
                 raise Conflict("Invalid recorded native executable ownership.")
+        if native_bundle.BUNDLE in receipt:
+            parts = native_bundle.retained_parts(receipt)
+            for group, path in native_bundle.parser_paths(self.hooks, parts):
+                record = files.get(str(path), {})
+                if record.get("component") != native_bundle.PARSER or record.get("sha256") != parts[group]:
+                    raise Conflict("Invalid recorded parser ownership.")
+                selected[str(path)] = record
         for path, (_, _, component, _) in artifacts.items():
             record = files.get(str(path), {})
             if path == self.hooks / "detectors/function_metrics.py" and str(path) not in files:
@@ -979,10 +990,7 @@ class ZCode:
         for path in selected.keys() - records.keys():
             del files[path]
         files.update(records)
-        for pin in native_dispatch.PINS.values():
-            receipt.pop(pin, None)
-        receipt.update(metrics)
-        return changes, checksum
+        return changes, checksum, metrics
 
     def _dispatch_config(self, receipt, checksum):
         config_snapshot = observed(self.config)
@@ -1021,12 +1029,16 @@ class ZCode:
                 or target.get("product") != "zcode" or target.get("surface") != "desktop"
                 or target.get("config_home") != str(self.zcode) or target.get("mainframe_root") != str(self.root)):
             raise Conflict("Scoped hook delivery requires an existing same-source Desktop installation.")
-        changes, checksum = self._dispatch_files(receipt, dispatch_build, python_hooks)
+        changes, checksum, metrics = self._dispatch_files(receipt, dispatch_build, python_hooks)
         changes.append(self._dispatch_config(receipt, checksum))
         if checksum:
             receipt["dispatch_sha256"] = checksum
         else:
             receipt.pop("dispatch_sha256", None)
+        for pin in (native_bundle.BUNDLE, *native_dispatch.PINS.values()):
+            if pin not in metrics:
+                receipt.pop(pin, None)
+        receipt.update(metrics)
         handoff = ("Reload ZCode and preserve disabled callbacks. In the primary session, check Bash and TODO "
                    "guards, Write/Edit attribution and Fallow advice, failed edits, Stop blocking and repair, "
                    "and the commit checkpoint.")
@@ -1041,6 +1053,7 @@ class ZCode:
         changes.append(json_change(self.receipt_path, snapshot, receipt, "ownership receipt"))
         changes = [change for change in changes if change.needed]
         return changes, {"runtime_version": self.version, "target": str(self.zcode), "dispatch_sha256": checksum,
+                         **native_bundle.report(metrics),
                          "delivery_mode": "existing Desktop hook files and Bash/TODO registrations only",
                          "changes": [change.summary() for change in changes], "native_acceptance": handoff}
 

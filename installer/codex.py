@@ -821,6 +821,8 @@ class Codex:
             if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
                     self.surface != "desktop" or self.version not in EXTENDED_DESKTOP_RUNTIMES):
                 raise Conflict("Local acceleration requires a fully mapped Codex Desktop runtime.")
+            if self.surface == "desktop" and self.version in CONTENT_UPDATE_RUNTIMES:
+                native_dispatch.preserve_bounded_transport(self, previous, artifacts)
             dispatch_sha256, metrics = native_dispatch.prepare(
                 self, "codex", previous, artifacts, dispatch_build, python_hooks)
             if dispatch_sha256 or python_hooks:
@@ -956,6 +958,8 @@ class Codex:
                 if dispatch_sha256:
                     receipt["dispatch_sha256"] = report["dispatch_sha256"] = dispatch_sha256
                     receipt.update(metrics)
+                    if native_dispatch.BUNDLE in metrics:
+                        report[native_dispatch.BUNDLE] = metrics[native_dispatch.BUNDLE]
                 else:
                     receipt["native_selection_version"] = native_pin[0]
                 old_group, _ = self._recorded_selection(previous)

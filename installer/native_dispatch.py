@@ -5,11 +5,26 @@ import re
 import subprocess
 import tempfile
 
-from .function_metrics import PINS
+from . import native_bundle
+from .function_metrics import BUNDLE, GROUPS, PINS
 from .core import Conflict, digest, observed, regular_bytes
 
 
-def _probe_metrics(probe, checksum):
+def preserve_bounded_transport(adapter, previous, artifacts):
+    """Content-only runtimes cannot activate or replace the optional parser transport."""
+    path = adapter.hooks / "detectors/function_metrics.py"
+    record = previous.get("files", {}).get(str(path))
+    if not record or not record.get("owned") or record.get("retain"):
+        return
+    _, mode, component, retain = artifacts[path]
+    data, actual_mode = observed(path)
+    if (record.get("component") != component or data is None or digest(data) != record.get("sha256")
+            or actual_mode != mode or record.get("mode") != mode):
+        raise Conflict("Preserve the missing or edited function metrics transport.")
+    artifacts[path] = (data, mode, component, retain)
+
+
+def _probe_metrics(probe, checksum, languages=PINS):
     samples = {
         "go": (b"package p\nfunc F() {}\n", "F", 2),
         "rust": (b"async fn F() {}\n", "F", 1),
@@ -22,7 +37,7 @@ def _probe_metrics(probe, checksum):
     }
     pins = {}
     # Keep receipt bytes stable when the next plan retains this build.
-    for language, pin in PINS.items():
+    for language in languages:
         source, name, line = samples[language]
         try:
             result = subprocess.run([probe, "functions-v1", language], input=source,
@@ -30,7 +45,7 @@ def _probe_metrics(probe, checksum):
         except (OSError, subprocess.TimeoutExpired):
             continue
         if (result.returncode, result.stdout, result.stderr) == (0, f'[["{name}",{line},1]]'.encode(), b""):
-            pins[pin] = checksum
+            pins[PINS[language]] = checksum
     return pins
 
 
@@ -39,12 +54,18 @@ def prepare(adapter, product, previous, artifacts, build, python_hooks):
     prior = previous.get("dispatch_sha256")
     if python_hooks or (build is None and prior is None):
         return None, {}
-    if build is not None:
+    payloads = parts = None
+    if isinstance(build, native_bundle.Bundle):
+        payloads, parts = build.verified()
+        checksum = parts["dispatch"]
+    elif build is not None:
         source, checksum = build
         if not source.is_absolute() or not os.access(source, os.X_OK):
             raise Conflict("Supply the absolute path to an executable native hook build.")
     else:
         checksum = prior
+        if BUNDLE in previous:
+            parts = native_bundle.retained_parts(previous)
         metrics = {pin: checksum for pin in PINS.values() if previous.get(pin) == checksum}
     if not isinstance(checksum, str) or not re.fullmatch("[0-9a-f]{64}", checksum):
         raise Conflict("Expected a complete native hook SHA-256.")
@@ -54,11 +75,13 @@ def prepare(adapter, product, previous, artifacts, build, python_hooks):
     if data is not None and (not record.get("owned") or record.get("sha256") != checksum
                              or digest(data) != checksum or mode != record.get("mode")):
         raise Conflict("Preserve the unowned or edited native hook executable.")
+    if parts:
+        metrics = native_bundle.prepare_parsers(adapter.hooks, previous, artifacts, parts, payloads)
     if build is None:
         if data is None or mode != 0o700 or record.get("component") != "hook transport native":
             raise Conflict("Restore the verified native hook build or select --python-hooks.")
     else:
-        data = regular_bytes(source)
+        data = payloads["dispatch"] if payloads else regular_bytes(source)
         if not data or digest(data) != checksum:
             raise Conflict("The selected build does not match --native-hooks-sha256.")
         # Verify the exact bytes that will be installed against planned support files.
@@ -76,7 +99,15 @@ def prepare(adapter, product, previous, artifacts, build, python_hooks):
                                     capture_output=True, timeout=5)
             if (result.returncode, result.stdout, result.stderr) != (0, b"dispatch-v1\n", b""):
                 raise Conflict("Rebuild mainframe-hooks against the current bridge and detectors.")
-            metrics = _probe_metrics(probe, checksum)
+            if payloads:
+                for group, languages in GROUPS.items():
+                    parser = root / group
+                    parser.write_bytes(payloads[group])
+                    parser.chmod(0o700)
+                    if len(_probe_metrics(parser, parts[group], languages)) != len(languages):
+                        raise Conflict(f"Rebuild the native {group} parser against the current dialects.")
+            else:
+                metrics = _probe_metrics(probe, checksum)
     if not os.access("/usr/bin/openssl", os.X_OK):
         raise Conflict("Native callback verification requires /usr/bin/openssl.")
     artifacts[path] = (data, 0o700, "hook transport native", False)

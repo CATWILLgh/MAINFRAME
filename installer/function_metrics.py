@@ -19,7 +19,31 @@ PINS = {
 }
 
 
-def resolve(languages: set[str]) -> dict[str, Path]:
+# This order and the fixed basenames define the local bundle digest.
+GROUPS = {"systems": ("go", "rust", "php", "java"), "web": ("js", "ts", "tsx"), "kotlin": ("kotlin",)}
+BUNDLE = "native_bundle_sha256"
+PARSER = "hook transport parser"
+
+
+def bundle_digest(parts):
+    rows = (f"{parts[name]}  mainframe-{name}\n" for name in ("dispatch", *GROUPS))
+    return hashlib.sha256("".join(rows).encode()).hexdigest()
+
+
+def bundle_parts(data):
+    parts = {"dispatch": data.get("dispatch_sha256")}
+    for group, languages in GROUPS.items():
+        first = data.get(PINS[languages[0]])
+        if any(data.get(PINS[lang]) != first for lang in languages):
+            raise ValueError("inconsistent parser pins")
+        parts[group] = first
+    if (any(not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{64}", sha) for sha in parts.values())
+            or bundle_digest(parts) != data[BUNDLE]):
+        raise ValueError("invalid native bundle")
+    return parts
+
+
+def resolve(languages: set[str]) -> dict[str, Path | None]:
     """Only the adapter's private installation can select a local build."""
     root = Path(__file__).resolve().parents[1]
     receipt = root.parent / "installation.json"
@@ -30,6 +54,22 @@ def resolve(languages: set[str]) -> dict[str, Path]:
             or info.st_mode & 0o022 or info.st_size > 4_000_000):
         return {}
     data = json.loads(receipt.read_bytes())
+    if BUNDLE in data:
+        parts = bundle_parts(data)
+        result = {}
+        for group, members in GROUPS.items():
+            requested = languages.intersection(members)
+            if not requested:
+                continue
+            sha = parts[group]
+            binary = root / f"mainframe-{group}-{sha}"
+            try:
+                _verify(data, binary, sha, PARSER)
+            except (KeyError, OSError, ValueError):
+                binary = None  # Report this group through the existing per-path advisory.
+            result.update(dict.fromkeys(requested, binary))
+        return result
+
     checksum = data.get("dispatch_sha256")
     enabled = {lang for lang in languages if checksum and data.get(PINS[lang]) == checksum}
     if not enabled:
@@ -37,20 +77,28 @@ def resolve(languages: set[str]) -> dict[str, Path]:
     if not re.fullmatch("[0-9a-f]{64}", checksum):
         raise ValueError("invalid function analyzer pin")
     binary = root / ("mainframe-hooks-" + checksum)
-    record = data["files"][str(binary)]
-    info = binary.lstat()
-    if (not record.get("owned") or record.get("component") != "hook transport native"
-            or record.get("sha256") != checksum or record.get("mode") != 0o700
-            or info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode)
-            or stat.S_IMODE(info.st_mode) != 0o700 or info.st_size > 64 * 1024 * 1024):
+    _verify(data, binary, checksum, "hook transport native")
+    return dict.fromkeys(enabled, binary)
+
+
+def verified_metadata(record, info, checksum, component):
+    return (isinstance(record, dict) and record.get("owned") is True and not record.get("retain")
+            and record.get("component") == component and record.get("sha256") == checksum
+            and record.get("mode") == 0o700 and info.st_uid == os.getuid() and stat.S_ISREG(info.st_mode)
+            and stat.S_IMODE(info.st_mode) == 0o700 and 0 < info.st_size <= 64 * 1024 * 1024)
+
+
+def _verify(data, binary, checksum, component):
+    if not verified_metadata(data["files"][str(binary)], binary.lstat(), checksum, component):
         raise ValueError("unverified function analyzer")
     with binary.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != checksum:
             raise ValueError("function analyzer changed")
-    return {lang: binary for lang in enabled}
 
 
-def spans(binary: Path, language: str, text: str, *, run) -> list | None:
+def spans(binary: Path | None, language: str, text: str, *, run) -> list | None:
+    if binary is None:
+        raise ValueError("unverified function analyzer")
     source = text.encode("utf-8")
     if len(source) > MAX_SOURCE or "\ufffd" in text:
         return None

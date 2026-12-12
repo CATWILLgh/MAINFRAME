@@ -22,6 +22,7 @@ if os.name != "posix":
 from installer.codex import (Codex, HOOK_NAMES, CONTENT_UPDATE_RUNTIMES,
                              EXTENDED_DESKTOP_RUNTIMES, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
                              desktop_version, native_version, mapping_supported, runtime_tools)
+from installer.native_bundle import Bundle
 from installer.dev_servers import NAME as DEV_SERVERS, controlled_hooks
 from installer.core import Conflict, installation_lock, restore, transact
 from installer.runtime import OPENSPEC_TOOLS, ensure as ensure_runtime, status as runtime_status, tools_for_hook
@@ -70,8 +71,10 @@ def main(argv=None):
     parser.add_argument("--executable", help="Codex executable for version and optional native discovery; never upgraded automatically")
     parser.add_argument("--native", action="store_true", help="Include read-only app-server discovery in verify; no model turns")
     parser.add_argument("--details", action="store_true", help="Include every changed path; default output groups files by component")
-    parser.add_argument("--native-hooks-binary", type=Path, help="Trusted local mainframe-hooks build for Desktop callbacks")
-    parser.add_argument("--native-hooks-sha256", help="Expected SHA-256 of that local executable")
+    builds = parser.add_mutually_exclusive_group()
+    builds.add_argument("--native-hooks-bundle", type=Path, help="Absolute directory of a reviewed split Desktop build")
+    builds.add_argument("--native-hooks-binary", type=Path, help="Trusted local mainframe-hooks build for Desktop callbacks")
+    parser.add_argument("--native-hooks-sha256", help="Expected SHA-256 of the native executable or bundle")
     parser.add_argument("--python-hooks", action="store_true", help="Return accelerated Desktop callbacks to Python")
     parser.add_argument("--native-selection", action="store_true",
                         help="Allow a full Codex Desktop installation to promote its owned Python selection hook to the pinned release")
@@ -87,17 +90,20 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, help="DSH package output directory outside the checkout; must not exist")
     args = parser.parse_args(argv)
     args.dispatch = {}
-    if args.native_hooks_binary is not None or args.native_hooks_sha256 is not None or args.python_hooks:
+    selected = args.native_hooks_binary or args.native_hooks_bundle
+    if selected is not None or args.native_hooks_sha256 is not None or args.python_hooks:
         if (args.surface != "desktop" or args.product == "dsh" or args.action not in ("plan", "apply", "verify")
                 or args.hook or args.skill is not None or args.todo or args.dev_servers or args.native_selection
                 or args.rebind_credential_index or args.adopt_existing):
             parser.error("Native hooks require a separate Codex or ZCode Desktop plan/apply/verify")
         if args.python_hooks:
-            if args.native_hooks_binary is not None or args.native_hooks_sha256 is not None:
+            if selected is not None or args.native_hooks_sha256 is not None:
                 parser.error("--python-hooks conflicts with a native hook build")
             args.dispatch = {"python_hooks": True}
-        elif args.native_hooks_binary is None or not args.native_hooks_sha256:
-            parser.error("Supply both --native-hooks-binary and --native-hooks-sha256")
+        elif selected is None or not args.native_hooks_sha256:
+            parser.error("Supply a native build and --native-hooks-sha256")
+        elif args.native_hooks_bundle:
+            args.dispatch = {"dispatch_build": Bundle(selected, args.native_hooks_sha256)}
         else:
             args.dispatch = {"dispatch_build": (args.native_hooks_binary, args.native_hooks_sha256)}
     if args.rebind_credential_index and (

@@ -12,7 +12,7 @@ binary is released. Runtime execution uses local files only.
 ## Build and verify
 
 The [release workflow](../../.github/workflows/native-hooks-release.yml)
-builds one binary on each corresponding architecture. Linux builds use musl.
+packages one combined binary per architecture. Linux builds use musl.
 Each runner checks selection and dispatch parity with Python and exercises
 registered callbacks for both products in disposable profiles.
 Local development can exercise the same behavior on its host:
@@ -23,9 +23,11 @@ cargo test --locked
 cargo build --locked --release
 python3 -B tests/parity.py target/release/mainframe-hooks
 python3 -B tests/dispatch.py target/release/mainframe-hooks
+python3 -B tests/dispatch.py target/release/mainframe-dispatch
 python3 -B tests/dev_servers.py target/release/mainframe-hooks
 MAINFRAME_TEST_NATIVE_BINARY="$PWD/target/release/mainframe-hooks" \
-  PYTHONPATH=../../tests:../.. python3 -B -m unittest test_native_dispatch \
+  MAINFRAME_TEST_NATIVE_BUNDLE="$PWD/target/release" \
+  PYTHONPATH=../../tests:../.. python3 -B -m unittest test_native_dispatch test_native_bundle \
   test_codex_current.CurrentCodexDeliveryTests.test_pinned_native_selection_through_installer
 ```
 
@@ -37,25 +39,39 @@ creating a GitHub Release. Normal pull requests run the host parity check in CI.
 ## Local Desktop acceleration
 
 Opt in with a reviewed local build. The default installation needs no Rust
-toolchain. From the repository root, run the plan for the selected Desktop.
+toolchain. For frequent callbacks prefer the split build. From the repository
+root, run the plan for the selected Desktop.
 
 ```sh
 (cd native/mainframe-hooks && cargo build --locked --release)
-binary="$PWD/native/mainframe-hooks/target/release/mainframe-hooks"
-checksum=$(shasum -a 256 "$binary" | cut -d ' ' -f 1)
+bundle="$PWD/native/mainframe-hooks/target/release"
+checksum=$(python3 -B -m installer.native_bundle "$bundle")
 python3 -B install.py codex plan --surface desktop \
-  --native-hooks-binary "$binary" --native-hooks-sha256 "$checksum"
+  --native-hooks-bundle "$bundle" --native-hooks-sha256 "$checksum"
 python3 -B install.py zcode plan --surface desktop \
-  --native-hooks-binary "$binary" --native-hooks-sha256 "$checksum"
+  --native-hooks-bundle "$bundle" --native-hooks-sha256 "$checksum"
 ```
 
-The checksum binds the chosen bytes. Establish trust in the build first.
+The [bundle checksum](../../installer/native_bundle.py) binds four executables
+in order. `mainframe-dispatch` runs callbacks, `mainframe-systems` handles
+Go, Rust, PHP and Java, `mainframe-web` handles JS/TS and `mainframe-kotlin`
+handles Kotlin. The installer checks the set before executing any member.
+All eight dialect probes must pass. Check `native_bundle_sha256` for the
+set and `dispatch_sha256` for the registered command. Parser-only updates
+keep the same command when the dispatcher bytes are unchanged.
+
+For the combined build, use `--native-hooks-binary "$bundle/mainframe-hooks"`
+instead of the bundle option and pass that executable's own SHA-256.
+Existing single-file installations stay single-file until explicitly switched.
+The installer never infers a bundle from neighboring executables.
+
+Establish trust in the build before computing its checksum.
 Even `plan` and `verify` run the supplied executable's `--check-dispatch` in
 a temporary layout with planned Python sources. They also probe `functions-v1`
 using synthetic Go, JS, TS, TSX, Rust, mixed PHP/HTML, Java and Kotlin inputs.
 The JVM probes check `X.f(int)` and `String::f(Int)`. They download nothing.
 [Each dialect](../../installer/function_metrics.py) requires its own successful
-probe bound to the dispatch digest. Retained builds keep only previously
+probe bound to the executable that parses it. Retained builds keep only previously
 verified dialects. Dispatch-only builds keep file advice. Rollback removes the pins.
 Review the plan scope before an authorized `apply`. Repeat with `verify`
 using the same options. For rollback, replace both build options with
@@ -69,7 +85,7 @@ The [dev-server advisory](#dev-server-advisory) remains independently configured
 - On [ZCode 4.2.0.11320](native/zcode-evidence.md#desktop-42011320-hook-transport)
   the options select a scoped update of an existing same-source Desktop
   installation. It requires owned hook files and the existing composite Bash
-  and TODO registrations. It updates the bridge, detectors, local binary,
+  and TODO registrations. It updates the bridge, detectors, selected executables,
   those two callbacks and their bookkeeping. It leaves the credential index
   alone. Since all detectors are updated, apply can provision shared
   [runtime dependencies](components/hooks.md#runtime-support), even on rollback.
@@ -102,8 +118,12 @@ installation receipt, ownership, mode and SHA-256 before invoking the optional
 [PHP](https://github.com/tree-sitter/tree-sitter-php),
 [Java](https://github.com/tree-sitter/tree-sitter-java) and
 [Kotlin](https://github.com/joowani/tree-sitter-kotlin) grammars
-compile into the binary. No parser install, project build or SDK is needed
+compile into the selected executables. No parser install, project build or SDK is needed
 for spans. Syntax checks still use `gofmt`, Oxlint and `rustfmt`.
+Within one phase, hash each requested parser once. Do not cache verification
+across callbacks. A missing or edited parser leaves other verified groups
+available. Content-only Desktop mappings preserve the existing receipted
+transport and cannot opt into acceleration.
 
 Run after existing edit checks, within their deadline. On mixed patches
 process Go, JS/TS, Rust and PHP in that order, then Java and Kotlin at
@@ -118,7 +138,7 @@ async Rust method, a PHP trait method, a `.phtml` function, a Java overload,
 a Kotlin `suspend` extension and a `.kts` function each produce
 one post-edit review at 100 → 101 lines and no completion block.
 
-Measure local launch cost with `python3 -B native/mainframe-hooks/tests/benchmark.py "$binary"`.
+Measure local launch cost with `python3 -B native/mainframe-hooks/tests/benchmark.py "$bundle/mainframe-dispatch"`.
 The fixture interleaves two Python controls with the accelerated registration
 and checks output equality. Include the extra launch on fallback when
 evaluating a workload.

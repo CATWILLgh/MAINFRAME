@@ -263,3 +263,58 @@ and 48.4–50.2 ms at 800 (p90 up to 53.8 ms). Kotlin took 48.9–51.4 and
 controls, silent shell callbacks cost 6.5–8.7 ms more at the median and
 100-line Go, TSX, Rust and PHP pairs cost 11.2–16.7 ms more. Compare
 within this run only. Existing languages also pay for the larger build.
+
+## Separate callback and parser executables
+
+The [local bundle](../../docs/installation/native-hook-releases.md#local-desktop-acceleration)
+uses [Cargo binary targets](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#binaries)
+sharing a library. Each parser entrypoint references only its group's grammars.
+A [normal build](https://doc.rust-lang.org/cargo/commands/cargo-build.html#target-selection)
+also produces the combined CLI for compatibility. The installer copies only
+the selected layout. Group related grammars to limit duplicated runtime
+bytes and keep the large Kotlin table independent. Adding a grammar affects
+the cost of its group. Recheck mixed edits when changing the groups.
+
+Run the [comparison](../../native/mainframe-hooks/tests/benchmark_bundle.py)
+with a trusted combined baseline and a release directory on the same host.
+It interleaves disposable installations under the current adapters. Each
+transport pair resolves the requested dialects twice, including fresh SHA-256
+checks and CLI startup. Require the exact row for each language. Mixed pairs
+include one file each for Go, TSX and Kotlin per phase. Edit cycles use the
+registered pre-edit command, a write and the post-edit command. Require one
+100 → 101 review and no unavailable or permission response. Use gofmt on PATH.
+
+```sh
+python3 -B native/mainframe-hooks/tests/benchmark_bundle.py \
+  /absolute/path/to/previous/mainframe-hooks native/mainframe-hooks/target/release
+```
+
+On macOS ARM64 with Rust 1.99 the combined baseline at `fc52ce0` occupied
+13,940,352 bytes. The split installation occupied 15,585,808 bytes across
+dispatch (987,888), systems (3,453,376), web (3,886,608) and Kotlin
+(7,257,936). These are executable bytes, excluding build outputs and shared
+Python support. Two warmups preceded 20 shell or transport samples and nine
+edit cycles per cell. Values are median / p90 milliseconds, rounded.
+
+| Workload | Codex single | Codex split | ZCode single | ZCode split |
+| --- | ---: | ---: | ---: | ---: |
+| Silent shell | 13.2 / 13.8 | 7.9 / 8.4 | 13.7 / 14.5 | 8.4 / 8.9 |
+| Go 100 | 17.2 / 18.0 | 8.8 / 9.3 | 17.9 / 18.6 | 9.2 / 10.9 |
+| TSX 100 | 16.7 / 17.2 | 8.9 / 9.2 | 17.8 / 18.5 | 9.6 / 10.1 |
+| Kotlin 100 | 17.4 / 18.5 | 11.9 / 12.5 | 18.9 / 19.1 | 13.1 / 13.9 |
+| Mixed 100 | 28.8 / 32.2 | 28.9 / 34.4 | 30.2 / 30.9 | 30.1 / 30.6 |
+| Mixed 800 | 36.6 / 37.5 | 36.0 / 37.2 | 38.9 / 43.0 | 38.7 / 44.9 |
+| Go edit | 187.3 / 193.2 | 177.9 / 182.0 | 186.3 / 189.3 | 178.1 / 181.0 |
+| Kotlin edit | 178.6 / 181.5 | 173.1 / 175.2 | 180.9 / 192.3 | 176.5 / 180.6 |
+
+To isolate the cost, alternate 30 warmed runs per build. A single
+`/usr/bin/openssl dgst -sha256 -r` with the dispatcher on stdin fell from
+7.87 to 2.56 ms median. [Python file hashing](https://docs.python.org/3/library/hashlib.html#file-hashing)
+of the Go parser fell from 4.92 to 1.25 ms. A direct 100-line Go CLI parse
+including startup changed from 2.29 to 2.12 ms. Most of the gain comes
+from hashing fewer bytes with the same checks.
+
+All cases completed. Mixed medians were within 0.6 ms and some tails
+increased. Expect less benefit when every group is needed, or when ZCode
+routes Bash directly to Python for an active session database. These are
+local fixture measurements. Compare within one run.
