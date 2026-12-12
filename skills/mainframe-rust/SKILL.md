@@ -23,6 +23,11 @@ Check the crate manifest, inherited workspace settings, `rust-toolchain.toml`
 when present and relevant CI command. Preserve edition, minimum supported Rust
 version, feature defaults, platforms, dependencies and API compatibility.
 
+When a responsibility moves into a child module, preserve public paths and
+`cfg` gates. Use the narrowest visibility callers need, often `pub(super)`.
+Choose helper boundaries that preserve borrows and drop order. Avoid cloning
+or extending lock lifetimes just to shorten a function.
+
 For competing database operations check [transactions](../mainframe-testing/references/transactions.md).
 For shared or dependent API work check [provider queues](../mainframe-testing/references/provider-queues.md).
 Use the shared [migration method](../mainframe-testing/references/migrations.md)

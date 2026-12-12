@@ -247,7 +247,7 @@ for [structure advice](hooks/README.md#adapt-mainframe-code-quality). Local and
 CI discovery cover first crossings, net growth, revision gaps, bounded state
 and one advisory through both post-edit transports. Size alone never blocks.
 The [native checks](docs/installation/native-hook-releases.md#build-and-verify)
-cover Go, JS/JSX and TS/TSX spans, invalid snapshots and Desktop callbacks with
+cover Go, JS/JSX, TS/TSX and Rust spans, invalid snapshots and Desktop callbacks with
 the actual binary. Check the 100 → 101 crossing, cumulative growth,
 unverified-binary fallback and rollback in `test_native_dispatch` using
 `MAINFRAME_TEST_NATIVE_BINARY`. Without it only the installer stub runs.

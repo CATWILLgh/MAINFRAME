@@ -1033,10 +1033,10 @@ FILE_LENGTH_THRESHOLD = 400
 NATIVE_FUNCTIONS = None  # Optional transport factory supplied by the adapter.
 _NATIVE_DIALECT = {
     **dict.fromkeys(_NODE_EXTENSIONS - _TS_EXTENSIONS, "js"),
-    **dict.fromkeys(_TS_EXTENSIONS, "ts"), ".tsx": "tsx", ".go": "go",
+    **dict.fromkeys(_TS_EXTENSIONS, "ts"), ".tsx": "tsx", ".go": "go", ".rs": "rust",
 }
 _FUNCTION_KIND = {"js": "JavaScript function", "ts": "TypeScript function",
-                  "tsx": "TypeScript function", "go": "Go function"}
+                  "tsx": "TypeScript function", "go": "Go function", "rust": "Rust function"}
 FUNCTION_LIMITS = {"Python function": 60, **dict.fromkeys(_FUNCTION_KIND.values(), 100)}
 FILE_GROWTH_STEP = 200
 FUNCTION_GROWTH_STEP = 40
@@ -1320,8 +1320,9 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
         return
     token = _SCAN_DEADLINE.set(limit)
     try:
-        # JS/TS work must not consume the existing Go pass's remaining budget.
-        for path, lang in sorted(candidates.items(), key=lambda item: item[1] != "go"):
+        # Preserve the existing Go and JS/TS order within the shared budget.
+        priority = {"go": 0, "rust": 2}
+        for path, lang in sorted(candidates.items(), key=lambda item: priority.get(item[1], 1)):
             try:
                 if lang not in binaries:
                     continue

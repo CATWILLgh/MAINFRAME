@@ -26,6 +26,9 @@ def run(cmd, data, **options):
 
 
 class NativeDispatchTests(unittest.TestCase):
+    metric_pins = ("function_metrics_sha256", "js_function_metrics_sha256", "ts_function_metrics_sha256",
+                   "tsx_function_metrics_sha256", "rust_function_metrics_sha256")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -71,8 +74,7 @@ class NativeDispatchTests(unittest.TestCase):
                 self.assertEqual(adapter.plan()[1]["changes"], [])
                 receipt = adapter.receipt()
                 self.assertEqual(receipt["dispatch_sha256"], self.checksum)
-                for pin in ("function_metrics_sha256", "js_function_metrics_sha256",
-                            "ts_function_metrics_sha256", "tsx_function_metrics_sha256"):
+                for pin in self.metric_pins:
                     self.assertEqual(receipt.get(pin), self.checksum if BINARY else None)
                 binary = adapter.hooks / ("mainframe-hooks-" + self.checksum)
                 self.assertEqual(binary.read_bytes(), self.binary.read_bytes())
@@ -183,6 +185,15 @@ class NativeDispatchTests(unittest.TestCase):
 
     @unittest.skipUnless(BINARY, "requires the compiled hook CLI")
     def test_react_growth_in_registered_edit_callbacks(self):
+        self.check_growth("View.tsx", b"Panel", "export const Panel = React.memo((p: Props) => {",
+                          "    return <div/>;", "});")
+
+    @unittest.skipUnless(BINARY, "requires the compiled hook CLI")
+    def test_rust_growth_in_registered_edit_callbacks(self):
+        self.check_growth("lib.rs", b"Store::refresh", "impl Store {\n    pub async fn refresh(&self) {",
+                          "    finish();", "    }\n}")
+
+    def check_growth(self, filename, binding, header, anchor, footer):
         for product in ("codex", "zcode"):
             with self.subTest(product=product):
                 adapter = self.adapter(product)
@@ -190,19 +201,18 @@ class NativeDispatchTests(unittest.TestCase):
                 command = self.quality_commands(adapter, product)
                 workspace = self.home / product
                 workspace.mkdir()
-                path = workspace / "View.tsx"
+                path = workspace / filename
 
                 def body(size):
-                    return ("export const Panel = React.memo((p: Props) => {\n"
-                            + "    paint();\n" * (size - 3) + "    return <div/>;\n});\n")
+                    return header + "\n" + "    paint();\n" * (size - 3) + f"{anchor}\n{footer}\n"
 
                 def edit(i, size):
                     before, after = path.read_text(), body(size)
-                    data = dict(session_id="tsx", tool_use_id=str(i), cwd=str(workspace))
+                    data = dict(session_id=filename, tool_use_id=str(i), cwd=str(workspace))
                     if product == "codex":
-                        patch_text = ("*** Begin Patch\n*** Update File: View.tsx\n@@\n"
-                                      + "+    paint();\n" * (size - before.count("\n"))
-                                      + "     return <div/>;\n*** End Patch\n")
+                        patch_text = (f"*** Begin Patch\n*** Update File: {filename}\n@@\n"
+                                      + "+    paint();\n" * (after.count("\n") - before.count("\n"))
+                                      + f" {anchor}\n*** End Patch\n")
                         data.update(tool_name="apply_patch", tool_input={"command": patch_text})
                     else:
                         data.update(tool_name="Write", tool_input={"file_path": str(path), "content": after})
@@ -219,16 +229,16 @@ class NativeDispatchTests(unittest.TestCase):
 
                 path.write_text(body(100))
                 first = edit(1, 101)
-                self.assertIn(b"Panel", first)
+                self.assertIn(binding, first)
                 self.assertEqual(first.count(b"100 -> 101"), 1)
                 self.assertNotIn(b"Code structure review", edit(2, 140))
                 self.assertIn(b"101 -> 141", edit(3, 141))
-                stop = dict(session_id="tsx", cwd=str(workspace), hook_event_name="Stop")
+                stop = dict(session_id=filename, cwd=str(workspace), hook_event_name="Stop")
                 self.assertFalse(run(command("Stop"), stop, cwd=workspace))
                 for state in adapter.event_state.rglob("*.json"):
-                    self.assertNotIn(b"Panel", state.read_bytes())
+                    self.assertNotIn(binding, state.read_bytes())
 
-    def test_retained_go_only_build_does_not_run_on_typescript(self):
+    def test_retained_go_only_build_skips_other_languages(self):
         adapter = self.adapter("codex")
         self.binary.write_text(
             '#!/bin/sh\ncase "$1 $2" in\n'
@@ -243,7 +253,7 @@ class NativeDispatchTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("metrics", companion)
         transport = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(transport)
-        self.assertEqual(transport.resolve({"js", "ts", "tsx"}), {})
+        self.assertEqual(transport.resolve({"js", "ts", "tsx", "rust"}), {})
         self.assertEqual(set(transport.resolve({"ts", "go"})), {"go"})
 
     def test_optional_probe_timeout_keeps_dispatch(self):
@@ -372,8 +382,7 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertEqual((adapter.hooks / "detectors" / detector.name).read_bytes(), detector.read_bytes())
         self.assertTrue(invoke("verify", *flags)["scoped_update_matches"])
         self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
-        for pin in ("function_metrics_sha256", "js_function_metrics_sha256",
-                    "ts_function_metrics_sha256", "tsx_function_metrics_sha256"):
+        for pin in self.metric_pins:
             self.assertEqual(adapter.receipt().get(pin), self.checksum if BINARY else None)
         self.assertFalse(adapter.receipt()["hook_groups"]["PreToolUse"][0]["hooks"][0]["enabled"])
         self.assertEqual(role.read_text(), "custom role")
@@ -381,8 +390,7 @@ class NativeDispatchTests(unittest.TestCase):
         self.apply(adapter)
         self.assertFalse(adapter.plan()[0])
         self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
-        for pin in ("function_metrics_sha256", "js_function_metrics_sha256",
-                    "ts_function_metrics_sha256", "tsx_function_metrics_sha256"):
+        for pin in self.metric_pins:
             self.assertEqual(adapter.receipt().get(pin), self.checksum if BINARY else None)
         role.write_text("custom role")
         adapter.index.rename(adapter.index.with_suffix(".saved"))

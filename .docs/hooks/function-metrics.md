@@ -113,3 +113,49 @@ about 1–1.5 ms extra per shell call and 3 ms per Go pair on this machine.
 | ZCode shell | 9.29 | 9.08 | 10.39 |
 | Codex Go pair | 7.21 | 7.27 | 10.20 |
 | ZCode Go pair | 7.66 | 7.63 | 10.75 |
+
+## Rust
+
+[Clippy](https://doc.rust-lang.org/clippy/lint_configuration.html#too-many-lines-threshold)
+also defaults to 100 lines for `too_many_lines`. Keep project linting separate.
+The hook compares physical spans before and after each edit, including
+inactive `cfg` branches, without building the project. Use the
+[Rust grammar](https://github.com/tree-sitter/tree-sitter-rust) with the
+[shared growth rules](../../hooks/README.md#adapt-mainframe-code-quality).
+Distinguish [inherent and trait implementations](https://doc.rust-lang.org/reference/items/implementations.html).
+Never expand [macros](https://doc.rust-lang.org/reference/macros.html).
+
+On macOS ARM64 with Rust 1.99, adding `tree-sitter-rust` 0.24.2 increased
+the release binary from 4,625,808 bytes at `731657b` to 5,772,656 bytes.
+A standalone [syn visitor](https://docs.rs/syn/latest/syn/visit/index.html)
+3.0.10 used 2,508,432 bytes including its own runtime. On an async method
+of 100 and 800 lines, warmed CLI medians were 2.11 and 3.07 ms for syn,
+2.25 and 3.40 ms for the hook (20 runs each). Reuse the bounded parser
+in the existing executable. Keep syn as an independent comparison.
+
+Compare `functions-v1 rust` with `syn::parse_file` and `Visit` on repository
+Rust files and `src/**/*.rs` in the locked registry sources. Use the first
+visibility or signature token through the block's closing brace. Compare
+qualified names after masking generic parameters, lifetimes, const values
+and macro arguments and removing formatting spaces. All 13,934 spans
+matched in 494 files before duplicate suppression. Two files exceeded
+256 KiB. Four more parsed only with syn (proc-macro2's `fallback.rs` and
+syn's `custom_punctuation.rs`, `error.rs`, `token.rs`). Skip partial trees.
+
+Interleave two copies of the previous binary and the candidate with the same
+adapter in disposable profiles. For nine warmed edits per cell, check one
+review at 100 → 101 and silence at 800 → 801. Times include registered
+pre-edit, write and post-edit callbacks with rustfmt. Values are local
+observations, not latency guarantees.
+
+| Median ms | Control A | Control B | With Rust |
+| --- | ---: | ---: | ---: |
+| Codex 100 | 187.9 | 188.2 | 200.3 |
+| Codex 800 | 195.4 | 195.3 | 209.1 |
+| ZCode 100 | 185.1 | 187.9 | 198.8 |
+| ZCode 800 | 194.7 | 195.8 | 210.5 |
+
+Across both adapters, 20 warmed transport pairs including digest checks
+took median 11.0–11.5 ms at 100 lines and 13.3–16.3 ms at 800 (p90 up to
+19.5 ms). Median increases for a silent shell callback were under 1 ms
+and for two 100-line Go or TSX scans under 1.3 ms.

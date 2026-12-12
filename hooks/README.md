@@ -422,7 +422,7 @@ named functions and methods with usable measurements on both sides.
 | --- | --- | --- |
 | `CODE_EXTENSIONS` except SQL | Cross from ≤400 to >400 lines | 200 more lines |
 | Python via AST | Cross from ≤60 to >60 lines | 40 more lines |
-| Go, JS/JSX and TS/TSX with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
+| Go, JS/JSX, TS/TSX and Rust with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
 
 For Go, count from `func` through the closing brace. Match methods by
 [receiver base type](https://go.dev/ref/spec#Method_declarations) and name,
@@ -430,6 +430,15 @@ independent of parameter names, pointer syntax and type arguments. Skip
 anonymous functions, blank names, declarations without bodies, ambiguous
 names such as repeated `init`, partial parses and reported syntax errors.
 This measures structure without resolving types or building the package.
+
+For Rust (`.rs`), count from visibility or the first function qualifier
+through the closing brace, excluding outer attributes. Include `async fn`,
+nested items and default trait bodies. Qualify by lexical scope and distinguish
+`Store::load` from `<Store as Cache>::load`. Keep concrete type names, masking
+impl parameters, lifetimes, literal values and macro inputs. Skip duplicate
+keys (including some specializations and `cfg` alternatives), declarations
+without bodies and closures. Never expand macros, resolve types or select
+features. A failed parse leaves file review intact.
 
 For JS/JSX (`.js`, `.jsx`, `.mjs`, `.cjs`) and TypeScript (`.ts`, `.mts`,
 `.cts`, `.tsx`), count the callable from its syntax start through its body,

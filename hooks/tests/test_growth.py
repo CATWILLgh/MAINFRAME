@@ -64,18 +64,18 @@ class GrowthTests(unittest.TestCase):
                                      QUALITY.QualityResult())
                 self.assertEqual([call.args[1] for call in transport.spans.call_args_list], [dialect] * 2)
 
-    def test_existing_go_review_gets_first_use_of_the_shared_budget(self):
-        files = [self.project / name for name in ("View.tsx", "worker.go", "helper.js")]
+    def test_existing_reviews_get_first_use_of_the_shared_budget(self):
+        files = [self.project / name for name in ("lib.rs", "View.tsx", "worker.go", "helper.js")]
         for path in files:
             path.write_text("")
         transport = Mock(MAX_SOURCE=256 * 1024)
-        transport.resolve.return_value = dict.fromkeys(("go", "tsx", "js"), Path("verified"))
+        transport.resolve.return_value = dict.fromkeys(("go", "tsx", "js", "rust"), Path("verified"))
         transport.spans.return_value = []
         with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
                 patch.object(QUALITY, "_node_findings", return_value=[]), \
                 patch.object(QUALITY, "_sdk_syntax_findings", return_value=[]):
             QUALITY._read_edit_scans(files, self.project, QUALITY.time.monotonic() + 5)
-        self.assertEqual([call.args[1] for call in transport.spans.call_args_list], ["go", "tsx", "js"])
+        self.assertEqual([call.args[1] for call in transport.spans.call_args_list], ["go", "tsx", "js", "rust"])
 
     def test_incomplete_transport_does_not_drop_core_scans(self):
         path = self.project / "service.go"
