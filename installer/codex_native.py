@@ -160,5 +160,7 @@ def summarize(adapter, source, skill_result, hook_result, cwd):
             "discovered": valid, "trusted": valid and all(h.get("trustStatus") == "trusted" for h in found),
             "disabled": (adapter.hooks / (".disabled-" + name)).exists(),
         }
-    result["diagnostic_errors"] = sum(len(group.get("errors", [])) for group in skill_result["data"] + hook_result["data"])
+    groups = skill_result["data"] + hook_result["data"]
+    for field in ("errors", "warnings"):
+        result["diagnostic_" + field] = sum(len(group.get(field, [])) for group in groups)
     return result

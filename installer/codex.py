@@ -23,7 +23,7 @@ from .dev_servers import (NAME as DEV_SERVERS, controlled_hooks, dev_servers_han
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, reconcile_files, regular_bytes, retire_recorded_legacy_file)
 from .shared import (BEGIN, END, DSH_PLUGINS, _instruction, inventory, plan_skill_delivery,
-                     render_skill_artifacts, unsupported_dsh_plugins)
+                     MAPPED_ROLES, READ_ONLY_ROLES, required_method, render_skill_artifacts, unsupported_dsh_plugins)
 from .state import component_keys, reconcile_state, set_component
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, download_hook_release, hook_release_pin, runtime_bin
 
@@ -44,8 +44,8 @@ HOOK_RENAMES = {
     "rg-short-replace": "mainframe-rg-short-replace",
     "code-quality": "mainframe-code-quality",
 }
-READ_ONLY_ROLES = {"mainframe-researcher", "mainframe-test-auditor", "mainframe-consequential-reviewer"}
 READ_ONLY_ROLE_ACTION = "Verify parent permission overrides preserve the read-only role boundary."
+DISABLED_HOOK_ACTION = "Enable the hook only on request, then verify its callback."
 READ_ONLY_ROLE_LIMIT = "The role profile and method are delivered. The native child inherits parent permissions; its role file cannot enforce read-only access."
 KNOWN_RUNTIME = "0.153.4"
 # Exact Desktop mapping revalidated against the tagged native schemas/sources.
@@ -108,13 +108,7 @@ def _validate_mapping(source: dict) -> None:
         raise Conflict("The Codex adapter has no mapping for the new plugins inventory.")
     if set(components["hooks"]) != set(HOOK_NAMES) | set(LIMITATIONS) | {"mainframe-dev-servers"}:
         raise Conflict("A new hook requires a tested Codex event mapping.")
-    expected_agents = READ_ONLY_ROLES | {
-        "mainframe-typescript-backend-engineer",
-        "mainframe-python-backend-engineer",
-        "mainframe-go-backend-engineer",
-        "mainframe-react-frontend-engineer",
-    }
-    if set(components["agents"]) != expected_agents:
+    if set(components["agents"]) != MAPPED_ROLES:
         raise Conflict("A new role requires a Codex permission mapping.")
 
 
@@ -476,9 +470,7 @@ class Codex:
         for name, entry in source["components"]["agents"].items():
             text = (self.root / entry["source"]).read_text()
             description = re.search(r"^Description: (.+)$", text, re.M).group(1)
-            method = re.search(r"^Required method: \[([^]]+)\]", text, re.M).group(1)
-            if method not in source["components"]["skills"]:
-                raise Conflict(f"Unknown method for {name}: {method}")
+            method = required_method(text, name, source["components"]["skills"])
             text = re.sub(r"^(?:Identifier|Description): .+\n\n", "", text, flags=re.M)
             text = re.sub(r"^Required method: .+$", lambda _: f"Required method: [{method}](<{self.skills / method / 'SKILL.md'}>)", text, flags=re.M)
             result = "name = " + json.dumps(name) + "\ndescription = " + json.dumps(description)
@@ -1033,6 +1025,11 @@ class Codex:
                 delivered=delivered, unsupported=unsupported, pending=pending,
                 next_actions=next_actions,
             )
+            for name in HOOK_NAMES:
+                key = ("hooks", name)
+                if key in delivered and (self.hooks / (".disabled-" + name)).exists():
+                    set_component(state, key, delivery="installed", verification="pending",
+                                  next_action=DISABLED_HOOK_ACTION)
             if keep_dev_servers:
                 marker = self.hooks / (".disabled-" + DEV_SERVERS)
                 disabled = regular_bytes(marker) is not None
@@ -1258,7 +1255,7 @@ class Codex:
                     set_component(
                         state, ("hooks", hook), delivery="installed", verification="pending",
                         next_action=(
-                            "Enable the hook before verifying its callback."
+                            DISABLED_HOOK_ACTION
                             if not enabled else "Verify the enabled hook on the current surface."
                         ),
                     )

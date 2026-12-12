@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const nodePath = require('node:path').posix;
 const vm = require('node:vm');
 
-module.exports = async function verifyZCode42Discovery({ source, region, fn, includes }) {
+module.exports = async function verifyZCode42Discovery({ source, region, fn, includes, payload }) {
   const home = '/fixture/home';
   const project = '/fixture/project';
   const cwd = `${project}/nested`;
@@ -147,6 +147,42 @@ module.exports = async function verifyZCode42Discovery({ source, region, fn, inc
   run('commandOverrides={[commandPath]:{enable:false}}');
   assert.equal(await resolveCommand(`/${skillName}`),
     `Run custom command /${skillName}.\nCommand source: project/agents.\n\nWorkspace command body`);
+
+  if (payload) {
+    // Replace synthetic files after exercising overrides and disabled entries.
+    context.payload = payload;
+    run(`
+      files.clear(); commandOverrides={};
+      files.set(home+"/.zcode/AGENTS.md",payload.instructions);
+      for(const [name,body] of Object.entries(payload.skills)){
+        const folder=home+"/.zcode/skills/"+name;
+        dirs.add(folder); files.set(folder+"/SKILL.md",body);
+      }
+      for(const [name,body] of Object.entries(payload.commands))
+        files.set(home+"/.zcode/commands/"+name+".md",body);
+    `);
+    const rules = await resolveRules(cwd);
+    assert.equal(rules.userInstructions.sources[0].content.trim(), payload.instructions.trim());
+    const loaded = await value(`(async()=>{
+      const snapshot=await ixe({homeDirectory:home}).discoverSkills({workingDirectory:cwd});
+      const port=myi({getSnapshot:()=>snapshot,flush:async()=>{}});
+      return Promise.all(snapshot.skills.map(({name})=>port.loadSkill({name,workingDirectory:cwd})));
+    })()`);
+    assert.equal(loaded.length, 28);
+    assert.deepEqual(loaded.map(item=>item.metadata.name).sort(), Object.keys(payload.skills).sort());
+    for (const {metadata, content, truncated} of loaded) {
+      const expected = payload.skills[metadata.name];
+      assert.ok(expected && !truncated, metadata.name);
+      const raw = expected.match(/^description: (.+)$/m)[1];
+      assert.equal(metadata.description, raw.startsWith('"') ? JSON.parse(raw) : raw, metadata.name);
+      assert.equal(content.trim(), expected.slice(expected.indexOf('\n---\n')+5).trim(), metadata.name);
+    }
+    assert.equal(Object.keys(payload.commands).length, 10);
+    for (const [name,text] of Object.entries(payload.commands)) {
+      const expansion = await resolveCommand('/'+name);
+      assert.ok(expansion?.endsWith(text.slice(text.indexOf('\n---\n')+5).trim()), name);
+    }
+  }
 
   includes(region('async resolveContextSources(t){', 'async resolveEnvironment(t){'), [
     'await eZs({...t.userInstructions,workingDirectory:t.userInstructions.workingDirectory??n,projectRoot:t.userInstructions.projectRoot??i??void 0},o,this.env)',

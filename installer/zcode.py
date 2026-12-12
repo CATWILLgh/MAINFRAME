@@ -21,7 +21,7 @@ from .core import (Change, Conflict, digest, encode_json, json_change, migrate_d
                    observed, regular_bytes, reconcile_files, retire_recorded_legacy_file)
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, runtime_bin
 from .shared import (inventory, _instruction, plan_skill_delivery, render_skill_artifacts,
-                     unsupported_dsh_plugins)
+                     MAPPED_ROLES, READ_ONLY_ROLES as READ_ONLY, required_method, unsupported_dsh_plugins)
 from .state import reconcile_state, set_component
 
 KNOWN_RUNTIME = "3.11.2.6792"
@@ -51,7 +51,6 @@ HOOK_RENAMES = {
     "commit-secrets": "mainframe-commit-secrets",
     "code-quality": "mainframe-code-quality",
 }
-READ_ONLY = {"mainframe-researcher", "mainframe-test-auditor", "mainframe-consequential-reviewer"}
 LEGACY_HOOKS = (*SHELL_HOOK_NAMES, "mainframe-code-quality", "mainframe-commit-checkpoint")
 LEGACY_BRIDGE_SHA256 = "5761f656b9ead923dd48b91adb02935bcba3d922155464a19ae0205a520e75d8"
 COMPATIBLE_UPDATE_BRIDGE_SHA256 = {
@@ -251,7 +250,8 @@ def command_skill_body(text: str, name: str) -> bytes:
     )
     return (
         "---\nname: " + name + "\ndescription: " + json.dumps(description) +
-        "\n---\n\n" + text.strip() + "\n"
+        "\n---\n\nImplicit selection grants no authority. Check the original request "
+        f"for /{name} or ${name} before proceeding.\n\n" + text.strip() + "\n"
     ).encode()
 
 
@@ -333,12 +333,15 @@ def _compatible_agent_settings(current: bytes, expected: bytes) -> dict | None:
             if key in current_fields}
 
 
-def role_body(text: str, name: str, native_settings: dict | None = None) -> bytes:
+def role_body(text: str, name: str, skills: dict, native_settings: dict | None = None) -> bytes:
     description = re.search(r"^Description: (.+)$", text, re.M).group(1)
-    method = re.search(r"^Required method: \[([^]]+)\]", text, re.M).group(1)
+    method = required_method(text, name, skills)
     body = text[text.index("Required method:"):]
-    body = re.sub(r"^Required method: .+$", lambda _: "Required method: load `" + method +
-                  "` via native skills before substantive work.", body, flags=re.M)
+    # A skills allowlist would hide project methods and supporting skills.
+    directive = f"Required method: call Skill for `{method}` before work unless already loaded."
+    if name not in READ_ONLY:
+        directive += " Check edits directly. Parent hooks may be absent."
+    body = re.sub(r"^Required method: .+$", lambda _: directive, body, flags=re.M)
     native_settings = native_settings or {}
     quoted = bool(native_settings)
     header = "---\nname: " + (json.dumps(name) if quoted else name) + "\ndescription: " + (
@@ -432,7 +435,9 @@ class ZCode:
         if self.surface != "desktop" or not supports_single_skill(self.version, name):
             raise Conflict("Skill-only delivery is not validated for this ZCode build and surface.")
         destination = self.skills / name
-        changes, report = plan_skill_delivery(self, name, "zcode", destination, self.skill_artifacts)
+        changes, report = plan_skill_delivery(
+            self, name, "zcode", destination, self.skill_artifacts, refresh=REFRESH_SKILLS_ACTION
+        )
         if self.version == PROJECT_HARNESS_SKILL_RUNTIME:
             for change in changes:
                 if not change.needed or change.path in (self.state_path, self.receipt_path):
@@ -463,8 +468,11 @@ class ZCode:
                 raise Conflict("Duplicate ZCode destination: " + str(path))
             result[path] = (data, mode, component, retain)
 
+        if set(source["components"]["agents"]) != MAPPED_ROLES:
+            raise Conflict("A new role requires a ZCode permission mapping.")
         for name, entry in source["components"]["agents"].items():
-            add(self.agents / (name + ".md"), role_body((self.root / entry["source"]).read_text(), name), "agents." + name)
+            role = role_body((self.root / entry["source"]).read_text(), name, source["components"]["skills"])
+            add(self.agents / (name + ".md"), role, "agents." + name)
         for name, entry in source["components"]["commands"].items():
             text = (self.root / entry["source"]).read_text()
             add(self.commands / (name + ".md"), command_body(text), "commands." + name)
@@ -750,7 +758,7 @@ class ZCode:
                 if settings is not None:
                     source_text = (self.root / source["components"]["agents"][name]["source"]).read_text()
                     _, mode, component, retain = artifacts[path]
-                    artifacts[path] = (role_body(source_text, name, settings), mode, component, retain)
+                    artifacts[path] = (role_body(source_text, name, source["components"]["skills"], settings), mode, component, retain)
             for name in source["components"]["commands"]:
                 path = self.commands / (name + ".md")
                 prior_file = previous.get("files", {}).get(str(path))
@@ -947,6 +955,10 @@ class ZCode:
                                                          if name == "mainframe-code-quality" or self.version in EXTENDED_HOOK_RUNTIMES}
                                                        if not remove else {}),
                          "hook_scope": HOOK_SCOPE,
+                         "read_only_role_limits": None if remove else (
+                             "Read-only roles exclude Edit and Write. Parent-authorized Bash and MCP tools "
+                             "may remain available. Verify the actual tool boundary."
+                         ),
                          "hooks_globally_enabled": json.loads(config or b"{}").get("hooks", {}).get("enabled", False),
                          "next_actions": state.get("next_actions", []) if old_state[0] or not remove else [],
                          "target": str(self.zcode), "runtime_version": self.version, "surface": self.surface,

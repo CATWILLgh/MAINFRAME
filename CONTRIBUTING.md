@@ -229,7 +229,13 @@ procedure without replaying this development suite or starting model probes.
 For release, CI, database and API guidance, run
 `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_skill_reminder test_codex_skill_reminder test_skill_profiles test_delivery_parity`.
 These local and CI checks cover literal commands, manifest ownership, reminder
-scope and packaged review links. Use the dispatch checks above for native delivery.
+scope and packaged review links. Check composed context, denials, budgets and
+repeat suppression with `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_hook_context test_code_quality test_codex_hook test_zcode_hook`.
+Use the dispatch checks above for native delivery. For scoped bridge upgrades
+run `PYTHONPATH=tests python3 -B -m unittest test_todo_codex test_todo_zcode test_state test_zcode_current test_codex_current`.
+Keep explicit disables and activation steps across updates. For assigned Desktop
+discovery see the [Codex catalog](docs/installation/native/codex.md) and
+[ZCode payload](docs/installation/native/zcode.md) probes.
 For partial upgrades, `PYTHONPATH=tests python3 -B -m unittest test_installer test_zcode_current -k skill_only`
 checks missing sibling files and preservation of unselected packages.
 Use [decision cases](tests/probes/instruction-decisions.md) for competing

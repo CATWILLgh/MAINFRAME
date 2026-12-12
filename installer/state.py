@@ -125,19 +125,21 @@ def reconcile_state(
 
     evidence = {}
     if unchanged and isinstance(prior, dict):
-        for component in keys:
+        for component in sorted(keys - set(unsupported) - set(pending)):
             category, name = component
             old = prior.get("components", {}).get(category, {}).get(name, {})
             current = state["components"][category][name]
             if old.get("source") == current["source"]:
                 evidence[component] = _prior_evidence(old)
 
+    # Only migrate legacy shared notes. Current actions belong to their
+    # components and may change independently (e.g. hook disable markers).
     repeated_actions = Counter(
-        row.get("next_action") for row in evidence.values() if row.get("next_action")
-    )
+        row["next_action"] for row in evidence.values() if row.get("next_action")
+    ) if evidence and prior.get("schema_version") == 1 else {}
     for action, count in repeated_actions.items():
         if count > 1:
-            if not actions:
+            if action not in actions:
                 actions.append(action)
             for row in evidence.values():
                 if row.get("next_action") == action:

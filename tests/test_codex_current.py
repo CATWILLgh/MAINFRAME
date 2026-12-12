@@ -482,6 +482,10 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
         self.assertEqual(observed(hook_path), old_hooks)
         self.assertEqual(observed(config_path), config)
         self.assertEqual(observed(disabled), disabled_snapshot)
+        state = json.loads(self.adapter.state_path.read_bytes())
+        row = state["components"]["hooks"]["mainframe-subagent-selection"]
+        self.assertEqual(row["verification"], "pending")
+        self.assertIn("Enable the hook", row["next_action"])
         self.assertEqual((self.adapter.hooks / "detectors" / detector.name).read_bytes(), current)
         self.assertFalse(codex.mapping_supported(version, "cli"))
         self.assertFalse(codex.mapping_supported("0.173.0-alpha.4.2", "desktop"))

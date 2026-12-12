@@ -1004,6 +1004,11 @@ class InstallationTests(unittest.TestCase):
         hooks = {"data": [{"cwd": str(cwd), "hooks": []}]}
         result = summarize(self.adapter, source, skills, hooks, cwd)
         self.assertTrue(all(not row["discovered"] for group in ("skills", "commands", "hooks") for row in result[group].values()))
+        hooks["data"][0].update(warnings=["private diagnostic"], errors=["problem"])
+        result = summarize(self.adapter, source, skills, hooks, cwd)
+        self.assertEqual(result["diagnostic_warnings"], 1)
+        self.assertEqual(result["diagnostic_errors"], 1)
+        self.assertNotIn("private diagnostic", str(result))
         hooks["data"][0]["cwd"] = str(self.source)
         with self.assertRaisesRegex(Conflict, "requested isolated scope"):
             summarize(self.adapter, source, skills, hooks, cwd)

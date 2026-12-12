@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const nodePath = require('node:path').posix;
 const vm = require('node:vm');
 
-module.exports = async function verifyZCode42Roles({ source, region, fn, includes }) {
+module.exports = async function verifyZCode42Roles({ source, region, fn, includes, payload }) {
   const context = vm.createContext({ nodePath }, { codeGeneration: { strings: false, wasm: false } });
   const run = script => vm.runInContext(script, context, { timeout: 1000 });
   const value = async script => JSON.parse(await run(`(async()=>JSON.stringify(await (${script})))()`));
@@ -128,6 +128,16 @@ module.exports = async function verifyZCode42Roles({ source, region, fn, include
   assert.deepEqual(result.explicit, ['Read', 'Skill', 'RespondToCoordinator']);
   assert.deepEqual(result.wildcard, ['Read', 'Bash', 'Skill', 'mcp__tools__get', 'RespondToCoordinator']);
   assert.deepEqual(result.inherited, result.wildcard);
+  if (payload) {
+    assert.equal(Object.keys(payload.agents).length, 7);
+    for (const [name, content] of Object.entries(payload.agents)) {
+      context.roleText = content;
+      const parsed = await value('Kse({source:"user",content:roleText}).profile');
+      assert.equal(parsed?.name, name);
+      assert.equal(parsed.skills, undefined);
+      assert.equal(parsed.systemPrompt.trim(), content.slice(content.indexOf('\n---\n')+5).trim(), name);
+    }
+  }
   await verifyModelSelection(value, model);
   verifyRoleLinkage({ source, region, fn, includes });
 };
@@ -176,6 +186,12 @@ function verifyRoleLinkage({ source, region, fn, includes }) {
     'he=kTc.call(this,n,ie.snapshot?.tools.map', 'ETc(n,he,ie)',
     'wTc(this.getPlanEnabled()?"plan":this.config.mode,n.permissionMode,n.profile.permissionModeRestrictOnly===!0)',
     'ATc(this.skillPort,n.profile.skills,st)', 'ge=vDt({permissionBroker:this.permissionBroker',
+  ]);
+  // Role skills restrict both listing and loading, including supporting methods.
+  includes(fn('ATc', 'async function zfi('), ['t&&t.length>0?new Set(t):void 0']);
+  includes(region('gqn=class{static{r(this,"FilteredSkillPort")', ';r(zfi,'), [
+    'o.skills.filter(a=>this.isAllowedSkill(a))', 'await this.resolveAllowedSkillRequestName(t,n)',
+    'if(!o)throw new IU(t.name)',
   ]);
   const child = region('let Qt=new n2(n.sessionId,', 'traceContext:n.traceContext});t.add(Qt)');
   includes(child, [

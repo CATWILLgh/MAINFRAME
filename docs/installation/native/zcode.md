@@ -2,8 +2,14 @@
 
 The current full Desktop delivery mapping is **4.2.0.11320**. Its
 [shipped runtime checks](zcode-evidence.md#desktop-42011320-hook-transport)
-cover hook dispatch, resource discovery and subagent settings. The earlier
-full mappings include [4.1.2.11125](zcode-evidence.md#desktop-41211125-public-contract),
+cover hook dispatch, resource discovery and subagent settings. To exercise
+current MAINFRAME output through the pinned loaders, pipe
+`python3 -B tests/probes/zcode_payload.py` into
+`node tests/probes/zcode_current_contract.cjs /path/to/zcode.cjs 4.2.0.11320 --payload`.
+This uses in-memory files and checks global rules, 27 skills, one automation
+projection, ten command expansions and seven roles. It cannot prove live loading.
+
+Earlier full mappings include [4.1.2.11125](zcode-evidence.md#desktop-41211125-public-contract),
 [3.18.2.10443](zcode-evidence.md#desktop-318210443-hook-contract),
 3.18.0.10300 and [3.17.1.9553](zcode-evidence.md#desktop-31719553-full-delivery).
 Installed build **3.17.2.9661** has
@@ -54,11 +60,11 @@ and body; do not introduce model/tool overrides without a specific need.
 
 Scheduled-task instructions are sent directly to the Agent and do not pass
 through the interactive input box that expands native slash commands. The
-read-only `mainframe-tickets-find` workflow therefore also has a narrow skill
-projection with the same name. Its instructions require an explicit
-`/mainframe-tickets-find` or `$mainframe-tickets-find` request. Native skill
-matching can still select it implicitly.
-Keep the native command for interactive use. Do not mirror the mutating or
+`mainframe-tickets-find` workflow therefore also has a narrow skill
+projection with the same name. It may write local tickets and campaign
+state. The body and catalog require an explicit `/mainframe-tickets-find`
+or `$mainframe-tickets-find` request. Implicit loading alone grants no writes.
+Keep the native command for interactive use. Do not mirror other mutating or
 session-ownership commands into automatically selectable skills without a
 separate demonstrated noninteractive need.
 
@@ -92,7 +98,11 @@ specific available model or `inherit`; `thoughtLevel` applies with a specific
 model. `reasoningEffort` is not the native field. Select an available model and
 level only when the role and task justify them. Preserve the MAINFRAME required
 skill as an actual method, not merely a role label. If narrowing tools, verify
-the exact skill-invocation tool remains available. Native agent definitions need
+the exact skill-invocation tool remains available. Roles direct the agent to call
+`Skill` for their required method. In 4.2 a role's `skills` list filters both
+discovery and loading, so omit it to keep supporting and project skills visible.
+Implementation roles check edits directly because child hooks may be absent.
+Native agent definitions need
 a new session; do not repeatedly poll for hot reload.
 
 Read-only roles disable direct Edit and Write. Parent-authorized Bash and

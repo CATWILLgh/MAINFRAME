@@ -5,7 +5,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from installer.codex import Codex
+from installer.codex import Codex, READ_ONLY_ROLES
+from installer.codex_skill_reminder import ROLE_SKILLS
 from installer.shared import inventory, skill_resources
 from installer.zcode import ZCode
 
@@ -96,14 +97,20 @@ class DeliveryParityTests(unittest.TestCase):
                             text = (ROOT / row["source"]).read_text()
                             if category == "agents":
                                 method = re.search(r"^Required method: \[([^]]+)\]", text, re.M).group(1)
+                                self.assertEqual(method, ROLE_SKILLS[name])
                                 text = text[text.index("## Role"):]
                                 if kind is Codex:
                                     raw_role, = copies
                                     role = tomllib.loads(raw_role.decode())
                                     self.assertTrue({"model", "model_reasoning_effort"}.isdisjoint(role))
+                                    self.assertEqual(role.get("sandbox_mode"), "read-only" if name in READ_ONLY_ROLES else None)
                                     copies = [role["developer_instructions"].encode()]
                                 else:
                                     role, = copies
+                                    header, body = role.decode().split("---", 2)[1:]
+                                    self.assertNotRegex(header, r"(?m)^skills:")
+                                    self.assertEqual("disallowedTools:\n  - Edit\n  - Write" in header, name in READ_ONLY_ROLES)
+                                    self.assertIn(f"call Skill for `{method}`", body)
                                     self.assertNotRegex(role.decode().split("---", 2)[1],
                                                         r"(?m)^(?:model|thoughtLevel):")
                                 self.assertTrue(any(method in data.decode() for data in copies))

@@ -78,6 +78,9 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         self.assertIn("both", selection["reason"])
         self.assertIn(FALLOW, report["retained_partial_bindings"])
         self.assertIn("Primary", report["hook_scope"])
+        self.assertIn("Bash", report["read_only_role_limits"])
+        projection = self.adapter.skills / "mainframe-tickets-find/SKILL.md"
+        self.assertIn("Implicit selection grants no authority", projection.read_text().split("---", 2)[2])
 
     def test_skill_only_checks_nested_sibling_links_without_following_aliases(self):
         changes, _ = self.adapter.plan()
@@ -92,6 +95,7 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         transact(changes, self.adapter.journal, self.adapter.allowed)
         row = json.loads(self.adapter.state_path.read_bytes())["components"]["skills"][name]
         self.assertEqual(row["next_action"], report["native_acceptance"])
+        self.assertIn("refresh Skills once", row["next_action"])
         self.assertTrue(link.is_symlink())
 
     def test_newer_desktop_is_admitted_only_for_the_selected_skill(self):

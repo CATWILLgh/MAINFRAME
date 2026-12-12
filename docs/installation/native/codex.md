@@ -33,8 +33,12 @@ Git root at the tool directory.
 The [catalog probe](../../../tests/probes/codex_desktop_contract.py) ran
 with the bundled engine in two disposable homes, once with Python and once
 with the [local build options](../native-hook-releases.md#local-desktop-acceleration).
-Both runs discovered 27 skills, ten command projections and ten hooks with
-zero diagnostics. New hooks were untrusted. Catalog discovery leaves live
+The probe compares all delivered descriptions with native metadata and checks
+errors and warnings separately from hook trust. Both runs discovered
+27 skills, ten command projections and ten hooks with zero diagnostics.
+A third disposable run with `--dev-servers`, `--native-hooks-binary` and
+`--native-hooks-sha256` also matched the optional eleventh binding on
+compact and resume. New hooks were untrusted. Catalog discovery leaves live
 activation, event execution and role permission enforcement unverified.
 
 ## Desktop 0.173.0-alpha.4.1 full upgrade
@@ -849,6 +853,10 @@ Explicit supported operations use `PreToolUse` Bash; bounded source/package
 profiles use `PostToolUse` Bash. A pre-tool advisory is not a guard and does not
 prove the model reconsidered its already-submitted command. Both share the same
 three-suggestion budget and once-per-method state with role-start advice.
+One allowed Bash request may combine several literal operations in a single
+notice. Each suggestion counts separately. In the combined handler a shell
+denial skips the reminder without spending its budget. Preserved split
+handlers cannot observe sibling denials. Native context limits still apply.
 Explicit attempts to read an available skill suppress redundant advice as
 awareness evidence, without claiming successful reading or application.
 

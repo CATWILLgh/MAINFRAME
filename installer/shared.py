@@ -12,6 +12,20 @@ from .core import Change, Conflict, digest, encode_json, observed, reconcile_fil
 from .state import set_component
 
 
+READ_ONLY_ROLES = {"mainframe-researcher", "mainframe-test-auditor", "mainframe-consequential-reviewer"}
+MAPPED_ROLES = READ_ONLY_ROLES | {
+    "mainframe-typescript-backend-engineer", "mainframe-python-backend-engineer",
+    "mainframe-go-backend-engineer", "mainframe-react-frontend-engineer",
+}
+
+
+def required_method(text: str, name: str, skills: dict) -> str:
+    methods = re.findall(r"^Required method: \[([^]]+)\]", text, re.M)
+    if len(methods) != 1 or methods[0] not in skills:
+        raise Conflict(f"Expected one known required method for {name}.")
+    return methods[0]
+
+
 DSH_PLUGINS = {
     name: f"plugins/dsh/{name}"
     for name in ("activity-analytics", "message-time", "secrets-vault", "session-collaboration")
@@ -155,7 +169,7 @@ def _missing_skill_references(artifacts, destination, skills):
     return sorted(missing)
 
 
-def plan_skill_delivery(adapter, name, product, destination, render, registration=None):
+def plan_skill_delivery(adapter, name, product, destination, render, registration=None, *, refresh=None):
     """Reconcile the selected package and any required native catalog entry."""
     if regular_bytes(adapter.journal) is not None:
         raise Conflict(f"Interrupted transaction needs recovery: {adapter.journal}")
@@ -214,8 +228,9 @@ def plan_skill_delivery(adapter, name, product, destination, render, registratio
             parent = parent.parent
     receipt["directories"] = sorted(directories)
     row = skills.get(name, {})
-    handoff = (f"Verify --skill {name} including linked files, then confirm discovery "
-               f"in a fresh {product} Desktop session after reload.")
+    handoff = f"Verify --skill {name} including linked files. " + (
+        f"{refresh} Confirm discovery." if refresh else f"Confirm discovery in a fresh {product} Desktop session after reload."
+    )
     if (missing or any(change.needed for change in changes) or row.get("source") != entry["source"]
             or row.get("delivery") != "installed"):
         skills[name] = entry.copy()

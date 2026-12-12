@@ -230,7 +230,8 @@ class ZCodeInstallationTests(unittest.TestCase):
             'thoughtLevel': 'low',
             'injectAgentsMd': False,
         }
-        role.write_bytes(role_body(source, name, settings))
+        skills = json.loads((self.source / 'ADAPTATION.example.json').read_text())['components']['skills']
+        role.write_bytes(role_body(source, name, skills, settings))
         (self.source / 'agents' / (name + '.md')).write_text(source + '\nUpdated canonical method boundary.\n')
         command = self.adapter.commands / 'mainframe-tickets-find.md'
         command.write_bytes(command.read_bytes().rstrip(b'\n'))

@@ -4,7 +4,8 @@ const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
 
-assert.equal(process.argv.length, 4, 'Usage: node zcode_current_contract.cjs /path/to/zcode.cjs BUILD');
+const checkPayload = process.argv[3] === '4.2.0.11320' && process.argv[4] === '--payload';
+assert.equal(process.argv.length, checkPayload ? 5 : 4, 'Usage: node zcode_current_contract.cjs /path/to/zcode.cjs BUILD');
 const [, , bundle, build] = process.argv;
 const pins = new Map([
   ['3.17.1.9553', '9afd565a104d660259e6bdeeaa5cb8abc74a908559e21aa3c5f6a06f2a9da6c6'],
@@ -195,7 +196,8 @@ if (build === '4.0.0.10870' || build === '4.1.2.11125' || build === '3.18.2.1044
   });
 } else if (build === '4.2.0.11320') {
   async function verify42() {
-    const ports = { source, region, fn, includes };
+    const payload = checkPayload ? JSON.parse(readFileSync(0, 'utf8')) : null;
+    const ports = { source, region, fn, includes, payload };
     await require('./zcode_420_hooks.cjs')(ports);
     await require('./zcode_420_lifecycle.cjs')(ports);
     await require('./zcode_420_discovery.cjs')(ports);
