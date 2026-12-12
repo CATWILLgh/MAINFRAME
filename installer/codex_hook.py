@@ -438,6 +438,7 @@ def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
     detector = _load_detector("mainframe-code-quality")
     if detector is None:
         return None
+    detector.NATIVE_FUNCTIONS = lambda: _load_detector("function_metrics")
 
     if event == "PreToolUse":
         if data.get("tool_name") != "apply_patch":

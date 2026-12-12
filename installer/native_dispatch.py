@@ -12,13 +12,14 @@ def prepare(adapter, product, previous, artifacts, build, python_hooks):
     """Probe only explicitly supplied binaries, never run a profile file in plan."""
     prior = previous.get("dispatch_sha256")
     if python_hooks or (build is None and prior is None):
-        return None
+        return None, False
     if build is not None:
         source, checksum = build
         if not source.is_absolute() or not os.access(source, os.X_OK):
             raise Conflict("Supply the absolute path to an executable native hook build.")
     else:
         checksum = prior
+        metrics = previous.get("function_metrics_sha256") == checksum
     if not isinstance(checksum, str) or not re.fullmatch("[0-9a-f]{64}", checksum):
         raise Conflict("Expected a complete native hook SHA-256.")
     path = adapter.hooks / ("mainframe-hooks-" + checksum)
@@ -49,10 +50,17 @@ def prepare(adapter, product, previous, artifacts, build, python_hooks):
                                     capture_output=True, timeout=5)
             if (result.returncode, result.stdout, result.stderr) != (0, b"dispatch-v1\n", b""):
                 raise Conflict("Rebuild mainframe-hooks against the current bridge and detectors.")
+            # Older dispatch builds remain usable without syntax metrics.
+            try:
+                sample = subprocess.run([probe, "functions-v1", "go"], input=b"package p\nfunc F() {}\n",
+                                        capture_output=True, timeout=5)
+                metrics = (sample.returncode, sample.stdout, sample.stderr) == (0, b'[["F",2,1]]', b"")
+            except (OSError, subprocess.TimeoutExpired):
+                metrics = False
     if not os.access("/usr/bin/openssl", os.X_OK):
         raise Conflict("Native callback verification requires /usr/bin/openssl.")
     artifacts[path] = (data, 0o700, "hook transport native", False)
-    return checksum
+    return checksum, metrics
 
 
 def prefix(product, checksum, override=False):

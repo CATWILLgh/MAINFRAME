@@ -29,8 +29,10 @@ def main(destination: Path, musl_notice: Path):
                              and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "UNLICENSE")))
             if not notices:
                 raise ValueError(f"No license file in locked package {package['name']}")
+            # Some crates bundle separately licensed sources (e.g. Unicode tables).
+            notices.extend(path for path in sorted(directory.rglob("*/LICENSE*")) if path.is_file())
             for path in notices:
-                archive.write(path, f"crates/{package['name']}-{package['version']}/{path.name}")
+                archive.write(path, f"crates/{package['name']}-{package['version']}/{path.relative_to(directory)}")
 
 
 if __name__ == "__main__":

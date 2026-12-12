@@ -451,6 +451,8 @@ class ZCode:
             or self.version in EXTENDED_HOOK_RUNTIMES}
         detectors[self.hooks / "bridge.py"] = (
             Path(__file__).with_name("zcode_hook.py").read_bytes(), 0o600, "hook transport", False)
+        detectors[self.hooks / "detectors/function_metrics.py"] = (
+            Path(__file__).with_name("function_metrics.py").read_bytes(), 0o600, "hooks.mainframe-code-quality", False)
         return detectors
 
     def artifacts(self, source, previous=None):
@@ -769,7 +771,7 @@ class ZCode:
             if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
                     self.surface != "desktop" or self.version not in EXTENDED_HOOK_RUNTIMES):
                 raise Conflict("Local acceleration requires a fully mapped ZCode Desktop runtime.")
-            dispatch_sha256 = native_dispatch.prepare(
+            dispatch_sha256, metrics = native_dispatch.prepare(
                 self, "zcode", previous, artifacts, dispatch_build, python_hooks)
         keep_dev_servers = retain_dev_servers(self, "zcode", previous, artifacts, remove)
         if not keep_dev_servers and controlled_hooks((), previous, self.hooks):
@@ -834,6 +836,8 @@ class ZCode:
                            "adopted_legacy": previous.get("adopted_legacy", False)}
             if dispatch_sha256:
                 new_receipt["dispatch_sha256"] = dispatch_sha256
+                if metrics:
+                    new_receipt["function_metrics_sha256"] = dispatch_sha256
             if keep_dev_servers and "dev_servers_created_events" in previous:
                 new_receipt["dev_servers_created_events"] = previous["dev_servers_created_events"]
             directories = set(previous.get("directories", []))
@@ -961,16 +965,25 @@ class ZCode:
                 raise Conflict("Invalid recorded native executable ownership.")
         for path, (_, _, component, _) in artifacts.items():
             record = files.get(str(path), {})
+            if path == self.hooks / "detectors/function_metrics.py" and str(path) not in files:
+                # The first scoped upgrade from a pre-metrics profile may create this companion.
+                if observed(path)[0] is not None:
+                    raise Conflict("Preserve the unowned function metrics transport.")
+                continue
             if record.get("component") != component or not path.is_file():
                 raise Conflict("Missing receipted ZCode hook support file.")
             selected[str(path)] = record
         if any(not row.get("owned") or row.get("retain") for row in selected.values()):
             raise Conflict("Scoped hook updates require owned hook files.")
-        checksum = native_dispatch.prepare(self, "zcode", receipt, artifacts, dispatch_build, python_hooks)
+        checksum, metrics = native_dispatch.prepare(self, "zcode", receipt, artifacts, dispatch_build, python_hooks)
         changes, records = reconcile_files(artifacts, selected, self.allowed)
         for path in selected.keys() - records.keys():
             del files[path]
         files.update(records)
+        if metrics:
+            receipt["function_metrics_sha256"] = checksum
+        else:
+            receipt.pop("function_metrics_sha256", None)
         return changes, checksum
 
     def _dispatch_config(self, receipt, checksum):

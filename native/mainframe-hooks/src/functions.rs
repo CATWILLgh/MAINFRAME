@@ -1,0 +1,154 @@
+//! One bounded source snapshot per invocation. Never open project files.
+use std::io::{self, Read, Write};
+use std::process::ExitCode;
+use tree_sitter::{Node, Parser};
+
+const MAX_SOURCE: usize = 256 * 1024;
+const MAX_OUTPUT: usize = 64 * 1024;
+type Function = (String, usize, usize);
+
+fn only_child(node: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = node.walk();
+    let mut children = node.named_children(&mut cursor).filter(|n| !n.is_extra());
+    let child = children.next()?;
+    children.next().is_none().then_some(child)
+}
+
+// A method belongs to the receiver base type, independent of the local
+// parameter name, pointer spelling, comments and generic type parameters.
+fn receiver(method: Node<'_>) -> Option<Node<'_>> {
+    let parameter = only_child(method.child_by_field_name("receiver")?)?;
+    let mut ty = parameter.child_by_field_name("type")?;
+    loop {
+        ty = match ty.kind() {
+            "pointer_type" | "parenthesized_type" => only_child(ty)?,
+            "generic_type" => ty.child_by_field_name("type")?,
+            "type_identifier" => return Some(ty),
+            _ => return None,
+        };
+    }
+}
+
+fn go(source: &[u8]) -> Option<Vec<Function>> {
+    let mut parser = Parser::new();
+    parser.set_language(&tree_sitter_go::LANGUAGE.into()).ok()?;
+    let tree = parser.parse(source, None)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    // The grammar also accepts documentation snippets with top-level statements.
+    // Require file structure except for the empty snapshot of a new path.
+    if source.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut functions = Vec::new();
+    let mut cursor = root.walk();
+    let mut declarations = root.named_children(&mut cursor).filter(|n| !n.is_extra());
+    if declarations.next()?.kind() != "package_clause" {
+        return None;
+    }
+    let mut imports_allowed = true;
+    for node in declarations {
+        match node.kind() {
+            "import_declaration" if imports_allowed => continue,
+            "const_declaration" | "type_declaration" | "var_declaration" => {
+                imports_allowed = false;
+                continue;
+            }
+            "function_declaration" | "method_declaration" => imports_allowed = false,
+            _ => return None,
+        }
+        let name = node.child_by_field_name("name")?.utf8_text(source).ok()?;
+        if name == "_" {
+            continue;
+        }
+        let Some(body) = node.child_by_field_name("body") else {
+            continue;
+        };
+        let qualified = if node.kind() == "method_declaration" {
+            let owner = receiver(node)?.utf8_text(source).ok()?;
+            format!("{owner}.{name}")
+        } else {
+            name.to_owned()
+        };
+        let first = node.start_position().row;
+        let lines = body.end_position().row - first + 1;
+        if functions.len() == 1024 || qualified.len() > 256 {
+            return None;
+        }
+        functions.push((qualified, first + 1, lines));
+    }
+    Some(functions)
+}
+
+pub(super) fn run() -> io::Result<ExitCode> {
+    let mut input = Vec::new();
+    io::stdin()
+        .lock()
+        .take(MAX_SOURCE as u64 + 1)
+        .read_to_end(&mut input)?;
+    if input.len() > MAX_SOURCE || std::str::from_utf8(&input).is_err() || input.contains(&0) {
+        return Ok(ExitCode::from(2));
+    }
+    let Some(functions) = go(&input) else {
+        return Ok(ExitCode::from(2));
+    };
+    let output = serde_json::to_vec(&functions)?;
+    if output.len() > MAX_OUTPUT {
+        return Ok(ExitCode::from(2));
+    }
+    io::stdout().lock().write_all(&output)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_bodies_only_with_inclusive_spans() {
+        let source = r#"package p
+// func Fake() {
+func Load[T any](v T) {
+    _ = func() { println("}") }
+    _ = `func fake() {
+}`
+}
+func (s /* receiver */ *Store[T]) Sync() {}
+func (Other) Sync() {}
+func (Store[Q]) Run() {}
+func External()
+func _() {}
+"#;
+        assert_eq!(
+            go(source.as_bytes()).unwrap(),
+            [
+                ("Load".to_string(), 3, 5),
+                ("Store.Sync".to_string(), 8, 1),
+                ("Other.Sync".to_string(), 9, 1),
+                ("Store.Run".to_string(), 10, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn reject_snippets_and_misplaced_declarations() {
+        for text in [
+            "func F() {}",
+            "package p\npackage q\nfunc F() {}",
+            "package p\nfunc F() {}\nprintln(1)\n",
+            "package p\nfunc F() {}\nimport \"x\"",
+        ] {
+            assert!(go(text.as_bytes()).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn never_use_partial_results() {
+        assert_eq!(go(b"").unwrap(), []);
+        assert!(go(b"package p\nfunc Valid() {}\nfunc Incomplete() {").is_none());
+        let many = format!("package p\n{}", "func init() {}\n".repeat(1025));
+        assert!(go(many.as_bytes()).is_none());
+    }
+}

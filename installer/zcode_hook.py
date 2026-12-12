@@ -305,6 +305,7 @@ def _quality_dispatch(data: dict, state: Path, event: str) -> dict | None:
     detector = _load_detector("mainframe-code-quality")
     if detector is None:
         return None
+    detector.NATIVE_FUNCTIONS = lambda: _load_detector("function_metrics")
     workspace = _project_root(cwd)
 
     if event == "PreToolUse":

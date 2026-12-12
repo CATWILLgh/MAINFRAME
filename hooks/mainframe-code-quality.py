@@ -12,7 +12,7 @@ component with fixed advisory and guard effects:
   never enter the completion guard;
 * syntax errors and duplicate configuration keys are post-edit review advice;
 * first size crossings and substantial further growth prompt a non-blocking
-  review of file and Python function responsibilities;
+  review of file and function responsibilities;
 * unavailable protection is reported once per execution scope and never
   becomes a hard lock.
 
@@ -109,7 +109,7 @@ class FunctionMetric(NamedTuple):
 
 class GrowthMetrics(NamedTuple):
     lines: int
-    python_functions: dict[str, FunctionMetric | None] | None
+    functions: dict[str, FunctionMetric | None] | None
 
 
 class ScanResult(NamedTuple):
@@ -1030,9 +1030,10 @@ def _occurrence(
 
 
 FILE_LENGTH_THRESHOLD = 400
-PYTHON_FUNCTION_LENGTH_THRESHOLD = 60
+NATIVE_FUNCTIONS = None  # Optional transport factory supplied by the adapter.
+FUNCTION_LIMITS = {"Python function": 60, "Go function": 100}
 FILE_GROWTH_STEP = 200
-PYTHON_FUNCTION_GROWTH_STEP = 40
+FUNCTION_GROWTH_STEP = 40
 MAX_GROWTH_PATHS = 64
 MAX_GROWTH_BASES = 32
 _FILE_GROWTH_EXTENSIONS = CODE_EXTENSIONS - {".sql"}
@@ -1282,6 +1283,54 @@ class _FunctionMetricVisitor(ast.NodeVisitor):
         self._visit_scope(node, record=True)
 
 
+def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline: float) -> None:
+    if NATIVE_FUNCTIONS is None:
+        return
+    candidates = [p for p, scan in scans.items() if p.suffix.lower() == ".go" and scan.growth
+                  and not any(row.channel == _SYNTAX_CHANNEL for row in scan.rows)]
+    if not candidates or time.monotonic() >= deadline:
+        return
+    limit = min(deadline, time.monotonic() + 0.85)
+    issue = ScanIssue("scanner:go-functions", "Go function growth review was unavailable.")
+    try:
+        transport = NATIVE_FUNCTIONS()
+        if transport is None:
+            return
+        binary = transport.resolve()
+        if binary is None:
+            return
+        max_bytes, analyze = transport.MAX_SOURCE, transport.go
+        if type(max_bytes) is not int or not 0 < max_bytes <= MAX_FILE_BYTES or not callable(analyze):
+            raise ValueError("invalid function transport")
+    except Exception:  # Optional adapter loading must never invalidate completed scans.
+        first = scans[candidates[0]]
+        scans[candidates[0]] = first._replace(issues=first.issues + (issue,))
+        return
+    token = _SCAN_DEADLINE.set(limit)
+    try:
+        for path in candidates:
+            scan = scans[path]
+            if time.monotonic() >= limit:
+                scans[path] = scan._replace(issues=scan.issues + (issue,))
+                break
+            try:
+                source = _read_source(path, workspace, max_bytes=max_bytes)
+                if source is None or source.revision != scan.revision:
+                    continue
+                rows = analyze(binary, source.text, run=_run_scanner)
+                if rows is None:
+                    continue
+                functions = {}
+                for name, line, lines in rows:
+                    key = _state_key(name)
+                    functions[key] = None if key in functions else FunctionMetric(name, line, lines)
+                scans[path] = scan._replace(growth=scan.growth._replace(functions=functions))
+            except Exception:  # Keep transport failures local to this path.
+                scans[path] = scan._replace(issues=scan.issues + (issue,))
+    finally:
+        _SCAN_DEADLINE.reset(token)
+
+
 def _growth_metrics(text: str, extension: str) -> GrowthMetrics | None:
     if extension not in _FILE_GROWTH_EXTENSIONS:
         return None
@@ -1301,12 +1350,12 @@ def _serialize_growth(metrics: GrowthMetrics | None) -> dict[str, object] | None
     if metrics is None:
         return None
     functions = None
-    if metrics.python_functions is not None:
+    if metrics.functions is not None:
         functions = {
             key: metric.lines if metric else None
-            for key, metric in metrics.python_functions.items()
+            for key, metric in metrics.functions.items()
         }
-    return {"lines": metrics.lines, "python_functions": functions}
+    return {"lines": metrics.lines, "functions": functions}
 
 
 def _growth_history(state: dict) -> dict:
@@ -1341,6 +1390,8 @@ def _growth_findings(
     findings = []
     remaining = {}
 
+    kind = "Go function" if path.suffix.lower() == ".go" else "Python function"
+
     def measure(key, old, size, limit, step, function=None):
         if type(old) is not int or old < 0 or size <= limit:
             return
@@ -1351,17 +1402,17 @@ def _growth_findings(
             if function is None:
                 findings.append(GrowthFinding(path, "file", None, None, base, size))
             else:
-                findings.append(GrowthFinding(path, "Python function", function.name, function.line, base, size))
+                findings.append(GrowthFinding(path, kind, function.name, function.line, base, size))
         elif size > base and len(remaining) < MAX_GROWTH_BASES:
             remaining[key] = base
 
     measure("file", previous.get("lines"), current.lines, FILE_LENGTH_THRESHOLD, FILE_GROWTH_STEP)
-    functions = previous.get("python_functions")
-    if isinstance(functions, dict) and current.python_functions:
-        for key, metric in current.python_functions.items():
+    functions = previous.get("functions", previous.get("python_functions"))
+    if isinstance(functions, dict) and current.functions:
+        for key, metric in current.functions.items():
             if metric:
-                measure(key, functions.get(key, 0), metric.lines, PYTHON_FUNCTION_LENGTH_THRESHOLD,
-                        PYTHON_FUNCTION_GROWTH_STEP, metric)
+                measure(key, functions.get(key, 0), metric.lines, FUNCTION_LIMITS[kind],
+                        FUNCTION_GROWTH_STEP, metric)
     if remaining or findings:
         history[path_key] = {"revision": scan.revision, "bases": remaining, "updated": time.time()}
     return findings
@@ -2466,7 +2517,7 @@ def _normalize_paths(
     return result, truncated
 
 
-def _read_source(path: Path, workspace: Path) -> SourceSnapshot | None:
+def _read_source(path: Path, workspace: Path, *, max_bytes: int = MAX_FILE_BYTES) -> SourceSnapshot | None:
     try:
         resolved = path.resolve()
         if resolved != path or not _inside_workspace(resolved, workspace) or path.is_symlink():
@@ -2474,10 +2525,10 @@ def _read_source(path: Path, workspace: Path) -> SourceSnapshot | None:
         descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(descriptor, "rb") as handle:
             info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
+            if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
                 return None
-            raw = handle.read(MAX_FILE_BYTES + 1)
-        if len(raw) > MAX_FILE_BYTES:
+            raw = handle.read(max_bytes + 1)
+        if len(raw) > max_bytes:
             return None
         source = SourceSnapshot(raw.decode("utf-8", errors="replace"), True)
     except FileNotFoundError:
@@ -2708,6 +2759,7 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float) ->
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
     finally:
         _SCAN_DEADLINE.reset(token)
+    _add_native_growth(scans, workspace, deadline)
     return scans
 
 
@@ -2977,7 +3029,7 @@ def _growth_advisory(rows: list[GrowthFinding], workspace: Path) -> str:
     locations: list[str] = []
     for row in rows:
         path = _display_path(row.path, workspace)
-        limit = FILE_LENGTH_THRESHOLD if row.kind == "file" else PYTHON_FUNCTION_LENGTH_THRESHOLD
+        limit = FILE_LENGTH_THRESHOLD if row.kind == "file" else FUNCTION_LIMITS[row.kind]
         if row.name:
             path += f":{row.line} `{row.name}`"
         change = (f"crossed {limit} lines" if row.before <= limit

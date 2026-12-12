@@ -497,6 +497,8 @@ class Codex:
             source_path = self.root / source["components"]["hooks"][name]["source"]
             add(self.hooks / "detectors" / source_path.name, source_path.read_bytes(), "hooks." + name)
         add(self.hooks / "bridge.py", Path(__file__).with_name("codex_hook.py").read_bytes(), "hook transport")
+        add(self.hooks / "detectors/function_metrics.py", Path(__file__).with_name("function_metrics.py").read_bytes(),
+            "hooks.mainframe-code-quality")
         add(self.hooks / "skill_profiles.py", Path(__file__).with_name("skill_profiles.py").read_bytes(), "hooks.mainframe-skill-reminder")
         add(self.hooks / "skill_reminder.py", Path(__file__).with_name("codex_skill_reminder.py").read_bytes(), "hooks.mainframe-skill-reminder")
         helper = self.home / ".local/bin/mainframe-secret"
@@ -819,7 +821,7 @@ class Codex:
             if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
                     self.surface != "desktop" or self.version not in EXTENDED_DESKTOP_RUNTIMES):
                 raise Conflict("Local acceleration requires a fully mapped Codex Desktop runtime.")
-            dispatch_sha256 = native_dispatch.prepare(
+            dispatch_sha256, metrics = native_dispatch.prepare(
                 self, "codex", previous, artifacts, dispatch_build, python_hooks)
             if dispatch_sha256 or python_hooks:
                 if self.promote_selection:
@@ -953,6 +955,8 @@ class Codex:
                 receipt["native_selection_sha256"] = native_sha256
                 if dispatch_sha256:
                     receipt["dispatch_sha256"] = report["dispatch_sha256"] = dispatch_sha256
+                    if metrics:
+                        receipt["function_metrics_sha256"] = dispatch_sha256
                 else:
                     receipt["native_selection_version"] = native_pin[0]
                 old_group, _ = self._recorded_selection(previous)

@@ -1,9 +1,10 @@
 """Size advice across a sequence of attributed edits."""
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from test_code_quality import QUALITY, source_lines
 
@@ -31,6 +32,59 @@ class GrowthTests(unittest.TestCase):
         self.assertIsNone(result.block_reason)
         self.assertEqual(QUALITY.record_after(*args, state_root=self.state), QUALITY.QualityResult())
         return result.advisory or ""
+
+    def test_incomplete_transport_does_not_drop_core_scans(self):
+        path = self.project / "service.go"
+        path.write_text("package p\n// TODO: keep this finding\n")
+        broken = Mock(spec=["resolve"])
+        with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=broken), \
+                patch.object(QUALITY, "_sdk_syntax_findings", return_value=[]):
+            scan = QUALITY._read_edit_scans([path], self.project, QUALITY.time.monotonic() + 5)[path]
+        self.assertEqual(scan.growth.lines, 2)
+        self.assertTrue(any(row.blocking and "TODO" in row.label for row in scan.rows))
+        self.assertEqual([issue.key for issue in scan.issues], ["scanner:go-functions"])
+
+    def test_native_timeout_and_ambiguity_are_local_to_each_snapshot(self):
+        slow, fast = (self.project / name for name in ("slow.go", "fast.go"))
+        for path in (slow, fast):
+            path.write_text("package p\nfunc F() {}\n")
+        transport = Mock(MAX_SOURCE=256 * 1024)
+        transport.go.side_effect = [subprocess.TimeoutExpired("go", 0.6),
+                                    [["init", 1, 1], ["init", 2, 1], ["F", 2, 1]]]
+        with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
+                patch.object(QUALITY, "_sdk_syntax_findings", return_value=[]):
+            scans = QUALITY._read_edit_scans([slow, fast], self.project, QUALITY.time.monotonic() + 5)
+        self.assertIn("scanner:go-functions", [issue.key for issue in scans[slow].issues])
+        self.assertIsNone(scans[slow].growth.functions)
+        functions = scans[fast].growth.functions
+        self.assertIsNone(functions[QUALITY._state_key("init")])
+        self.assertEqual(functions[QUALITY._state_key("F")].lines, 1)
+
+    def test_go_without_two_reliable_snapshots_keeps_file_and_blocker(self):
+        self.file = self.project / "service.go"
+        self.file.write_text("package p\n")
+        transport = Mock(MAX_SOURCE=256 * 1024)
+        transport.go.side_effect = [None, [["F", 2, 401]]]
+        with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
+                patch.object(QUALITY, "_sdk_syntax_findings", return_value=[]):
+            note = self.edit("package p\nfunc F() {\n" + "\tprintln(1)\n" * 399 + "}\n// TODO: finish\n")
+            self.assertIn("crossed 400", note)
+            self.assertNotIn("Go function", note)
+            self.assertIn("TODO", QUALITY.check_completion("scope", self.project, state_root=self.state).block_reason)
+            self.assertEqual(transport.go.call_count, 2)
+
+    def test_native_pass_skips_gofmt_errors_and_oversize_sources(self):
+        path = self.project / "broken.go"
+        path.write_text("package p\nprintln(1)\n")
+        transport = Mock(MAX_SOURCE=128)
+        issue = QUALITY._syntax_finding("Go", 2, "expected declaration", path.read_text())
+        with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
+                patch.object(QUALITY, "_sdk_syntax_findings", side_effect=[[issue], []]):
+            QUALITY._read_edit_scans([path], self.project, QUALITY.time.monotonic() + 5)
+            path.write_text("package p\n" + "// pad\n" * 100)
+            scans = QUALITY._read_edit_scans([path], self.project, QUALITY.time.monotonic() + 5)
+        self.assertEqual(scans[path].growth.lines, 101)
+        transport.go.assert_not_called()
 
     def test_many_small_edits_report_only_net_growth_and_restart_after_notice(self):
         for size in (845, 945, 905, 1004):

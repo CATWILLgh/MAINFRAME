@@ -315,7 +315,7 @@ Treat `mainframe-code-quality.py` as one component with these fixed effects:
   `pgxpool` in a recognized pattern;
 - context-dependent Semgrep review advice that never blocks completion;
 - a `new-growth-pressure` structure advisory on first crossing or substantial
-  further growth of a file or Python function;
+  further growth of a file or supported function;
 - a completion guard for attributed blocking findings that remain after a
   fresh scan.
 
@@ -415,12 +415,21 @@ boundary makes inspection unavailable and provides no finding.
 
 Keep `new-growth-pressure` on the same successful edit and snapshot pair.
 It never blocks or runs at completion. Count physical lines, including blanks
-and comments. New files and Python functions start at zero.
+and comments. New files and functions start at zero. Compare only unambiguous
+named functions and methods with usable measurements on both sides.
 
 | Scope | First review | Further review |
 | --- | --- | --- |
 | `CODE_EXTENSIONS` except SQL | Cross from ≤400 to >400 lines | 200 more lines |
-| Unambiguous named Python functions and methods with two parseable snapshots | Cross from ≤60 to >60 lines | 40 more lines |
+| Python via AST | Cross from ≤60 to >60 lines | 40 more lines |
+| Go with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
+
+For Go, count from `func` through the closing brace. Match methods by
+[receiver base type](https://go.dev/ref/spec#Method_declarations) and name,
+independent of parameter names, pointer syntax and type arguments. Skip
+anonymous functions, blank names, declarations without bodies, ambiguous
+names such as repeated `init`, partial parses and reported syntax errors.
+This measures structure without resolving types or building the package.
 
 For already large code, measure net growth from the first observed size or
 the last threshold reached. Subtract reductions and restart from a new low.
