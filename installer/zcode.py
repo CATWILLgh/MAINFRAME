@@ -1035,7 +1035,7 @@ class ZCode:
             receipt["dispatch_sha256"] = checksum
         else:
             receipt.pop("dispatch_sha256", None)
-        for pin in (native_bundle.BUNDLE, *native_dispatch.PINS.values()):
+        for pin in (native_bundle.BUNDLE, *native_dispatch.ALL_PINS.values()):
             if pin not in metrics:
                 receipt.pop(pin, None)
         receipt.update(metrics)

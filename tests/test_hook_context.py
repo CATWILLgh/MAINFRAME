@@ -20,6 +20,33 @@ def detector(name):
 
 
 class HookContextTests(unittest.TestCase):
+    def test_module_hint_reaches_both_pre_edit_transports_once(self):
+        for adapter in (codex_hook, zcode_hook):
+            with self.subTest(adapter=adapter.__name__), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                work = root / "workspace"
+                (work / "orders").mkdir(parents=True)
+                (work / "orders/mod.rs").write_text("private_body")
+                detectors = root / "detectors"
+                detectors.mkdir()
+                name = "mainframe-code-quality"
+                (detectors / (name + ".py")).write_bytes((ROOT / "hooks" / (name + ".py")).read_bytes())
+                event = dict(session_id="test", tool_use_id="add", cwd=str(work), hook_event_name="PreToolUse")
+                if adapter is codex_hook:
+                    command = "*** Begin Patch\n*** Add File: orders.rs\n+fn a() {}\n*** End Patch\n"
+                    event.update(tool_name="apply_patch", tool_input={"command": command})
+                else:
+                    event.update(tool_name="Write", tool_input={"file_path": str(work / "orders.rs"),
+                                                               "content": "fn a() {}"})
+                def invoke():
+                    return adapter.dispatch(name, root / "state", io.BytesIO(json.dumps(event).encode()))
+                with patch.object(adapter, "ROOT", root):
+                    output = invoke()["hookSpecificOutput"]
+                    self.assertIn("orders/mod.rs", output["additionalContext"])
+                    self.assertNotIn("private_body", str(output))
+                    self.assertNotIn("permissionDecision", output)
+                    self.assertIsNone(invoke())
+
     def test_growth_reaches_both_post_edit_transports_once(self):
         for adapter in (codex_hook, zcode_hook):
             with self.subTest(adapter=adapter.__name__), tempfile.TemporaryDirectory() as temp:

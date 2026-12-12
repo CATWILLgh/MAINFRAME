@@ -1,4 +1,4 @@
-"""Desktop transport for bounded function spans from an opted-in local build."""
+"""Desktop transport for bounded spans and structural hints from an opted-in local build."""
 import hashlib
 import json
 import os
@@ -21,6 +21,15 @@ PINS = {
 
 # This order and the fixed basenames define the local bundle digest.
 GROUPS = {"systems": ("go", "rust", "php", "java"), "web": ("js", "ts", "tsx"), "kotlin": ("kotlin",)}
+# Extra protocols are independently probed. They never define the identity of an older bundle.
+OPTIONAL = {"systems": ("bash", "structure-go"),
+            "web": ("css", "structure-js", "structure-ts", "structure-tsx")}
+ALL_PINS = {
+    **PINS,
+    "css": "css_function_metrics_sha256",
+    "bash": "bash_function_metrics_sha256",
+    **{f"structure-{lang}": f"{lang}_structure_sha256" for lang in ("go", "js", "ts", "tsx")},
+}
 BUNDLE = "native_bundle_sha256"
 PARSER = "hook transport parser"
 
@@ -58,10 +67,11 @@ def resolve(languages: set[str]) -> dict[str, Path | None]:
         parts = bundle_parts(data)
         result = {}
         for group, members in GROUPS.items():
-            requested = languages.intersection(members)
+            sha = parts[group]
+            requested = {key for key in languages.intersection(members + OPTIONAL.get(group, ()))
+                         if data.get(ALL_PINS[key]) == sha}
             if not requested:
                 continue
-            sha = parts[group]
             binary = root / f"mainframe-{group}-{sha}"
             try:
                 _verify(data, binary, sha, PARSER)
@@ -71,7 +81,7 @@ def resolve(languages: set[str]) -> dict[str, Path | None]:
         return result
 
     checksum = data.get("dispatch_sha256")
-    enabled = {lang for lang in languages if checksum and data.get(PINS[lang]) == checksum}
+    enabled = {key for key in languages.intersection(ALL_PINS) if checksum and data.get(ALL_PINS[key]) == checksum}
     if not enabled:
         return {}
     if not re.fullmatch("[0-9a-f]{64}", checksum):
@@ -96,24 +106,44 @@ def _verify(data, binary, checksum, component):
             raise ValueError("function analyzer changed")
 
 
-def spans(binary: Path | None, language: str, text: str, *, run) -> list | None:
+def _rows(binary, protocol, language, text, run, limit):
     if binary is None:
         raise ValueError("unverified function analyzer")
     source = text.encode("utf-8")
     if len(source) > MAX_SOURCE or "\ufffd" in text:
         return None
-    result = run([binary, "functions-v1", language], input=source, capture_output=True, timeout=0.6)
+    result = run([binary, protocol, language], input=source, capture_output=True, timeout=0.6)
     if result.returncode == 2 and not result.stdout and not result.stderr:
         return None  # Incomplete source or a parser limit.
     if result.returncode or result.stderr or len(result.stdout) > 65536:
         raise ValueError("function analyzer failed")
     rows = json.loads(result.stdout)
-    if not isinstance(rows, list) or len(rows) > 1024:
+    if (not isinstance(rows, list) or len(rows) > limit
+            or any(not isinstance(row, list) or len(row) != 3 for row in rows)):
         raise ValueError("invalid function list")
+    return rows
+
+
+def spans(binary: Path | None, language: str, text: str, *, run) -> list | None:
+    rows = _rows(binary, "functions-v1", language, text, run, 1024)
+    if rows is None:
+        return None
     last = text.count("\n") + 1
     for name, line, lines in rows:
         if (not isinstance(name, str) or not name or len(name) > 256 or not name.isprintable()
                 or type(line) is not int or type(lines) is not int or min(line, lines) < 1
                 or line + lines - 1 > last):
             raise ValueError("invalid function span")
+    return rows
+
+
+def structure(binary: Path | None, language: str, text: str, *, run) -> list | None:
+    rows = _rows(binary, "structure-v1", language, text, run, 4)
+    if rows is None:
+        return None
+    last = text.count("\n") + int(not text.endswith("\n"))
+    for kind, first, second in rows:
+        if (kind not in ("clone", "groups") or type(first) is not int or type(second) is not int
+                or not 1 <= first < second <= last):
+            raise ValueError("invalid structure hint")
     return rows

@@ -211,7 +211,7 @@ class NativeDispatchTests(unittest.TestCase):
         self.check_growth("build.gradle.kts", b"configureProject()",
                           "fun configureProject() {", "    finish()", "}")
 
-    def check_growth(self, filename, binding, header, anchor, footer, *, build=None):
+    def check_growth(self, filename, binding, header, anchor, footer, *, build=None, line="    paint();", tips=()):
         for product in ("codex", "zcode"):
             with self.subTest(product=product):
                 adapter = self.adapter(product)
@@ -222,14 +222,14 @@ class NativeDispatchTests(unittest.TestCase):
                 path = workspace / filename
 
                 def body(size):
-                    return header + "\n" + "    paint();\n" * (size - 3) + f"{anchor}\n{footer}\n"
+                    return header + "\n" + (line + "\n") * (size - 3) + f"{anchor}\n{footer}\n"
 
                 def edit(i, size):
                     before, after = path.read_text(), body(size)
                     data = dict(session_id=filename, tool_use_id=str(i), cwd=str(workspace))
                     if product == "codex":
                         patch_text = (f"*** Begin Patch\n*** Update File: {filename}\n@@\n"
-                                      + "+    paint();\n" * (after.count("\n") - before.count("\n"))
+                                      + f"+{line}\n" * (after.count("\n") - before.count("\n"))
                                       + f" {anchor}\n*** End Patch\n")
                         data.update(tool_name="apply_patch", tool_input={"command": patch_text})
                     else:
@@ -248,6 +248,8 @@ class NativeDispatchTests(unittest.TestCase):
                 path.write_text(body(100))
                 first = edit(1, 101)
                 self.assertIn(binding, first)
+                for tip in tips:
+                    self.assertIn(tip, first)
                 self.assertEqual(first.count(b"100 -> 101"), 1)
                 self.assertNotIn(b"Code structure review", edit(2, 140))
                 self.assertIn(b"101 -> 141", edit(3, 141))

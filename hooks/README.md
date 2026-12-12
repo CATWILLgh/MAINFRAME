@@ -296,6 +296,8 @@ partial staging, nested pathspecs and repeated message options.
 
 Treat `mainframe-code-quality.py` as one component with these fixed effects:
 
+- a pre-edit suggestion to check an existing module with the same import stem
+  when creating a file, without reading that module or scanning the project
 - a post-edit advisory for newly introduced high-confidence quality residue;
 - a post-edit advisory for newly introduced high-confidence Ruff or Oxlint
   security findings;
@@ -413,6 +415,12 @@ command references as prose. Ordinary comments, docstrings, `print`,
 extraction string-aware and conservative. Unsupported syntax or an unreadable
 boundary makes inspection unavailable and provides no finding.
 
+For a missing source path, check up to 32 adjacent entrypoints per operation.
+Match JS/TS counterparts by extension family, file versus directory index,
+Python packages and Rust module layouts. Skip links, expired budgets and
+ambiguous paths. Report the first candidate for import and reuse review.
+Other names and behavior still require a targeted search of callers and tests.
+
 Keep `new-growth-pressure` on the same successful edit and snapshot pair.
 It never blocks or runs at completion. Count physical lines, including blanks
 and comments. New files and functions start at zero. Compare only unambiguous
@@ -420,9 +428,9 @@ named functions and methods with usable measurements on both sides.
 
 | Scope | First review | Further review |
 | --- | --- | --- |
-| `CODE_EXTENSIONS` except SQL, plus `.phtml` | Cross from ≤400 to >400 lines | +200 below 1200, +100 from 1200, +50 from 2000, +25 from 3000 |
+| `CODE_EXTENSIONS` except SQL, plus `.phtml` and `.css` | Cross from ≤400 to >400 lines | +200 below 1200, +100 from 1200, +50 from 2000, +25 from 3000 |
 | Python via AST | Cross from ≤60 to >60 lines | 40 more lines |
-| Go, JS/JSX, TS/TSX, Rust, PHP, Java and Kotlin with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
+| Go, JS/JSX, TS/TSX, Rust, PHP, Java, Kotlin, Shell and CSS rules with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
 
 For Go, count from `func` through the closing brace. Match methods by
 [receiver base type](https://go.dev/ref/spec#Method_declarations) and name,
@@ -473,6 +481,20 @@ same-named helpers may match. Do not infer framework identity.
 Keep [Fallow](#adapt-mainframe-fallow-quality) complexity and clone advice
 independent. A simple, long function can warrant a size review alone.
 
+For standalone CSS, count each style rule including its nested blocks.
+Match a hash of the selector and enclosing headers. Different media queries
+and layers stay separate. Header edits can restart tracking. Skip repeated
+keys. Show lines only and check scope, cascade and specificity before reuse.
+For `.sh` and `.bash`, measure named functions through the end of their body.
+Skip heredoc text and unsupported interpreters. Preserve quoting, status
+and traps. ShellCheck and modern web checks keep their separate roles.
+
+For Go and JS/TS growth, the [optional native review](../docs/installation/native-hook-releases.md#local-desktop-acceleration)
+can add line pairs for matching bodies and separate groups of references
+in the first reported file. Check callers, shared state and dynamic references
+before extracting anything. These are current candidates, possibly pre-existing.
+A missing pair cannot establish uniqueness or cohesion.
+
 For already large code, measure net growth from the first observed size or
 the last reported size. Pick the step from that baseline, subtract reductions
 and restart from a new low.
@@ -480,7 +502,8 @@ Report a large jump once within the existing row and message bounds.
 Advise tracing callers, reusing an existing owner and separating independent
 responsibilities. Line counts alone cannot justify splitting cohesive code.
 For test paths, group cases by behavior and preserve visible assertions and
-isolated fixtures. Path conventions are hints. SQL, configuration and standalone markup and styles retain their own checks.
+isolated fixtures. Path conventions are hints. SQL, configuration and
+standalone markup retain their own checks.
 
 These are local review defaults. [ESLint](https://eslint.org/docs/latest/rules/max-lines)
 and [Checkstyle](https://checkstyle.org/checks/sizes/filelength.html) use different

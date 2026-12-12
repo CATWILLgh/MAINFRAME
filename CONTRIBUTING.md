@@ -210,7 +210,7 @@ For Rust hooks, compare the executable with the installed Python bridge using
 `parity.py` and `dispatch.py`. Exercise upgrades, rollback and registered
 callbacks with `test_native_dispatch` and the advisory fixtures in disposable
 profiles. With `MAINFRAME_TEST_NATIVE_BUNDLE` set to the absolute build directory,
-run `test_native_bundle` locally and in CI. Check routing, one hash per requested
+run `test_native_bundle test_optional_metrics` locally and in CI. Check routing, one hash per requested
 group, isolation of parser failures and preservation of bounded installations.
 Follow the [native release and verification guide](docs/installation/native-hook-releases.md).
 
@@ -245,10 +245,10 @@ Judge actual visual improvements separately on the affected screen.
 
 ### Run the quality analyzer contracts
 
-Run `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_growth test_hook_context`
+Run `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_growth test_structure test_hook_context`
 for [structure advice](hooks/README.md#adapt-mainframe-code-quality). Local and
 CI discovery cover first crossings, adaptive net growth, revision gaps, bounded state
-and test-specific advice once through both post-edit transports. Size alone never blocks.
+and single delivery of reuse and test advice through both adapters. Size alone never blocks.
 The [native checks](docs/installation/native-hook-releases.md#build-and-verify)
 cover Go, JS/JSX, TS/TSX, Rust, PHP, Java and Kotlin spans, invalid snapshots
 and Desktop callbacks with the actual binary. Check the 100 → 101 crossing, cumulative growth,
@@ -257,6 +257,8 @@ unverified-binary fallback and rollback in `test_native_dispatch` using
 Exercise mixed PHP/HTML, Java overloads, Kotlin `suspend` extensions and
 `.kts` scripts through both adapters. Verify in `test_growth` that templates
 cannot displace blocking checks and JVM scans preserve earlier priorities.
+Check CSS and Shell growth, matching bodies, separate reference groups,
+old receipts and timeouts in `test_structure` and `test_optional_metrics`.
 See the [parser comparison and measured costs](.docs/hooks/function-metrics.md).
 
 With the analyzers below on PATH, run

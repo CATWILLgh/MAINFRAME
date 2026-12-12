@@ -4,6 +4,7 @@
 This is the canonical, product-neutral implementation of one logical hook
 component with fixed advisory and guard effects:
 
+* before creation, it suggests checking a matching adjacent module for reuse;
 * after an edit, it reports newly introduced high-confidence unfinished-code,
   suppression, disabled-test, debug, or security findings;
 * a completion guard blocks only while an attributed blocking finding remains
@@ -35,6 +36,7 @@ import ast
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partial
 import hashlib
 import io
 import json
@@ -48,7 +50,7 @@ import tempfile
 import time
 import tokenize
 import tomllib
-from typing import Iterable, NamedTuple
+from typing import Callable, Iterable, NamedTuple
 
 
 MAX_FILE_BYTES = 2_000_000
@@ -118,6 +120,7 @@ class ScanResult(NamedTuple):
     issues: tuple[ScanIssue, ...]
     revision: str | None
     growth: GrowthMetrics | None = None
+    inspect: Callable[[], str] | None = None  # Verified only for this pass. Never serialized.
 
     @property
     def revalidation_channels(self) -> frozenset[str]:
@@ -1039,18 +1042,19 @@ _NATIVE_DIALECT = {
     **dict.fromkeys(_TS_EXTENSIONS, "ts"), ".tsx": "tsx", ".go": "go", ".rs": "rust",
     **dict.fromkeys(_PHP_EXTENSIONS, "php"),
     ".java": "java", ".kt": "kotlin", ".kts": "kotlin",
+    ".css": "css", ".sh": "bash", ".bash": "bash",
 }
 _FUNCTION_KIND = {
     "js": "JavaScript function", "ts": "TypeScript function", "tsx": "TypeScript function",
     "go": "Go function", "rust": "Rust function", "php": "PHP function",
-    "java": "Java method", "kotlin": "Kotlin function",
+    "java": "Java method", "kotlin": "Kotlin function", "css": "CSS rule", "bash": "Shell function",
 }
 FUNCTION_LIMITS = {"Python function": 60, **dict.fromkeys(_FUNCTION_KIND.values(), 100)}
 FILE_GROWTH_STEPS = ((3000, 25), (2000, 50), (1200, 100), (0, 200))
 FUNCTION_GROWTH_STEP = 40
 MAX_GROWTH_PATHS = 64
 MAX_GROWTH_BASES = 32
-_FILE_GROWTH_EXTENSIONS = (CODE_EXTENSIONS - {".sql"}) | _PHP_EXTENSIONS
+_FILE_GROWTH_EXTENSIONS = (CODE_EXTENSIONS - {".sql"}) | _PHP_EXTENSIONS | {".css"}
 _PYTHON_SECURITY_CHANNEL = "python-security"
 _PYTHON_ASYNC_CHANNEL = "python-async-advice"
 _PYTHON_ERROR_CHANNEL = "python-error-advice"
@@ -1317,7 +1321,13 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
         transport = NATIVE_FUNCTIONS()
         if transport is None:
             return
-        binaries = transport.resolve(set(candidates.values()))
+        # A content-only update can retain an older transport with a closed dialect map.
+        languages = set(candidates.values())
+        languages.update("structure-" + lang for lang in languages & {"go", "js", "ts", "tsx"})
+        pins = getattr(transport, "ALL_PINS", getattr(transport, "PINS", None))
+        if isinstance(pins, dict):
+            languages.intersection_update(pins)
+        binaries = transport.resolve(languages) if languages else {}
         if not binaries:
             return
         max_bytes, analyze = transport.MAX_SOURCE, transport.spans
@@ -1329,7 +1339,7 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
     token = _SCAN_DEADLINE.set(limit)
     try:
         # Preserve earlier checks' order within the shared budget.
-        priority = {"go": 0, "rust": 2, "php": 3, "java": 4, "kotlin": 4}
+        priority = {"go": 0, "rust": 2, "php": 3, "java": 4, "kotlin": 4, "bash": 5, "css": 5}
         for path, lang in sorted(candidates.items(), key=lambda item: priority.get(item[1], 1)):
             try:
                 if lang not in binaries:
@@ -1348,7 +1358,11 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
                 for name, line, lines in rows:
                     key = _state_key(name.translate(_PHP_CASE) if lang == "php" else name)
                     functions[key] = None if key in functions else FunctionMetric(name, line, lines)
-                scans[path] = scan._replace(growth=scan.growth._replace(functions=functions))
+                inspect = None
+                if len(functions) >= 2 and binaries.get("structure-" + lang):
+                    inspect = partial(_structure_hint, path, workspace, scan.revision, limit,
+                                      transport, binaries["structure-" + lang], lang)
+                scans[path] = scan._replace(growth=scan.growth._replace(functions=functions), inspect=inspect)
             except Exception:  # Keep transport failures local to this path.
                 unavailable(path)
     finally:
@@ -2891,7 +2905,10 @@ def _join_notes(*notes: str | None) -> str | None:
     sections = [section for note in notes if note for section in note.split("\n\n") if section]
     if not sections:
         return None
-    limit = (MAX_ADVISORY_CHARS - 2 * (len(sections) - 1)) // len(sections)
+    available = MAX_ADVISORY_CHARS - 2 * (len(sections) - 1)
+    if sum(map(len, sections)) <= available:
+        return "\n\n".join(sections)
+    limit = available // len(sections)
     compact = []
     for section in sections:
         if len(section) <= limit:
@@ -2937,6 +2954,51 @@ def _prune_pending(state: dict[str, object]) -> bool:
             del pending[key]
             removed = True
     return removed
+
+
+def _module_candidates(path: Path):
+    # Check only alternative entrypoints with the same import stem.
+    suffix = path.suffix
+    if suffix in _NODE_EXTENSIONS:
+        for js, ts in ((".mjs", ".mts"), (".cjs", ".cts")):
+            if suffix in (js, ts):
+                yield path.with_suffix(ts if suffix == js else js)
+                return
+        entry, extensions = "index", (".ts", ".tsx", ".js", ".jsx")
+        for ext in extensions:
+            if ext != suffix:
+                yield path.with_suffix(ext)
+    elif suffix in {".rs", ".py"}:
+        entry, extensions = ("mod" if suffix == ".rs" else "__init__"), (suffix,)
+    else:
+        return
+    for ext in extensions:
+        if path.stem != entry:
+            yield path.with_suffix("") / (entry + ext)
+        elif path.parent.name:
+            yield path.parent.with_name(path.parent.name + ext)
+
+
+def _reuse_advice(snapshots, workspace, deadline):
+    remaining = 32
+    for raw, snapshot in snapshots.items():
+        if snapshot.get("revision") != "missing":
+            continue
+        path = Path(raw)
+        for candidate in _module_candidates(path):
+            if remaining <= 0 or time.monotonic() >= deadline:
+                return None
+            if candidate == path or not _inside_workspace(candidate, workspace):
+                continue
+            remaining -= 1
+            try:
+                if candidate.resolve() != candidate or not stat.S_ISREG(candidate.lstat().st_mode):
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            pair = f"{path.relative_to(workspace)} and {candidate.relative_to(workspace)}"
+            return "Check imports for reuse or shadowing before adding a module:\n  - " + _bounded_row(pair)
+    return None
 
 
 def capture_before(
@@ -2990,7 +3052,7 @@ def capture_before(
                 })
             _save(path, state)
         _cleanup_stale(path.parent)
-        note = _join_notes(_issue_advisory(claimed))
+        note = _join_notes(_issue_advisory(claimed), _reuse_advice(snapshots, workspace, deadline))
         if recovered:
             note = _join_notes(note, _unavailable("before-edit capture").advisory)
         return QualityResult(advisory=note)
@@ -3072,33 +3134,66 @@ def _test_source(path: Path, workspace: Path) -> bool:
             or stem.endswith(("Test", "Tests", "Spec")))
 
 
-def _growth_advisory(rows: list[GrowthFinding], workspace: Path) -> str:
+def _structure_hint(path, workspace, revision, deadline, transport, binary, lang):
+    # Only the first reported path, after unlocking. Never displace core checks.
+    if time.monotonic() >= deadline:
+        return ""
+    token = _SCAN_DEADLINE.set(min(deadline, time.monotonic() + 0.2))
+    try:
+        source = _read_source(path, workspace, max_bytes=transport.MAX_SOURCE)
+        if not source or source.revision != revision:
+            return ""
+        hints = transport.structure(binary, lang, source.text, run=_run_scanner)
+        tips = {}
+        for kind, a, b in hints or ():
+            label = "compare matching bodies" if kind == "clone" else "check groups for shared state"
+            tips.setdefault(kind, f"{label} at {a}/{b}")
+        return " · ".join(tips.values())
+    except Exception:  # Older transports and timeouts must preserve the size review.
+        return ""
+    finally:
+        _SCAN_DEADLINE.reset(token)
+
+
+def _growth_advisory(rows: list[GrowthFinding], workspace: Path, hint: str = "") -> str:
     locations: list[str] = []
     for i, row in enumerate(rows):
         # The context compactor may retain only one row. Put related deltas
         # on opposite sides of the path so middle elision preserves both.
         if row.kind == "file" and i + 1 < len(rows) and rows[i + 1].path == row.path:
             continue
+        binding = "CSS rule" if row.kind == "CSS rule" else f"`{row.name}`"
         if row.name and i and rows[i - 1].kind == "file" and rows[i - 1].path == row.path:
             file = rows[i - 1]
             locations.append(f"file {file.before} -> {file.after} · {_display_path(row.path, workspace)}:"
-                             f"{row.line} · `{row.name}` {row.before} -> {row.after}")
+                             f"{row.line} · {binding} {row.before} -> {row.after}")
             continue
         path = _display_path(row.path, workspace)
         limit = FILE_LENGTH_THRESHOLD if row.kind == "file" else FUNCTION_LIMITS[row.kind]
         if row.name:
-            path += f":{row.line} `{row.name}`"
+            path += f":{row.line}"
+            if row.kind != "CSS rule":
+                path += f" {binding}"
         change = (f"crossed {limit} lines" if row.before <= limit
                   else f"grew by {row.after - row.before} lines")
         locations.append(f"{row.kind}: {path} {change} ({row.before} -> {row.after})")
-    tests = {_test_source(row.path, workspace) for row in rows}
+    if hint:
+        locations.insert(1, hint)
+    types = {row.path.suffix.lower() for row in rows}
+    special = _SHELL_EXTENSIONS | {".css"}
+    tests = {row.path for row in rows if _test_source(row.path, workspace)}
     advice = []
-    if False in tests:
+    if any(row.path not in tests and row.path.suffix.lower() not in special for row in rows):
         advice.append("Trace callers. Reuse an existing owner or separate independent responsibilities.")
-    if True in tests:
-        advice.append("Group tests by behavior. Keep assertions visible and fixtures isolated.")
-    return ("Code structure review (no forced split):\n"
-            + _bounded_locations(locations) + "\n" + " ".join(advice))
+    heading = "Code structure review (no forced split)"
+    if tests:
+        heading += " · keep assertions visible"
+        advice.append("Group tests by behavior and isolate fixtures.")
+    if ".css" in types:
+        advice.append("Reuse styles. Preserve cascade, scope and specificity.")
+    if types & _SHELL_EXTENSIONS:
+        advice.append("Separate shell steps carefully. Preserve quoting, exit status and traps.")
+    return heading + ":\n" + _bounded_locations(locations) + "\n" + " ".join(advice)
 
 
 def record_after(
@@ -3256,10 +3351,11 @@ def record_after(
         _cleanup_stale(path.parent)
         blocking_rows = [item for item in new_rows if item[1].blocking]
         review_rows = [item for item in new_rows if not item[1].blocking]
+        inspect = scanned[growth_rows[0].path].inspect if growth_rows else None
         note = _join_notes(
             _advisory(blocking_rows, workspace) if blocking_rows else None,
             _review_advisory(review_rows, workspace) if review_rows else None,
-            _growth_advisory(growth_rows, workspace) if growth_rows else None,
+            _growth_advisory(growth_rows, workspace, inspect() if inspect else "") if growth_rows else None,
             _issue_advisory(claimed),
         )
         if recovered_before or recovered_after or expired_before or expired_after or unavailable:

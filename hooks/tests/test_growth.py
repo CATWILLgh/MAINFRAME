@@ -210,7 +210,7 @@ class GrowthTests(unittest.TestCase):
         for extension in QUALITY._EDIT_EXTENSIONS:
             with self.subTest(extension=extension):
                 current = QUALITY._growth_metrics("\n" * 800, extension)
-                if extension not in QUALITY.CODE_EXTENSIONS | {".phtml"} or extension == ".sql":
+                if extension not in QUALITY.CODE_EXTENSIONS | {".phtml", ".css"} or extension == ".sql":
                     self.assertIsNone(current)
                     continue
                 before = {"available": True, "growth": {"lines": 600}}

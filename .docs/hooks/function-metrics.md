@@ -318,3 +318,72 @@ All cases completed. Mixed medians were within 0.6 ms and some tails
 increased. Expect less benefit when every group is needed, or when ZCode
 routes Bash directly to Python for an active session database. These are
 local fixture measurements. Compare within one run.
+
+## Structural review
+
+[ESLint](https://eslint.org/docs/latest/rules/max-lines) treats length as a
+configurable signal. MAINFRAME shortens the reminder interval as the baseline
+grows. The [steps](../../hooks/README.md#adapt-mainframe-code-quality) are
+local choices. For tests, prefer [readable expectations](https://testing.googleblog.com/2019/12/testing-on-toilet-tests-too-dry-make.html)
+and [table-driven cases](https://go.dev/wiki/TableDrivenTests) when the check
+stays the same. A repeated expectation can be worth keeping.
+
+Before creation, inspect neighboring paths only. [TypeScript resolution](https://www.typescriptlang.org/docs/handbook/modules/reference.html#file-extension-substitution)
+motivates checking JS/TS file pairs and directory entrypoints. Resolution
+depends on the project. Find other owners with targeted searches such as
+`git grep -n -F -e calculateDiscount -- src tests` and check new files
+separately. [Git grep](https://git-scm.com/docs/git-grep) defaults to tracked
+files. Trace the contract before sharing code.
+
+The [Rust review](../../native/mainframe-hooks/src/functions/structure.rs)
+compares disjoint named declarations within a single file. Like
+[PMD CPD](https://pmd.github.io/pmd/pmd_userdocs_cpd.html) it uses a token
+minimum. Require a whole matching body with at least 40 leaves, preserving
+parse shape, identifiers, operators and literals. Comments and layout alone
+need not match. Parameters, surrounding state and effect contracts may differ.
+Keep the broader Fallow comparison independent.
+
+The [reference graph](../../native/mainframe-hooks/src/functions/structure/groups.rs)
+uses connected components, an idea shared with [LCOM4](https://www.aivosto.com/project/help/pm-oo-cohesion.html).
+Here edges come from direct in-file references, including callbacks,
+JSX components and same-receiver methods. Report two components of at
+least two declarations each. Ignore isolated nodes. Ambiguous names,
+shadowing and some dynamic calls suppress grouping. Initializers, shared
+state and external wiring can still connect groups. Cap inspection at
+100,000 syntax nodes, depth 96 and 1,024 definitions.
+
+[CSS and shell collectors](../../native/mainframe-hooks/src/functions/styles_shell.rs)
+use the published [CSS](https://github.com/tree-sitter/tree-sitter-css/blob/v0.25.0/grammar.js)
+and [Bash](https://github.com/tree-sitter/tree-sitter-bash/blob/v0.25.1/grammar.js)
+grammars. As in [Stylelint](https://stylelint.io/user-guide/rules/no-duplicate-selectors/),
+parent context matters. A 64-bit key includes selector and ancestor spelling.
+A collision can conflate rules. Bash supports simple named functions in
+scripts with no shebang or a recognized sh/bash interpreter, including
+`env` and `env -S`. Neither parser executes the source.
+
+### Measured cost on macOS ARM64
+
+Compare release builds at `821c761` and this change using
+`python3 -B native/mainframe-hooks/tests/benchmark_bundle.py OLD_DIR NEW_DIR`.
+Both profiles use the current detector. Each cell below shows median / p90
+milliseconds from interleaved samples after two warmups. Use 20 pairs for
+transport and nine complete edit cycles including pre and post callbacks.
+
+| Workload | Codex previous | Codex current | ZCode previous | ZCode current |
+| --- | ---: | ---: | ---: | ---: |
+| Silent shell | 8.76 / 10.77 | 8.93 / 10.52 | 8.74 / 10.24 | 8.66 / 10.59 |
+| Paired Go spans, 100 lines | 9.39 / 10.99 | 10.98 / 12.64 | 8.45 / 9.05 | 9.66 / 10.01 |
+| Paired Go, TSX, Kotlin spans, 800 lines each | 34.45 / 37.73 | 36.01 / 39.62 | 36.03 / 36.99 | 37.09 / 38.76 |
+| Go edit, one function | 179.14 / 200.56 | 188.25 / 226.31 | 177.22 / 181.89 | 178.91 / 187.77 |
+| Go edit, two reference groups | 177.96 / 225.83 | 182.41 / 208.14 | 183.79 / 228.20 | 183.99 / 197.82 |
+
+The split executables grew from 15,585,808 to 17,200,032 bytes. The combined
+build grew from 13,943,472 to 15,478,800. The larger systems executable
+increases hashing work even for Go. All measured callbacks completed.
+Small samples and variable tails limit comparisons.
+
+For 30 direct warmed launches including stdin and JSON decoding, 1,000
+three-line CSS rules in media queries took 6.49 / 7.23 ms and 1,000
+three-line Bash functions took 4.72 / 4.91 ms. Five hundred disconnected
+pairs of functions took 7.39 / 7.75 ms in Go and 7.08 / 7.94 ms in TSX.
+These exclude receipt verification and the other edit checks.

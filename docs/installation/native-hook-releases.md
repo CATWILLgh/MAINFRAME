@@ -27,7 +27,7 @@ python3 -B tests/dispatch.py target/release/mainframe-dispatch
 python3 -B tests/dev_servers.py target/release/mainframe-hooks
 MAINFRAME_TEST_NATIVE_BINARY="$PWD/target/release/mainframe-hooks" \
   MAINFRAME_TEST_NATIVE_BUNDLE="$PWD/target/release" \
-  PYTHONPATH=../../tests:../.. python3 -B -m unittest test_native_dispatch test_native_bundle \
+  PYTHONPATH=../../tests:../.. python3 -B -m unittest test_native_dispatch test_optional_metrics test_native_bundle \
   test_codex_current.CurrentCodexDeliveryTests.test_pinned_native_selection_through_installer
 ```
 
@@ -54,9 +54,9 @@ python3 -B install.py zcode plan --surface desktop \
 
 The [bundle checksum](../../installer/native_bundle.py) binds four executables
 in order. `mainframe-dispatch` runs callbacks, `mainframe-systems` handles
-Go, Rust, PHP and Java, `mainframe-web` handles JS/TS and `mainframe-kotlin`
+Go, Rust, PHP, Java and Bash, `mainframe-web` handles JS/TS and CSS, and `mainframe-kotlin`
 handles Kotlin. The installer checks the set before executing any member.
-All eight dialect probes must pass. Check `native_bundle_sha256` for the
+All eight core dialect probes must pass. Check `native_bundle_sha256` for the
 set and `dispatch_sha256` for the registered command. Parser-only updates
 keep the same command when the dispatcher bytes are unchanged.
 
@@ -69,7 +69,9 @@ Establish trust in the build before computing its checksum.
 Even `plan` and `verify` run the supplied executable's `--check-dispatch` in
 a temporary layout with planned Python sources. They also probe `functions-v1`
 using synthetic Go, JS, TS, TSX, Rust, mixed PHP/HTML, Java and Kotlin inputs.
-The JVM probes check `X.f(int)` and `String::f(Int)`. They download nothing.
+The JVM probes check `X.f(int)` and `String::f(Int)`. Separate optional
+probes cover CSS rules, Bash functions and `structure-v1` for Go, JS, TS
+and TSX. Older builds retain their proven subset. Probes download nothing.
 [Each dialect](../../installer/function_metrics.py) requires its own successful
 probe bound to the executable that parses it. Retained builds keep only previously
 verified dialects. Dispatch-only builds keep file advice. Rollback removes the pins.
@@ -116,7 +118,9 @@ installation receipt, ownership, mode and SHA-256 before invoking the optional
 [TS and TSX](https://github.com/tree-sitter/tree-sitter-typescript),
 [Rust](https://github.com/tree-sitter/tree-sitter-rust),
 [PHP](https://github.com/tree-sitter/tree-sitter-php),
-[Java](https://github.com/tree-sitter/tree-sitter-java) and
+[Java](https://github.com/tree-sitter/tree-sitter-java),
+[CSS](https://github.com/tree-sitter/tree-sitter-css),
+[Bash](https://github.com/tree-sitter/tree-sitter-bash) and
 [Kotlin](https://github.com/joowani/tree-sitter-kotlin) grammars
 compile into the selected executables. No parser install, project build or SDK is needed
 for spans. Syntax checks still use `gofmt`, Oxlint and `rustfmt`.
@@ -127,7 +131,7 @@ transport and cannot opt into acceleration.
 
 Run after existing edit checks, within their deadline. On mixed patches
 process Go, JS/TS, Rust and PHP in that order, then Java and Kotlin at
-equal priority. Allow 850 ms per
+equal priority, followed by CSS and Shell. Allow 850 ms per
 phase and 600 ms per child. Limit each snapshot to 256 KiB UTF-8, 1,024
 functions, 256 bytes per qualified name and 64 KiB of JSON output.
 Exit 0 returns complete `[name, startLine, lineCount]` rows. Exit 2 skips
@@ -135,8 +139,17 @@ incomplete or out-of-bounds inputs. Operational failures get a bounded
 advisory once per scope. Preserve [file growth and blockers](../../hooks/README.md#adapt-mainframe-code-quality)
 independently. After activation verify a Go method, a TSX component, an
 async Rust method, a PHP trait method, a `.phtml` function, a Java overload,
-a Kotlin `suspend` extension and a `.kts` function each produce
+a Kotlin `suspend` extension, a `.kts` function, a CSS rule and a Bash function each produce
 one post-edit review at 100 → 101 lines and no completion block.
+
+For a growth notice on the first reported file with two or more measured
+bindings, allow one optional inspection after unlocking. Recheck the revision,
+reuse the verified parser within the phase and spend at most 200 ms of its
+remaining scanner budget. Failures leave size and quality advice intact.
+For direct inspection use `mainframe-hooks structure-v1 tsx < View.tsx` with
+a trusted build. Up to four JSON triples give `clone` or `groups` and two
+1-based lines. The hook shows at most one pair per kind. See the
+[limits and cost comparison](../../.docs/hooks/function-metrics.md#structural-review).
 
 Measure local launch cost with `python3 -B native/mainframe-hooks/tests/benchmark.py "$bundle/mainframe-dispatch"`.
 The fixture interleaves two Python controls with the accelerated registration

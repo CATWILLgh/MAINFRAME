@@ -4,7 +4,8 @@ import os
 from pathlib import Path
 
 from .core import Conflict, digest, regular_bytes
-from .function_metrics import BUNDLE, GROUPS, PARSER, PINS, bundle_digest, bundle_parts, verified_metadata
+from .function_metrics import (ALL_PINS, BUNDLE, GROUPS, OPTIONAL, PARSER, PINS,
+                               bundle_digest, bundle_parts, verified_metadata)
 
 
 def read_build(directory):
@@ -63,6 +64,10 @@ def prepare_parsers(root, previous, artifacts, parts, payloads):
             raise Conflict("Restore the verified parser bundle or select --python-hooks.")
         artifacts[path] = (data, 0o700, PARSER, False)
     pins = {PINS[lang]: parts[group] for group, members in GROUPS.items() for lang in members}
+    if payloads is None:
+        for group, keys in OPTIONAL.items():
+            pins.update({ALL_PINS[key]: parts[group] for key in keys
+                         if previous.get(ALL_PINS[key]) == parts[group]})
     return {BUNDLE: bundle_digest(parts), **pins}
 
 

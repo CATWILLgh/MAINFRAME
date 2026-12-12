@@ -497,7 +497,8 @@ class CodeQualityTests(unittest.TestCase):
         }
         for extension, (source, language) in cases.items():
             with self.subTest(extension=extension):
-                path = self.workspace / "new" / f"worker{extension}"
+                # Each syntax fixture creates a fresh module without a sibling entrypoint.
+                path = self.workspace / f"new-{extension[1:]}" / f"worker{extension}"
                 self.assertEqual(self.capture(extension, "create", path), QUALITY.QualityResult())
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(source, encoding="utf-8")

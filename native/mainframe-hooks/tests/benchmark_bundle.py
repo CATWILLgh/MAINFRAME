@@ -9,8 +9,8 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from installer.native_bundle import Bundle, bundle_digest, read_build
 from test_native_dispatch import NativeDispatchTests, digest, run
 
@@ -59,13 +59,19 @@ class Profile:
                         raise AssertionError(rows)
         return measure
 
-    def edit(self, lang):
+    def edit(self, lang, *, groups=False):
         path = self.work / ("Store.kt" if lang == "kotlin" else "Store.go")
         before, after = source(lang, 100), source(lang, 101)
 
+        if groups:
+            extra = "func A() { B() }\nfunc B() {}\nfunc C() { D() }\nfunc D() {}\n"
+            before += extra
+            after += extra
+        check_groups = groups and "structure-go" in self.metrics.resolve({"structure-go"})
+
         def measure(index):
             path.write_text(before)
-            data = dict(cwd=str(self.work), session_id=f"{lang}-{index}", tool_use_id=str(index))
+            data = dict(cwd=str(self.work), session_id=f"{lang}-{groups}-{index}", tool_use_id=str(index))
             if self.product == "codex":
                 cmd = (f"*** Begin Patch\n*** Update File: {path.name}\n@@\n"
                        "+    paint();\n     finish();\n*** End Patch\n")
@@ -78,6 +84,8 @@ class Profile:
             path.write_text(after)
             post = run(self.commands("PostToolUse"), dict(data, hook_event_name="PostToolUse",
                                                         tool_response=response), cwd=self.work)
+            if (b"shared state at 103/105" in post) != check_groups:
+                raise AssertionError(post)
             if (pre or post.count(b"100 -> 101") != 1 or SAMPLES[lang][2].encode() not in post
                     or b"unavailable" in post or b"permissionDecision" in post):
                 raise AssertionError((pre, post))
@@ -105,9 +113,16 @@ def main():
     base = args.baseline.resolve()
     directory = args.bundle.resolve()
     payloads, parts = read_build(directory)
-    print("bytes", base.stat().st_size, {k: len(v) for k, v in payloads.items()})
-    builds = [(base, digest(base.read_bytes())), Bundle(directory, bundle_digest(parts))]
-    print("median/p90 ms    single    split")
+    if base.is_dir():
+        prior, hashes = read_build(base)
+        previous = Bundle(base, bundle_digest(hashes))
+        size = sum(map(len, prior.values()))
+    else:
+        previous = (base, digest(base.read_bytes()))
+        size = base.stat().st_size
+    print("bytes", size, {k: len(v) for k, v in payloads.items()})
+    builds = [previous, Bundle(directory, bundle_digest(parts))]
+    print("median/p90 ms    baseline    split")
     for product in ("codex", "zcode"):
         fixtures = []
         profiles = []
@@ -124,6 +139,7 @@ def main():
                     compare(f"{product} {lang} {size}", [p.pair(languages, size) for p in profiles])
             for lang in ("go", "kotlin"):
                 compare(f"{product} edit {lang}", [p.edit(lang) for p in profiles], 9)
+            compare(product + " edit groups", [p.edit("go", groups=True) for p in profiles], 9)
         finally:
             for fixture in fixtures:
                 fixture.doCleanups()

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from . import native_bundle
-from .function_metrics import BUNDLE, GROUPS, PINS
+from .function_metrics import ALL_PINS, BUNDLE, GROUPS, OPTIONAL, PINS
 from .core import Conflict, digest, observed, regular_bytes
 
 
@@ -24,7 +24,7 @@ def preserve_bounded_transport(adapter, previous, artifacts):
     artifacts[path] = (data, mode, component, retain)
 
 
-def _probe_metrics(probe, checksum, languages=PINS):
+def _probe_metrics(probe, checksum, languages=ALL_PINS):
     samples = {
         "go": (b"package p\nfunc F() {}\n", "F", 2),
         "rust": (b"async fn F() {}\n", "F", 1),
@@ -34,18 +34,29 @@ def _probe_metrics(probe, checksum, languages=PINS):
         "tsx": (b"const F = React.memo((p: Props) => <div/>);", "F", 1),
         "java": (b"class X { void f(int n) {} }", "X.f(int)", 1),
         "kotlin": (b"suspend fun String.f(n: Int) = n", "String::f(Int)", 1),
+        "bash": (b"F() { :; }\n", "F", 1),
+        "css": (b".x {}", "f8682417ecc49e31", 1),
     }
+    web = b"function a() { b() }\nfunction b() {}\nfunction c() { d() }\nfunction d() {}\n"
     pins = {}
     # Keep receipt bytes stable when the next plan retains this build.
-    for language in languages:
-        source, name, line = samples[language]
+    for key in languages:
+        language = key.removeprefix("structure-")
+        if key == language:
+            protocol = "functions-v1"
+            source, name, line = samples[language]
+            expected = f'[["{name}",{line},1]]'.encode()
+        else:
+            protocol = "structure-v1"
+            source = b"package p\n" + web.replace(b"function", b"func") if language == "go" else web
+            expected = b'[["groups",2,4]]' if language == "go" else b'[["groups",1,3]]'
         try:
-            result = subprocess.run([probe, "functions-v1", language], input=source,
+            result = subprocess.run([probe, protocol, language], input=source,
                                     capture_output=True, timeout=1)
         except (OSError, subprocess.TimeoutExpired):
             continue
-        if (result.returncode, result.stdout, result.stderr) == (0, f'[["{name}",{line},1]]'.encode(), b""):
-            pins[PINS[language]] = checksum
+        if (result.returncode, result.stdout, result.stderr) == (0, expected, b""):
+            pins[ALL_PINS[key]] = checksum
     return pins
 
 
@@ -66,7 +77,7 @@ def prepare(adapter, product, previous, artifacts, build, python_hooks):
         checksum = prior
         if BUNDLE in previous:
             parts = native_bundle.retained_parts(previous)
-        metrics = {pin: checksum for pin in PINS.values() if previous.get(pin) == checksum}
+        metrics = {pin: checksum for pin in ALL_PINS.values() if previous.get(pin) == checksum}
     if not isinstance(checksum, str) or not re.fullmatch("[0-9a-f]{64}", checksum):
         raise Conflict("Expected a complete native hook SHA-256.")
     path = adapter.hooks / ("mainframe-hooks-" + checksum)
@@ -104,8 +115,10 @@ def prepare(adapter, product, previous, artifacts, build, python_hooks):
                     parser = root / group
                     parser.write_bytes(payloads[group])
                     parser.chmod(0o700)
-                    if len(_probe_metrics(parser, parts[group], languages)) != len(languages):
+                    pins = _probe_metrics(parser, parts[group], languages + OPTIONAL.get(group, ()))
+                    if any(PINS[lang] not in pins for lang in languages):
                         raise Conflict(f"Rebuild the native {group} parser against the current dialects.")
+                    metrics.update(pins)
             else:
                 metrics = _probe_metrics(probe, checksum)
     if not os.access("/usr/bin/openssl", os.X_OK):
