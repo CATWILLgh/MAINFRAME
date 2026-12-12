@@ -623,7 +623,14 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
         detector = _load_detector(name)
         if detector is None:
             return None
-        reason = detector.check_patch(_workspace(data), _edit_patch(data, patch))
+        workspace = _workspace(data)
+        edit = _edit_patch(data, patch)
+        reason = detector.check_patch(workspace, edit)
+        # A shell patch may also address the tool cwd's own repository.
+        if not reason and data.get("parent_tool_use_id") and "workspace_cwd" in data:
+            local = _workspace({"cwd": data.get("cwd")})
+            if local and local != workspace:
+                reason = detector.check_patch(local, edit)
         return _deny(reason) if isinstance(reason, str) and reason else None
     if name == PRE_SHELL_TRANSPORT:
         return _dispatch_combined(PRE_SHELL_HOOKS, state, data, shell_cwd=shell_cwd)

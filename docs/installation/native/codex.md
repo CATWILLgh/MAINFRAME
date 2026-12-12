@@ -27,6 +27,8 @@ or Fallow state. Explicitly remote patches skip local file checks. Remote
 Bash retains context-free guards. For [intercepted shell patches](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/core/tests/suite/hooks_intercepted_patch_tests.rs#L741-L770)
 the matched pre/post pair uses the inner tool ID. Paths resolve from the
 effective tool directory and attribution uses the outer workspace.
+The stateless TODO guard checks both the outer workspace and a distinct
+Git root at the tool directory.
 
 The [catalog probe](../../../tests/probes/codex_desktop_contract.py) ran
 with the bundled engine in two disposable homes, once with Python and once

@@ -236,6 +236,15 @@ def edit_cases(layout):
                        layout.patch("*** Add File: todos/fixture.md\n+incomplete\n",
                                     cwd=str(layout.project / ".docs")),
                        delegated=True, expected='"permissionDecision": "deny"')
+        nested = layout.project / "nested"
+        subprocess.run(["git", "init", "-q", str(nested)], env=layout.env, check=True)
+        (nested / ".docs").mkdir()
+        for owner in (nested, layout.project):
+            layout.compare("intercepted patch checks " + owner.name, TODO,
+                           layout.patch(f"*** Add File: {owner}/.docs/todo\n+invalid\n",
+                                        cwd=str(nested), workspace_cwd=str(layout.project),
+                                        parent_tool_use_id="parent"),
+                           delegated=True, expected='"permissionDecision": "deny"')
     else:
         readme = layout.event("Edit", {"file_path": "README.md", "old_string": "Before", "new_string": "After"})
         layout.compare("plain documentation update", TODO, readme, delegated=False, expected="")

@@ -108,6 +108,18 @@ const View = () => <><button className="x"/><input className="x"/><select classN
         self.assertEqual(self.after("extra-control"), QUALITY.QualityResult())
         self.assertEqual(QUALITY.check_completion("web", self.workspace, state_root=self.state), QUALITY.QualityResult())
 
+    def test_transition_duration_tokens_survive_the_prefilter(self):
+        with mock.patch.object(QUALITY.shutil, "which", return_value=None) as lookup:
+            self.assert_web_lines("panel.css", ".all { transition-property: opacity; }",
+                                  "explicit-transition-properties", [])
+            lookup.assert_not_called()
+        source = """.panel { transition: all /* fade */ 150ms ease; }
+.open { transition: all +100ms; }
+.closing { transition: all 1e-1s; }
+.reset { transition: all 0e2s; }
+.other { transition: opacity 1s; }"""
+        self.assert_web_lines("panel.css", source, "explicit-transition-properties", [1, 2, 3])
+
     def test_transition_advice_uses_real_declarations_and_keeps_validation(self):
         source = """/* .example { transition: all 5s } */
 .label::after { content: 'transition: all 1s'; }

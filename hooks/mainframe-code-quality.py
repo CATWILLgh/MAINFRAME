@@ -517,7 +517,8 @@ _WEB_MOTION_RULE = r"""
 const motion = meta('explicit-transition-properties','local-motion',{kind:'css',fastTokens:[':'],matchRule(rule){
   for (const {property,value} of rule.declarations) {
     if (property.toLowerCase() !== 'transition') continue;
-    const duration = /^all\s+((?:\d+\.)?\d+|\.\d+)m?s\b/i.exec(value.trim());
+    const tokens = value.replace(/\/\*[\s\S]*?\*\//g, ' ').trim();
+    const duration = /^all\s+([+]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)m?s\b/i.exec(tokens);
     if (duration && Number(duration[1]) > 0) return {message:'Name the properties that should transition.'};
   }
   return null;
@@ -1622,7 +1623,7 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
     style_candidate = extension in _WEB_STYLE_EXTENSIONS or (
         extension in _NODE_EXTENSIONS and re.search(r"\bcss\s*`", text)
     )
-    if style_candidate and re.search(r"\btransition\s*:\s*all\s+(?:(?:\d+\.)?\d+|\.\d+)m?s\b", lower):
+    if style_candidate and re.search(r"(?<![\w-])transition\s*(?:/\*|:\s*(?:all\b|/\*))", lower):
         guides.append("explicit-transition-properties")
     if style_candidate and ":invalid" in lower and ("input" in lower or "textarea" in lower):
         guides.append("validate-input-after-interaction")
