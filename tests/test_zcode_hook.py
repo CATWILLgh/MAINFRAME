@@ -328,6 +328,8 @@ class ZCodeHookFixture(unittest.TestCase):
         for filename, source, finding in (
             ("worker.cts", "export const result: number = ;\n", ":1 — TypeScript syntax error"),
             ("settings.yml", "limit: 1\nlimit: 2\n", ":2 — YAML duplicate key"),
+            ("screen.tsx", 'import {Button} from "./ui";\nexport const Save = () => <button className="save"/>;\n',
+             ":2 — Modern Web review-control-reuse"),
         ):
             with self.subTest(filename=filename):
                 path = project / "new" / filename

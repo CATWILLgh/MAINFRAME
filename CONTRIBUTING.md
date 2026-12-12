@@ -201,6 +201,15 @@ separate adapter tests on the requested surface. These are development and
 acceptance checks; an ordinary installation follows the bounded product
 procedure without replaying this development suite or starting model probes.
 
+For frontend reuse guidance, run `PYTHONPATH=tests python3 -B -m unittest test_typescript_recon test_codex_skill_reminder test_skill_profiles`.
+Use the [web hook tests](hooks/tests/test_web_quality.py) with the prepared
+runtime for introduced findings, exclusions and advisory delivery. CI discovers
+these suites. For the optional rendered check, pass an isolated offline
+Playwright context to `checkLayout(context)` in
+[the layout probe](tests/probes/frontend-layout.mjs). It checks overflow,
+control sizes and bounded inspection at two widths on synthetic content.
+Judge actual visual improvements separately on the affected screen.
+
 ### Run the quality analyzer contracts
 
 `hooks/tests/test_code_quality.py` combines in-process lifecycle checks with

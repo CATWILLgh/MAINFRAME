@@ -10,6 +10,8 @@ trigger semantics, exclusions, relative links, and progressive disclosure.
 Nested resources belong to the skill; they are not separate components.
 Copy only the assigned notices from the repository's `LICENSES/` into each
 installed skill's `LICENSES/`, byte for byte. Include
+[Unslop](../../../THIRD_PARTY_NOTICES.md#frontend-design-references)
+for `mainframe-frontend`,
 [go-anything](../../../THIRD_PARTY_NOTICES.md#go-backend-migration)
 for `mainframe-go-backend`,
 [LeanREA and REA](../../../THIRD_PARTY_NOTICES.md#shipped-software-analysis)

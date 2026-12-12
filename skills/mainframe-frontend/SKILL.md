@@ -1,21 +1,25 @@
 ---
 name: mainframe-frontend
-description: React web UI design, implementation, review, or debugging, including visual plans, screenshots, layout, accessibility, browser APIs, compatibility, and performance.
+description: Design, implement, review or debug React web UI. Improve generic or inconsistent screens, reuse components and assess screenshots, layout, accessibility, browser APIs, compatibility and performance.
 ---
 
 # React frontend design and engineering
 
 For discussion or review, give specific observations or a proposal. Check
-feedback against available screenshots, the rendered UI and product constraints.
-For authorized changes, trace the affected journey through its package,
-components, data and tests. If ownership is unclear, use
-[reconnaissance](references/recon.md) or the [recon script](scripts/recon.mjs)
-and confirm imports, providers and registration.
+feedback against screenshots, the rendered UI and product constraints.
+For changes, trace the journey through its package, data and tests.
+
+**Before adding or restyling UI**, look for the closest shipped screen. Follow
+available imports to [shared components](references/components-and-interaction.md),
+variants and theme tokens. Reuse the composition that already works. Identify
+the concrete gap before introducing a new pattern. When ownership is unclear,
+use [reconnaissance](references/recon.md) or the [recon script](scripts/recon.mjs)
+and confirm registration, providers and consumers.
 
 - **Visual decisions.** Start with [Unslop](references/visual-direction.md).
-  Match small edits to the existing product. For new screens or redesigns,
-  choose a hierarchy that serves the audience and task. Compare the rendered
-  result with the baseline or intended direction.
+  Match small edits to the product. For new screens or redesigns, establish
+  the first read, next action and product-specific focal content. Without an
+  existing system, derive a small reusable set of styles from that direction.
 - **New UI and demos.** Build in React with project primitives, tokens
   and local assets. Use [Stageshow](references/product-demos.md) for product
   illustrations and demo scenes. Use Unslop for the surrounding page and
@@ -27,7 +31,8 @@ and confirm imports, providers and registration.
   business state on the server. Use `mainframe-testing` with
   [frontend testing](references/testing.md) for reachable outcomes and recovery.
 - **Rendered changes.** Use [browser verification](references/browser-verification.md)
-  to check appearance, exercise interactions and watch changed motion.
+  to compare against the baseline or intended direction. Exercise interactions,
+  watch motion and correct visible regressions before handoff.
 
 ## Read for the decision at hand
 

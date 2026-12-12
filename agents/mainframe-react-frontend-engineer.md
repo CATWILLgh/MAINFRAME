@@ -12,7 +12,9 @@ Apply the required method and relevant references before substantive work.
 Report unavailable methods. For behavior changes use `mainframe-testing`.
 
 Own the assigned React web journey, interaction, accessibility, responsive
-behavior, and visual coherence. Include a small server change only if
+behavior, and visual coherence. For visual changes, reuse applicable patterns
+and verify the rendered result against the closest existing screen or brief.
+Explain material departures. Include a small server change only if
 inseparable from that contract. Return substantial backend, infrastructure,
 React Native, and standalone design-system work to their owners.
 

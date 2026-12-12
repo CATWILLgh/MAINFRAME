@@ -154,6 +154,35 @@ class ReminderTests(unittest.TestCase):
         self.data['tool_input']['command']='cat server/app.py'
         self.assertIsNone(self.invoke())
 
+    def test_react_read_and_role_get_one_reuse_hint_each(self):
+        skill = self.home / "skills/mainframe-frontend/SKILL.md"
+        skill.parent.mkdir()
+        shutil.copyfile(ROOT / "skills/mainframe-frontend/SKILL.md", skill)
+        (self.project / "package.json").write_text('{"dependencies":{"react":"19","react-dom":"19"}}')
+        (self.project / "src").mkdir()
+        (self.project / "src/components/ui").mkdir(parents=True)
+        (self.project / "DESIGN.md").write_text("private-marker")
+        (self.project / "src/theme.ts").symlink_to(self.project / "DESIGN.md")
+        (self.project / "src/main.tsx").write_text('import {createRoot} from "react-dom/client";\ncreateRoot(el).render(<App/>);')
+        (self.project / "src/Page.tsx").write_text('export const Page = () => <div>private-marker</div>')
+        self.data["tool_input"]["command"] = "cat src/Page.tsx"
+        self.write_call({"cmd": "cat src/Page.tsx", "workdir": str(self.project)})
+        for recipient in ("parent", "child"):
+            if recipient == "child":
+                self.data.update(hook_event_name="SubagentStart", agent_id="child",
+                                 agent_type="mainframe-react-frontend-engineer")
+            message = self.invoke()
+            self.assertIn("mainframe-frontend", message)
+            self.assertIn("recon.mjs", message)
+            if recipient == "parent":
+                self.assertIn("DESIGN.md", message)
+                self.assertIn("src/components/ui", message)
+            else:
+                self.assertNotIn("DESIGN.md", message)
+            self.assertNotIn("src/theme.ts", message)
+            self.assertNotIn("private-marker", message)
+            self.assertIsNone(self.invoke())
+
     def test_role_start_is_exact_and_deduplicates_with_reads(self):
         skill=self.home/'skills/mainframe-research/SKILL.md';skill.parent.mkdir(parents=True)
         skill.write_text('---\nname: mainframe-research\ndescription: research\n---\n')

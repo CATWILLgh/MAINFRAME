@@ -199,6 +199,55 @@ const tsconfigs = fs.readdirSync(packageRoot)
   .sort();
 
 const limitations = componentConfig.limitation ? [componentConfig.limitation] : [];
+// Fixed names only. Do not copy component names, design text or arbitrary paths
+// from a consuming repository into the report.
+const designCandidates = { guidance: [], styles: [], controls: {} };
+function localMarker(base, name) {
+  try {
+    const parts = name.split("/");
+    const leaf = parts.pop();
+    for (const part of parts) {
+      base = path.join(base, part);
+      if (!fs.lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) return;
+    }
+    return fs.lstatSync(path.join(base, leaf), { throwIfNoEntry: false });
+  } catch {
+    limitations.push(`Could not inspect ${name}`);
+  }
+}
+const controlName = /^(button|input|textarea|checkbox|select|combobox|switch|dialog|modal|popover|menu|tabs|table|badge|card|toolbar|tooltip|toast|pagination|formfield|data-table|dropdown-menu)$/i;
+for (const base of new Set([packageRoot, repositoryBoundary])) {
+  if (localMarker(base, "DESIGN.md")?.isFile()) {
+    designCandidates.guidance.push(path.relative(packageRoot, path.join(base, "DESIGN.md")));
+  }
+}
+for (const dir of ["", "src/", "styles/", "src/styles/", "app/", "src/app/"]) {
+  for (const name of ["tokens.css", "theme.css", "globals.css", "theme.ts", "tokens.ts"]) {
+    if (localMarker(packageRoot, dir + name)?.isFile()) designCandidates.styles.push(dir + name);
+  }
+}
+for (const dir of ["components/ui", "src/components/ui", "src/ui", "ui", "components", "src/components", "src/shared/ui"]) {
+  let handle;
+  try {
+    if (!localMarker(packageRoot, dir)?.isDirectory()) continue;
+    handle = fs.opendirSync(path.join(packageRoot, dir));
+    const found = new Set();
+    for (let count = 0, entry; (entry = handle.readSync()); count++) {
+      if (count === 128) {
+        limitations.push(`Only the first 128 entries in ${dir} were inspected`);
+        break;
+      }
+      const name = entry.isDirectory() ? entry.name : entry.isFile() && /\.[jt]sx?$/.test(entry.name)
+        ? entry.name.replace(/\.[jt]sx?$/, "") : "";
+      if (controlName.test(name)) found.add(name.toLowerCase());
+    }
+    designCandidates.controls[dir] = [...found].sort();
+  } catch {
+    limitations.push(`Could not inspect ${dir}`);
+  } finally {
+    handle?.closeSync();
+  }
+}
 const report = {
   status: limitations.length ? "partial" : "complete",
   package_root: packageRoot,
@@ -210,6 +259,7 @@ const report = {
     next_router_hint: hasNext ? (hasApp && hasPages ? "mixed" : hasApp ? "app" : hasPages ? "pages" : null) : null,
   },
   component_configuration: componentConfig,
+  design_candidates: designCandidates,
   signals,
   limitations,
   evidence_limits: [

@@ -20,13 +20,16 @@ features, diagnosing web performance or modernizing legacy implementations.
   a component library or adding a polyfill. A feature's age alone does not
   establish a defect or justify a rewrite.
 - Use feature detection and progressive enhancement where support differs.
-  Keep the base experience usable. Add a fallback for an identified supported
-  environment and give it one clear owner and an exit condition.
+  Let optional decoration drop away. For required behavior, prefer a usable
+  base plus `@supports` or a small capability check. Load a polyfill only
+  for a demonstrated target gap. Exercise both paths and define when
+  compatibility code can be removed.
 
 ## Load the relevant guidance
 
-Search the official Modern Web Guidance catalog for the specific capability,
-such as dialog dismissal, container layout, input validation, or input latency.
+Before building custom platform behavior or adding a dependency, search
+Modern Web Guidance for one capability at a time. Use a short English action
+such as `animate dialog exit`. Omit framework, project and file names.
 If results are empty or unrelated, rephrase once with the concrete UI or platform
 term. Continue without unrelated guides if there is still no match.
 Read the matching guide and its compatibility constraints. Preserve intentional
@@ -43,7 +46,9 @@ optional file logging on every call as shown below.
 DISABLE_TELEMETRY=1 ENABLE_FILE_LOGGING=false "$mwg_cli" search "dialog light dismiss"
 ```
 
-Use `retrieve <guide-id>` for the matching result. If output points to a temporary
+Use `retrieve <guide-id>` for a relevant result, grouping related IDs with
+commas. Check the guidance against the component's actual behavior and the
+project's browser policy. If output points to a temporary
 file, read that guide before removing the lookup file. When the CLI is unavailable,
 use official documentation for decision evidence and report any missing scan.
 
@@ -62,6 +67,14 @@ use official documentation for decision evidence and report any missing scan.
   only where they preserve sizing, reachability, focus, reduced motion, and
   observable order. Measure before retaining repeated layout reads/writes or
   replacing established virtualization and animation mechanisms.
+- For reusable sections, test the actual container in a split pane and at
+  full width. Reserve space for late media and async results. Check layout
+  shifts during loading, font swaps and hydration.
+- For swipes, consider native scrolling and snap points. Check accidental
+  page navigation, nested scrolling, keyboard access and a non-gesture action.
+- For theme changes, align `color-scheme` and native controls with the active
+  theme from first paint. Test system changes, saved overrides and returning
+  to the system preference when supported.
 - For external resources, review immutable CDN asset integrity and CORS at the
   actual loading boundary. Keep secrets and internal URLs out of diagnostics.
   Use the existing [browser safety method](browser-safety.md) for trust changes.
@@ -81,8 +94,9 @@ or maintenance improvement. Preserve old behavior where it remains part of the
 contract. Apply a coherent change, then verify the affected interaction and
 neighboring existing path.
 
-The edit hook checks selected static resource, IME and validation patterns
-in supported files. Imported callbacks, dynamic targets and cross-function
+The edit hook checks selected static resource, IME, transition and validation
+patterns and flags potential control reuse in JSX. Verify that an imported
+control fits the actual task. Imported callbacks, dynamic targets and cross-function
 behavior need [browser checks](testing.md). Neither an empty static result
 nor a shorter scan establishes correct interaction or browser support.
 

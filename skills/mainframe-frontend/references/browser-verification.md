@@ -30,7 +30,17 @@ production or credentials, or taking irreversible actions.
   Switch records where relevant. Check retention or discard and the actual
   submission recipient.
 
-Use screenshots when helpful for appearance. Confirm settled content and actual viewport
-dimensions. Compare the same state or explain when changed focus or scroll
-position is itself the result. Pair screenshots with observations of changed
-interaction and motion. Report any specific observation still missing.
+For visual work, compare the same content, state, theme, zoom and viewport
+before and after. Wait for relevant fonts, images and data. Inspect the first
+paint separately for flashes. Use authorized screenshots where useful. Check
+the adjacent screen when changing a shared pattern. Verify the initial issues
+were fixed and revise any new distractions, wrapping or lost hierarchy.
+
+For suspected overflow or inconsistent sizing in an existing browser harness,
+import `measureLayout` from [the layout helper](../scripts/measure-layout.mjs)
+and use `await page.locator("main").evaluate(measureLayout)` on the affected
+region. Compare page and region overflow, font sizes and control heights.
+It samples up to 500 elements in the light DOM. Narrow the scope if partial.
+Inspect outliers visually. Local scrolling or different control roles can
+justify variation. Use equivalent browser inspection if the harness cannot
+run the helper. Report any missing observations.

@@ -146,6 +146,21 @@ def _web_app(owner: Path, root: Path, deps: set[str]) -> bool:
     return False
 
 
+def design_markers(path: Path, project: Path) -> list[str]:
+    """Fixed package-relative clues for a confirmed React read. Never open design files."""
+    manifest = _nearest(path, project, 'package.json')
+    if not manifest or not manifest[1]:
+        return []
+    root = manifest[0]
+    markers = []
+    for name in ('DESIGN.md', 'src/components/ui', 'components/ui', 'src/shared/ui', 'src/ui',
+                 'src/tokens.css', 'src/styles/tokens.css', 'src/theme.ts', 'components.json'):
+        candidate = root / name
+        if _safe(candidate, project) and (candidate.is_file() if candidate.suffix else candidate.is_dir()):
+            markers.append(name)
+    return markers[:4]
+
+
 def candidates(path: Path, project: Path) -> set[str]:
     try:
         path, project = Path(path), Path(project)

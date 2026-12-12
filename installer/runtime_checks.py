@@ -102,8 +102,17 @@ def _analyzer(root: Path, workspace: Path, tool: str) -> bool:
         resource = '<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>\n'
         if len(scan(resource + resource.replace('3.7.1', '3.7.0'), workspace / "resources.html", workspace)) != 2:
             return False
+        styles = scan('input:invalid { border-color: red; }\n.panel { transition: all 150ms ease; }\n'
+                      '.reset { transition: all 0s; }\n', workspace / "form.css", workspace)
+        controls = scan('import {Button, type Input} from "./ui";\n'
+                        'const C = () => <button className="x"/>;\n'
+                        'const D = () => <input className="x"/>;\n', workspace / "screen.tsx", workspace)
+        if len(styles) != 2 or len(controls) != 1:
+            return False
         checks = (
-            (scan('input:invalid { border-color: red; }\n', workspace / "form.css", workspace), "Modern Web validate-input-after-interaction", 1),
+            (styles, "Modern Web validate-input-after-interaction", 1),
+            (styles, "Modern Web explicit-transition-properties", 2),
+            (controls, "Modern Web review-control-reuse", 2),
             (scan('<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>\n', workspace / "page.html", workspace), "Modern Web secure-external-subresources", 1),
             (scan('document.querySelector("input").addEventListener("keydown", e => { if (e.key === "Enter") submit(); });\n', workspace / "form.ts", workspace), "Modern Web ime-safe-enter-submit", 1),
             (scan('/* :user-invalid */\ninput:invalid { color: red; }\n', workspace / "local.css", workspace), "Modern Web validate-input-after-interaction", 2),

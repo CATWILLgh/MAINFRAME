@@ -828,6 +828,7 @@ class InstallationTests(unittest.TestCase):
                 "command": "*** Begin Patch\n*** Add File: new/worker.mts\n"
                            "+export const result: number = ;\n"
                            "*** Add File: new/config.json\n+{\"limit\": 1, \"limit\": 2}\n"
+                           "*** Add File: new/panel.css\n+.panel { transition: all 150ms; }\n"
                            "*** End Patch\n",
             },
             "session_id": "quality-first-patch",
@@ -839,6 +840,7 @@ class InstallationTests(unittest.TestCase):
         (workspace / "new").mkdir()
         (workspace / "new" / "worker.mts").write_text("export const result: number = ;\n")
         (workspace / "new" / "config.json").write_text('{"limit": 1, "limit": 2}\n')
+        (workspace / "new" / "panel.css").write_text(".panel { transition: all 150ms; }\n")
         after = self.invoke_payload(
             "mainframe-code-quality", {**event, "hook_event_name": "PostToolUse"},
         )
@@ -846,6 +848,7 @@ class InstallationTests(unittest.TestCase):
         advice = json.loads(after.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("new/worker.mts:1 — TypeScript syntax error", advice)
         self.assertIn("new/config.json — JSON duplicate key", advice)
+        self.assertIn("new/panel.css:1 — Modern Web explicit-transition-properties", advice)
 
     def test_permission_comments_are_preserved_for_a_bounded_handoff(self):
         raw = b'[sandbox_workspace_write]\nwritable_roots = [\n  "/user", # important user annotation\n]\n'

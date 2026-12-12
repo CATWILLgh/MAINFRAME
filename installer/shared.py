@@ -19,6 +19,7 @@ DSH_PLUGINS = {
 
 # Companion notices share the skill's ownership and update lifecycle.
 SKILL_NOTICES = {
+    "mainframe-frontend": ("LICENSES/Unslop-CC-BY-4.0.txt",),
     "mainframe-go-backend": ("LICENSES/GoAnything-MIT.txt",),
     "mainframe-leanrea": ("LICENSES/LeanREA-MIT.txt", "LICENSES/REA-MIT.txt"),
     "mainframe-rust": ("LICENSES/FastAnything-MIT.txt",),

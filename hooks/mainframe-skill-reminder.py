@@ -349,6 +349,14 @@ _BACKUP_NOTE = (
     "Reuse adequate recovery points. For necessary authorized backups specify protected "
     "destination, restore check, retention and cleanup owner."
 )
+SKILL_ADVISORIES = {
+    "mainframe-frontend": (
+        "For UI work, follow a sibling screen to its shared controls and tokens "
+        "before adding variants. If ownership is unclear, check this skill's scripts/recon.mjs. "
+        "Compare the rendered result."
+    ),
+}
+
 OPERATION_ADVISORIES = {
     "postgres-backup": ("backup", "mainframe-infrastructure", _BACKUP_NOTE),
     "k3s-backup": ("backup", "mainframe-k3s", _BACKUP_NOTE),

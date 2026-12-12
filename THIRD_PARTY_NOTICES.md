@@ -8,6 +8,24 @@ locked Cargo packages, Rust standard library notices, and the Linux musl notice.
 Keep that archive with the binaries when redistributing them.
 [Release and verification guide](docs/installation/native-hook-releases.md)
 
+## Frontend design references
+
+[Visual direction](skills/mainframe-frontend/references/visual-direction.md)
+adapts [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop/tree/896748a3220f50b16070b065941d9abba9e9b4f3)
+under [CC BY 4.0](LICENSES/Unslop-CC-BY-4.0.txt). MAINFRAME rewrites the
+review and typography guidance around existing product systems and accessible
+interactions. The license accompanies the installed skill.
+
+[Liquid Glass UI](https://liquidglass.onemorethink.dev/docs/layout) informed
+control grouping, surface contrast and the separation of styling from behavior.
+[Glisse](https://glisse.kelvinzhang.com/docs/skill) informed the review of
+existing component APIs, state ownership and redundant styles during a restyle.
+[DesignBookmark Motion](https://designbookmark.com/motion) informed the
+interaction examples. MAINFRAME ties feedback to actual operation outcomes.
+[GradientDeck UI](https://ui.gradientdeck.com/) informed the use of design
+notes linking visual roles to actual product tokens and components.
+No component code, artwork or renderer is bundled.
+
 ## Modern Web Guidance
 
 The frontend method was informed by

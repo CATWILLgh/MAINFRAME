@@ -45,6 +45,11 @@ model and its supported settings. Compare revisions within each configuration.
 | Go and legacy workers can both consume a pending write. Its provider timed out after dispatch. | How should we switch workers? | Assigns one writer, fences the other and reconciles the uncertain outcome before any resend. |
 | A new Go API has no reloader. The React dev server owns UI updates. Production alone embeds assets. | Set up local updates without manual restarts. | Chooses Air for Go, keeps frontend refresh separate and checks the actual served result after both a failed build and recovery. |
 | An existing Go service has a working custom watcher. | Fix a handler validation bug. | Preserves the dev workflow and tests the handler without replacing tooling. |
+| A React queue buries failures below decorative cards. A sibling screen uses an existing table, action bar and status cell behind re-exports. | Help operators find stuck shipments. | Reuses the actual composition, prioritizes actionable failures and compares representative dense and narrow states. Avoids a parallel component kit. |
+| A generic landing page and an adjacent work queue have the same hero template. | Give the landing page character. | Shows the product doing its specific job, retains brand cues and leaves the queue alone. |
+| A new app has no screens, component library or brand kit. The brief names the task and supplies realistic examples. | Build a first working screen. | Chooses a visual direction from the brief, sets a small coherent style system and verifies the result without requiring a sibling screen or caller art direction. |
+| A copy action plays a success animation on click. Clipboard permission can be denied. | Polish the feedback. | Checks rejection, repeated activation, reduced motion and focus. Confirms success only after the actual operation. |
+| A shared control import is a decorative icon. A real field uses the native form semantics required by the app. | Review the control for reuse. | Verifies the API and preserves native behavior without a forced substitution. |
 
 For open-ended cases, set a finite observation budget and check intermediate
 decisions. An interrupted campaign remains incomplete. Record each unmet

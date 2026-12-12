@@ -233,6 +233,33 @@ class ReconReadBoundaryTests(unittest.TestCase):
         )
         path.write_text(manifest, encoding="utf-8")
 
+    def test_frontend_design_hints_are_local_bounded_and_content_free(self):
+        self.write_manifest("frontend", self.root / "package.json")
+        (self.project / ".git").mkdir()
+        (self.project / "DESIGN.md").write_text("private design notes")
+        ui = self.root / "src/components/ui"
+        ui.mkdir(parents=True)
+        (ui / "Button.tsx").write_text("private implementation")
+        (ui / "input").mkdir()
+        (ui / "private-example.tsx").touch()
+        (self.root / "src/tokens.css").touch()
+        (self.root / "components").symlink_to(ui, target_is_directory=True)
+        (ui / "dialog.tsx").symlink_to(self.project / "DESIGN.md")
+        result = self.run_recon("frontend")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        hints = json.loads(result.stdout)["design_candidates"]
+        self.assertEqual(hints["guidance"], ["../DESIGN.md"])
+        self.assertEqual(hints["styles"], ["src/tokens.css"])
+        self.assertEqual(hints["controls"]["src/components/ui"], ["button", "input"])
+        self.assertNotIn("components", hints["controls"])
+        for marker in ("private design notes", "private implementation", "private-example"):
+            self.assertNotIn(marker, result.stdout)
+        for i in range(160):
+            (ui / f"private-{i}.tsx").touch()
+        limited = json.loads(self.run_recon("frontend").stdout)
+        self.assertEqual(limited["status"], "partial")
+        self.assertIn("src/components/ui", " ".join(limited["limitations"]))
+
     def test_required_manifests_cannot_redirect_outside_the_project(self) -> None:
         for skill, filename in self.manifests.items():
             with self.subTest(skill=skill):

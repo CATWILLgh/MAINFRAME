@@ -305,6 +305,7 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):
     if role:
         candidates = {role} & methods.keys()
     project_read = False
+    frontend_reads = set()
     all_methods = dict(methods)
     if project_method:
         all_methods[project_method[0]] = project_method[1]
@@ -335,7 +336,10 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):
         if detector.candidate_skill(str(rel)) == 'mainframe-testing':
             candidates.add('mainframe-testing')
         elif profile:
-            candidates.update(profile.candidates(path, project))
+            matches = profile.candidates(path, project)
+            if 'mainframe-frontend' in matches:
+                frontend_reads.add(path)
+            candidates.update(matches)
     candidates &= methods.keys()
     if candidates & {'mainframe-k3s', 'mainframe-clickhouse', 'mainframe-argocd'}:
         candidates.discard('mainframe-infrastructure')
@@ -356,5 +360,9 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):
             return None
     name, path = chosen
     location = json.dumps(str(path), ensure_ascii=True)
-    return (f'MAINFRAME skill reminder: `{name}` at {location}. '
-            'Apply if relevant and still needed, within assigned authority.')
+    note = detector.SKILL_ADVISORIES.get(name, 'Apply if relevant and still needed, within assigned authority.')
+    if name == 'mainframe-frontend' and len(frontend_reads) == 1:
+        markers = profile.design_markers(frontend_reads.pop(), project)
+        if markers:
+            note += ' Check these package paths first: ' + ', '.join(markers) + '.'
+    return f'MAINFRAME skill reminder: `{name}` at {location}. {note}'

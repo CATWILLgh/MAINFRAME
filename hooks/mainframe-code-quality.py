@@ -591,8 +591,10 @@ _WEB_STYLE_EXTENSIONS = {".css", ".html", ".htm", ".vue", ".svelte"}
 _WEB_MAX_BYTES = 128_000
 _WEB_MAX_LINE_CHARS = 2_000
 _WEB_SCAN_BUDGET_SECONDS = 1
-_WEB_CHANNEL = "modern-web-rules-v1"
+_WEB_CHANNEL = "modern-web-rules-v2"
 _WEB_LABELS = {
+    "review-control-reuse": "styled native control alongside a matching import. Check shared variants and a sibling screen before keeping custom markup",
+    "explicit-transition-properties": "transition: all can animate unrelated changes. Name the properties and check interruption and reduced motion",
     "ime-safe-enter-submit": "review text-entry composition guards; ignore buttons and links",
     "validate-input-after-interaction": "error styling can appear before interaction; preserve validation timing and browser support",
     "secure-external-subresources": "review integrity and CORS for external scripts or styles",
@@ -631,6 +633,17 @@ const css = meta('validate-input-after-interaction','039f2593da67',{kind:'css',f
     if (!/(?:^|[\s>+~])(?:input|textarea)(?:[.#][\w-]+|\[[^\]]*\]|:[\w-]+)*:invalid\b/i.test(s)) continue;
     if (!rule.declarations.some(d => (visual.test(d.property.toLowerCase()) || (/:invalid\b[^,]*[+~]/.test(s) && /^(?:display|visibility|opacity)$/.test(d.property))) && !reset.test(d.value.replace(/\s*!important\s*$/i,'').trim().toLowerCase()))) continue;
     return {message:'Apply text-field error styling after interaction using :user-invalid or an explicit touched/validated gate.'};
+  }
+  return null;
+}});
+"""
+
+_WEB_MOTION_RULE = r"""
+const motion = meta('explicit-transition-properties','local-motion',{kind:'css',fastTokens:[':'],matchRule(rule){
+  for (const {property,value} of rule.declarations) {
+    if (property.toLowerCase() !== 'transition') continue;
+    const duration = /^all\s+((?:\d+\.)?\d+|\.\d+)m?s\b/i.exec(value.trim());
+    if (duration && Number(duration[1]) > 0) return {message:'Name the properties that should transition.'};
   }
   return null;
 }});
@@ -821,6 +834,34 @@ function textTarget(raw, seen = new Set()) {
   return textElement(tag, name => attrs.get(name) ?? null);
 }
 const imeMessage = 'Enter action on a text field can run during IME composition; guard the same event with isComposing before the action.';
+function controlReuse(sf) {
+  if (!/\.[jt]sx$/i.test(target ?? '')) return [];
+  const tags = new Map([['Button','button'],['Input','input'],['Select','select'],['Textarea','textarea']]);
+  const imported = new Set();
+  for (const decl of sf.getImportDeclarations()) {
+    if (decl.isTypeOnly() || /(?:^|[-/@])icons?(?:[-/]|$)/i.test(decl.getModuleSpecifierValue())) continue;
+    for (const spec of decl.getNamedImports()) {
+      if (!spec.isTypeOnly() && !/Icon$/.test(spec.getAliasNode()?.getText() ?? '')) imported.add(tags.get(spec.getName()));
+    }
+    imported.add(tags.get(decl.getDefaultImport()?.getText()));
+  }
+  imported.delete(undefined);
+  if (!imported.size) return [];
+  const hits = [];
+  for (const el of sf.getDescendants()) {
+    if (!kind(el,'JsxOpeningElement') && !kind(el,'JsxSelfClosingElement')) continue;
+    const tag = el.getTagNameNode().getText();
+    if (!imported.has(tag)) continue;
+    if (tag === 'input') {
+      const type = el.getAttribute('type')?.getInitializer();
+      if (/^hidden$/i.test(literal(kind(type,'JsxExpression') ? type.getExpression() : type))) continue;
+    }
+    if (el.getAttribute('className') || el.getAttribute('style')) {
+      hits.push({line:el.getStartLineNumber(),message:'Check the imported control before restyling a native element.'});
+    }
+  }
+  return hits;
+}
 function jsIme(sf) {
   const hits = [], record = (fn,site) => { if (unsafeHandler(resolve(fn))) hits.push({line:site.getStartLineNumber(), message:imeMessage}); };
   for (const call of descendants(sf, 'CallExpression')) {
@@ -899,7 +940,9 @@ function secureResource(el) {
   return (el.tagName === 'script' ? /\.(?:js|mjs)$/i : /\.css$/i).test(url) ? {message:'Immutable public CDN resource needs Subresource Integrity and crossorigin.'} : null;
 }
 const sri = meta('secure-external-subresources','dfe6b556317c',{kind:'dom',selector:'script[src], link[rel="stylesheet"][href]',fastTokens:['<'],skipIfHasSpread:true,skipIfDynamicAttributes:['integrity','crossorigin','crossOrigin','src','href'],matchElement:(el,ctx) => /\.svelte$/i.test(ctx.filePath) ? null : secureResource(el)});
-""" + _WEB_VALIDATION_CSS_RULE + r"""const rules = [meta('ime-safe-enter-submit','99e3b42fb16a',{kind:'js',fastTokens:['keydown','onKeyDown'],matchFile:jsIme}),imeDom,sri,css];
+""" + _WEB_VALIDATION_CSS_RULE + _WEB_MOTION_RULE + r"""
+const reuse = meta('review-control-reuse','local-reuse',{kind:'js',fastTokens:['import'],matchFile:controlReuse});
+const rules = [meta('ime-safe-enter-submit','99e3b42fb16a',{kind:'js',fastTokens:['keydown','onKeyDown'],matchFile:jsIme}),imeDom,sri,css,motion,reuse];
 const svelteHits = [];
 if (/\.svelte$/i.test(target ?? '') && ((allows('ime-safe-enter-submit') && /keydown/i.test(content)) || (allows('secure-external-subresources') && /<(?:script|link)\b/i.test(content)))) {
   const imported = await import(pathToFileURL(process.argv[3]).href);
@@ -1691,6 +1734,11 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
         return []
     lower = text.lower()
     guides = []
+    if (extension in {".jsx", ".tsx"} and "import" in text
+            and ("className" in text or "style" in text)
+            and re.search(r"\b(?:Button|Input|Select|Textarea)\b", text)
+            and re.search(r"<(?:button|input|select|textarea)\b", text)):
+        guides.append("review-control-reuse")
     if (extension in _JS_EXTENSIONS | _WEB_MARKUP_EXTENSIONS
             and "keydown" in lower and ("Enter" in text or (
                 extension == ".vue" and re.search(r"(?:@|v-on:)keydown(?:\.[\w-]+)*\.enter\b", lower)
@@ -1699,6 +1747,8 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
     style_candidate = extension in _WEB_STYLE_EXTENSIONS or (
         extension in _NODE_EXTENSIONS and re.search(r"\bcss\s*`", text)
     )
+    if style_candidate and re.search(r"\btransition\s*:\s*all\s+(?:(?:\d+\.)?\d+|\.\d+)m?s\b", lower):
+        guides.append("explicit-transition-properties")
     if style_candidate and ":invalid" in lower and ("input" in lower or "textarea" in lower):
         guides.append("validate-input-after-interaction")
     if extension in _WEB_MARKUP_EXTENSIONS and "https://" in lower and re.search(r"<(?:script|link)\b", lower):
@@ -1719,7 +1769,8 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
         environment["TMPDIR"] = str(root)
         source = root / ("source" + suffix)
         source.write_text(text, encoding="utf-8")
-        program = _WEB_CSS_PROGRAM if suffix == ".css" else _WEB_RULES_PROGRAM
+        validation_only = suffix == ".css" and guides == ["validate-input-after-interaction"]
+        program = _WEB_CSS_PROGRAM if validation_only else _WEB_RULES_PROGRAM
         command = [executable, "--mainframe-rules", program, source.name, "--json"]
         if len(guides) == 1:
             command.extend(["--guide", guides[0]])

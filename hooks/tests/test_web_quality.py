@@ -52,6 +52,7 @@ class WebQualityTests(unittest.TestCase):
             ("page.html", CDN, "secure-external-subresources"),
             ("page.htm", CDN, "secure-external-subresources"),
             ("form.css", INVALID, "validate-input-after-interaction"),
+            ("panel.css", ".panel { transition: all 200ms ease; }", "explicit-transition-properties"),
             ("form.tsx", 'export const Form = () => <textarea onKeyDown={event => { if (event.key === "Enter") sendMessage(); }} />;\n', "ime-safe-enter-submit"),
             ("form.vue", '<template><textarea /></template>\n<style>' + INVALID + '</style>\n', "validate-input-after-interaction"),
             ("form.svelte", '<textarea />\n<style>' + INVALID + '</style>\n', "validate-input-after-interaction"),
@@ -69,6 +70,55 @@ class WebQualityTests(unittest.TestCase):
                 self.capture(name + "-unchanged", path)
                 self.assertEqual(self.after(name + "-unchanged"), QUALITY.QualityResult())
         self.assertEqual(QUALITY.check_completion("web", self.workspace, state_root=self.state), QUALITY.QualityResult())
+
+    def test_jsx_control_advice_needs_a_matching_value_import_and_styled_native_control(self):
+        rule = "review-control-reuse"
+        source = """import {Button as Action, Input} from './ui';
+const Example = () => <button className="private-marker">Save</button>;
+const Field = () => <input style={local} />;
+"""
+        self.assert_web_lines("form.tsx", source, rule, [2, 3])
+        self.assert_web_lines("form.jsx", source, rule, [2, 3])
+        self.assert_web_lines("form.test.tsx", source, rule, [])
+        self.assert_web_lines("icons.tsx", """import {Input as InputIcon} from '@mui/icons-material';
+import {Select as SelectIcon} from './art';
+const View = () => <><input className="x"/><select style={local}/></>;
+""", rule, [])
+        self.assert_web_lines("hidden.tsx", """import Input from './ui/input';
+const View = () => <><input type="hidden" className="x"/><input type={'hidden'} style={local}/></>;
+""", rule, [])
+        self.assert_web_lines("field.tsx", """import Input from './ui/input';
+const View = () => <><input className="x"/><button className="x"/></>;
+""", rule, [2])
+        self.assert_web_lines("other.tsx", """import type {Button} from './ui';
+import {type Input, Dialog} from './ui';
+// import {Select} from './controls';
+const html = '<button className="x" />';
+const View = () => <><button className="x"/><input className="x"/><select className="x"/></>;
+""", rule, [])
+        path = self.workspace / "screen.tsx"
+        path.write_text(source)
+        self.capture("extra-control", path)
+        path.write_text(source + 'const Cancel = () => <button className="private-marker">Cancel</button>;\n')
+        result = self.after("extra-control")
+        self.assertIsNone(result.block_reason)
+        self.assertIn("screen.tsx:4", result.advisory or "")
+        self.assertNotIn("private-marker", result.advisory)
+        self.assertNotIn("screen.tsx:2", result.advisory)
+        self.assertEqual(self.after("extra-control"), QUALITY.QualityResult())
+        self.assertEqual(QUALITY.check_completion("web", self.workspace, state_root=self.state), QUALITY.QualityResult())
+
+    def test_transition_advice_uses_real_declarations_and_keeps_validation(self):
+        source = """/* .example { transition: all 5s } */
+.label::after { content: 'transition: all 1s'; }
+.small { transition: opacity 100ms, transform 200ms; }
+.reset { transition: all 0s; }
+.menu { transition: all 0.2s ease-out; }
+"""
+        self.assert_web_lines("menu.css", source, "explicit-transition-properties", [5])
+        rows = QUALITY._modern_web_findings(source + INVALID, self.workspace / "menu.css", self.workspace)
+        self.assertCountEqual([(r.line, r.label.split()[2][:-1]) for r in rows],
+                              [(5, "explicit-transition-properties"), (6, "validate-input-after-interaction")])
 
     def test_all_javascript_and_typescript_extensions_keep_ime_checks(self):
         for extension in (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"):

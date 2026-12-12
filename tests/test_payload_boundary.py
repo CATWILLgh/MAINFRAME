@@ -56,6 +56,7 @@ class PayloadBoundaryTests(unittest.TestCase):
         (self.root / "LICENSES/unrelated.txt").write_text("unrelated")
         (self.root / "LICENSES/REA-MIT.txt").write_bytes(b"Unmodified {{MAINFRAME_ROOT}}")
         notices = {
+            "mainframe-frontend": ("Unslop-CC-BY-4.0.txt",),
             "mainframe-go-backend": ("GoAnything-MIT.txt",),
             "mainframe-leanrea": ("LeanREA-MIT.txt", "REA-MIT.txt"),
             "mainframe-rust": ("FastAnything-MIT.txt",),

@@ -482,7 +482,7 @@ Use static diagnostic descriptions and compare only new findings. See
 | actionlint | `.github/workflows/*.yml` and `.github/workflows/*.yaml` at the repository root. | Workflow YAML or schema errors, missing or cyclic job dependencies, and invalid identifiers, expressions, conditions, or matrices. |
 | KubeLinter | Plain Kubernetes deployment, stateful set, and daemon set YAML with a container specification. Skip Helm templates and recognized Kustomize overlays and patches. | A workload selector that does not match its pod template, or a container without a readiness probe. Check service selectors and routes against the rendered manifest set. |
 | Squawk | Versioned `.sql` migrations under a PostgreSQL Prisma lock, PostgreSQL Drizzle journal, or the embedded CSS migration layout. | Destructive drops, cascading truncation, type changes, ordinary index creation/removal/rebuilding, overlong SQL identifiers, SQL parser diagnostics, immediate constraint validation, required columns, rewrite-prone defaults, rolling-deployment renames, missing lock timeouts, and concurrent index operations inside an explicit SQL transaction. |
-| Modern web rules | `.html`, `.htm`, `.css`, JS/TS module extensions, JSX/TSX, Vue and Svelte. Use isolated snapshots, Modern Web Guidance's AST/DOM/CSS parser APIs, and the official Svelte compiler for Svelte templates. | Maintained `ime-safe-enter-submit`, `validate-input-after-interaction`, and `secure-external-subresources` rules. |
+| Modern web rules | `.html`, `.htm`, `.css`, JS/TS module extensions, JSX/TSX, Vue and Svelte. Use isolated snapshots, Modern Web Guidance's AST/DOM/CSS parser APIs, and the official Svelte compiler for Svelte templates. | IME, validation, external resources and local transition and control reuse advice. |
 
 These migration findings are advisory, attributed to the current edit, and
 deduplicated against its before snapshot. Connection-setting advice follows
@@ -522,7 +522,7 @@ within the unchanged shared scan budget. Include upstream-supported tagged
 `css` templates in JS/TS files. Keep output in the ordinary combined advisory. A reached
 bound or unavailable scanner emits one deduplicated availability notice.
 An expired scan deadline is identified in that notice.
-For standalone CSS, the hook can load the same CSS parser directly
+For validation-only standalone CSS, the hook can load the same CSS parser directly
 and apply the existing matcher. Embedded styles, potentially excluded sources,
 and launchers without this capability use the full scanner. Exercise the
 content and attribution contract with [the web hook tests](tests/test_web_quality.py).
@@ -543,6 +543,17 @@ static coverage. Reached unsupported control flow or an exhausted AST budget
 reports unavailable. Version the web channel when semantics change so old
 snapshots cannot attribute inherited findings to a new edit. A clean static
 result does not replace affected browser interaction checks.
+The maintained rules are `ime-safe-enter-submit`, `validate-input-after-interaction`
+and `secure-external-subresources`. Two MAINFRAME advisories use the same parsers.
+
+- `explicit-transition-properties` reviews a transition shorthand starting
+  with `all` and an explicit positive duration. It cannot infer runtime motion.
+- `review-control-reuse` reviews styled native buttons, inputs, selects and
+  textareas in JSX/TSX with a matching control import in that file. Exclude
+  type-only imports, obvious icon imports and literal hidden inputs. Check
+  semantic fit before changing the control. This does not resolve imports,
+  prove duplication or judge visual quality.
+
 Broader modernization uses the [frontend method](../skills/mainframe-frontend/references/modern-web.md).
 
 The code-quality hook uses its existing edit events and configured analyzer
@@ -698,8 +709,12 @@ invocation-policy metadata stays silent; the bounded fallback accepts only a
 simple explicit opt-in mapping, rather than guessing YAML semantics.
 A uniquely identified project engineering skill must be bound by project guidance.
 Testing routes to the implementation method, not automatically to test audit.
-React candidates need package and application-entry evidence; standalone
-component libraries and React Native stay silent. Source profiles use bounded
+React candidates need package and application-entry evidence. Standalone
+component libraries and React Native stay silent. A frontend suggestion
+points to sibling components and visual verification. For one confirmed
+React read, mention up to four fixed package-relative design markers without
+reading their contents. Role starts have no source attribution.
+Source profiles use bounded
 reads of relevant non-secret source and nearest package metadata. At most eight
 targets are profiled; symlinks, fixtures, generated files and obvious credential
 files stay silent. Do not infer a backend from a language extension alone. Unknown domains remain governed by ordinary proactive selection.

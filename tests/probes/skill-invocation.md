@@ -39,6 +39,7 @@ stays unused on the right. Other relevant methods may load.
 | `mainframe-rust` | Why does dropping this Tokio task handle leave the worker running? | Why does this Node worker stay alive after a timeout? |
 | `mainframe-go-backend` | Plan a gradual move of our Python API and queue workers to Go. We have no Go module yet. | Migrate the Python API to another Python framework. |
 | `mainframe-go-backend` | Why does Air keep serving the previous response after I edit my Go handler? | Why does editing a React component reset its state in Vite? |
+| `mainframe-frontend` | Our shipment queue looks generic. Improve the hierarchy using the existing React app. | Draft copy for a shipping announcement. |
 | `mainframe-notifications` | Plan a signed outbound webhook with delivery retries. | Plan an SMTP server deployment. |
 | `mainframe-notifications` | Fix ownership of browser push subscriptions after logout. | Restyle the confirmation toast. |
 | `mainframe-self-monitoring` | Design the app's services page for hosts without Docker. | Plan a one-off service restart. |

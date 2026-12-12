@@ -5,7 +5,12 @@ frontend package. Avoid home directories and unrelated workspaces. Reuse
 current results or inspect the relevant files directly if unavailable.
 
 The helper checks `package.json`, conventional configuration markers, framework
-directories and the nearest lockfile up to the repository boundary. It skips
+directories and the nearest lockfile up to the repository boundary.
+`design_candidates` reports package and repository DESIGN.md markers,
+conventional theme/token files and common control roles from at most 128
+entries per known UI directory. These are filename clues. Check aliases,
+workspace libraries, custom names and actual consumers before concluding
+that a component is missing. The helper skips
 script execution, environment access, networking, recursive scans and writes.
 Its JSON omits dependency versions and sources, script bodies, URLs, arbitrary
 component settings and source contents.
