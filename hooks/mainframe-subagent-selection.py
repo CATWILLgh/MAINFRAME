@@ -25,9 +25,7 @@ def decision_reason(model: object, reasoning_effort: object) -> str | None:
             or selection.strip().casefold() in {"inherit", "default", "auto"}
         ):
             return (
-                "Subagent creation requires an explicit model and reasoning effort. "
-                "Choose an available model and supported reasoning effort according "
-                "to task complexity, importance, cost of error, and budget, then "
-                "retry with explicit values."
+                "Choose an available model and supported reasoning effort for task "
+                "complexity, importance, cost of error and budget, then retry with explicit values."
             )
     return None

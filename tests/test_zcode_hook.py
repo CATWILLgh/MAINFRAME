@@ -566,6 +566,24 @@ class ZCodeHookFixture(unittest.TestCase):
 
 
 class ZCodeEventStateTests(unittest.TestCase):
+    def test_compact_advice_uses_spare_space_without_reordering(self):
+        messages = ["a" * 1220 + " diagnostic", "short", "last"]
+        outputs = [{"hookSpecificOutput": {"additionalContext": m}} for m in messages]
+        result = zcode_hook._combine_post_edit(outputs)
+        self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "\n\n".join(messages))
+
+    def test_fallow_warns_once_per_distinct_failure(self):
+        data = {"tool_name": "Edit", "tool_input": {"file_path": "worker.ts"},
+                "session_id": "session", "cwd": str(self.state.parent), "tool_use_id": "op"}
+        detector = SimpleNamespace(analyze=lambda *args, **kwargs: SimpleNamespace(
+            advisory=None, unavailable="scanner unavailable"))
+        diff = (["worker.ts"], [], "diff")
+        with patch.object(zcode_hook, "_load_detector", return_value=detector), patch.object(
+            zcode_hook, "_fallow_diff", side_effect=[diff, ValueError(), diff, ValueError()]
+        ):
+            results = [zcode_hook._fallow_dispatch(data, self.state, "PostToolUse") for _ in range(4)]
+        self.assertEqual(list(map(bool, results)), [True, True, False, False])
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="mainframe-zcode-state-")
         self.addCleanup(self.temporary.cleanup)

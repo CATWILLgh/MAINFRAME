@@ -43,6 +43,37 @@ class TodoLimitsTests(unittest.TestCase):
         self.assertIsNotNone(guard.check_write(str(self.root), str(self.index), self.index_text(target='todos/missing.md')))
         self.assertIsNotNone(guard.check_write(str(self.root), str(self.index), self.index_text(target='../outside.md')))
 
+    def test_crlf_index_keeps_valid_headings_and_checks_changed_rows(self):
+        crlf = self.index_text().replace('\n', '\r\n')
+        self.assertIsNone(guard.check_write(str(self.root), str(self.index), crlf))
+        self.index.write_bytes(crlf.encode())
+        self.assertIn('500', guard.check_edit(str(self.root), str(self.index), 'Сохранять', 'я' * 501))
+        self.assertIsNone(guard.check_write(str(self.root), str(self.index), self.index_text()))
+
+    def test_index_title_checked_on_creation_or_change_only(self):
+        untitled = self.index_text().removeprefix('# TODO\n')
+        self.assertIn('# TODO', guard.check_write(str(self.root), str(self.index), untitled) or '')
+        self.index.write_text(self.index_text())
+        for content in (untitled, '# TODO\n' + self.index_text(), untitled + '# TODO\n'):
+            with self.subTest(content=content):
+                self.assertIn('# TODO', guard.check_write(str(self.root), str(self.index), content) or '')
+        self.index.write_text(untitled)
+        self.assertIsNone(guard.check_edit(str(self.root), str(self.index), 'Сохранять', 'Запоминать'))
+
+    def test_add_over_existing_files_checks_new_content_and_retains_legacy_rows(self):
+        legacy = self.index_text('я' * 501)
+        self.index.write_text(legacy)
+        def overwrite(path, content):
+            body = ''.join('+' + line + '\n' for line in content.splitlines())
+            patch = f'*** Begin Patch\n*** Add File: {path}\n{body}*** End Patch\n'
+            return guard.check_patch(str(self.root), patch)
+
+        self.assertIn('5000', overwrite('.docs/todos/filters.md', NOTE + 'я' * 5000) or '')
+        self.assertIn('500', overwrite('.docs/todo', self.index_text('ю' * 501)) or '')
+        self.assertIsNone(overwrite('.docs/todo', legacy + '\n'))
+        self.assertIsNone(overwrite('.docs/todos/filters.md', NOTE))
+        self.assertEqual(self.note.read_text(), NOTE)
+
     def test_unreadable_note_is_neutral_but_deleted_note_is_missing(self):
         self.note.write_bytes(b'\xff')
         self.assertIsNone(guard.check_write(str(self.root), str(self.index), self.index_text()))

@@ -817,7 +817,10 @@ reads of relevant non-secret source and nearest package metadata. At most eight
 targets are profiled; symlinks, fixtures, generated files and obvious credential
 files stay silent. Do not infer a backend from a language extension alone. Unknown domains remain governed by ordinary proactive selection.
 
-Keep suggestions brief and conditional. On exact role starts name the
+Group independent literal actions from the same shell event in one
+conditional message. Include each method path once and count each suggestion
+against the shared limit. Never wait for another event or defer a guard.
+Ambiguous source profiles stay silent. On exact role starts name the
 method already required by that role. Deduplicate by session, recipient,
 workspace and skill or operation, with at most three suggestions per scope and
 seven-day expiry. Explicit PostgreSQL or K3s backup commands get one lifecycle

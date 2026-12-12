@@ -471,17 +471,17 @@ def _fallow_dispatch(data: dict, state: Path, event: str) -> dict | None:
             return None
         result = detector.analyze(workspace, affected, diff, wholly_owned_paths=owned, timeout_seconds=7)
         message = result.advisory or result.unavailable
-        unavailable = not result.advisory and bool(result.unavailable)
+        unavailable = "scanner" if not result.advisory and result.unavailable else None
     except (OSError, ValueError, RuntimeError, UnicodeError):
         message = FALLOW_UNAVAILABLE
-        unavailable = True
+        unavailable = "attribution"
     claim_data = data
     if unavailable:
         claim_data = {key: value for key, value in data.items()
                       if key not in {"tool_use_id", "toolUseId", "toolCallId"}}
-        identity = "fallow-unavailable:" + workspace
+        identity = f"fallow-unavailable:{unavailable}:{workspace}"
         claim_data["tool_use_id"] = (identity if len(identity) <= MAX_ID_CHARS else
-                                     "fallow-unavailable:" + hashlib.sha256(workspace.encode()).hexdigest())
+                                     "fallow-unavailable:" + hashlib.sha256(identity.encode()).hexdigest())
     return (_native_output(event, "additionalContext", message)
             if message and claim_event(claim_data, state, "mainframe-fallow-quality:post") else None)
 
@@ -501,9 +501,21 @@ def _combine_pre_shell(outputs: list[dict], event: str) -> dict | None:
         return None
     specific = {"hookEventName": event}
     output = {"hookSpecificOutput": specific}
+
     def join(messages, budget):
-        share = max(1, (budget - 2 * (len(messages) - 1)) // len(messages))
-        return "\n\n".join(message[:share] for message in messages)
+        # Short notices leave room for details in longer ones. Keep delivery order.
+        remaining = budget - 2 * (len(messages) - 1)
+        parts = messages.copy()
+        for count, index in enumerate(sorted(range(len(parts)), key=lambda i: len(parts[i]))):
+            limit = max(2, remaining // (len(parts) - count))
+            if len(parts[index]) > limit:
+                prefix = parts[index][:limit - 2].rstrip()
+                boundary = prefix.rfind("\n")
+                if event == "PostToolUse" and boundary >= limit // 2:
+                    prefix = prefix[:boundary]
+                parts[index] = prefix + " …"
+            remaining -= len(parts[index])
+        return "\n\n".join(parts)
 
     budget = MAX_MESSAGE_CHARS
     while True:
@@ -531,32 +543,10 @@ def _dispatch_composite(names: tuple[str, ...], data: dict, state: Path) -> list
 
 
 def _combine_post_edit(outputs: list[dict]) -> dict | None:
-    messages = []
-    for output in outputs:
-        message = output.get("hookSpecificOutput", {}).get("additionalContext")
-        if isinstance(message, str) and message and message not in messages:
-            messages.append(message)
-    if not messages:
-        return None
-    def limited_message(message: str, limit: int) -> str:
-        if len(message) <= limit:
-            return message
-        prefix = message[:limit]
-        boundary = prefix.rfind("\n")
-        return prefix[:boundary] if boundary >= limit // 2 else prefix
-
-    def joined(limit: int) -> str:
-        share = max(1, (limit - 2 * (len(messages) - 1)) // len(messages))
-        return "\n\n".join(limited_message(message, share) for message in messages)
-
-    limit = MAX_MESSAGE_CHARS
-    message = joined(limit)
-    output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}
-    while len(_serialize(output).encode("utf-8")) + 1 > MAX_OUTPUT_BYTES:
-        limit = limit * 3 // 4
-        message = joined(limit)
-        output["hookSpecificOutput"]["additionalContext"] = message
-    return output
+    # Post-edit can advise only. Never propagate a decision from a detector.
+    advice = [{"hookSpecificOutput": {"additionalContext": item.get("hookSpecificOutput", {}).get("additionalContext")}}
+              for item in outputs]
+    return _combine_pre_shell(advice, "PostToolUse")
 
 
 def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:

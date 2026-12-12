@@ -148,7 +148,7 @@ class CandidateSkillTests(unittest.TestCase):
                 self.assertEqual(DETECTOR.candidate_skill(path), candidate)
 
     def test_generic_and_outside_paths_are_not_guesses(self) -> None:
-        for path in ("src", "src/a.ts", "file.py", "main.go", "scripts/check.py", "README.md", "src/config.json", "/backend/a.py", "../server/a.go", "", None):
+        for path in ("tests/.env", "tests/fixtures/demo.ts", "src", "src/a.ts", "file.py", "main.go", "scripts/check.py", "README.md", "src/config.json", "/backend/a.py", "../server/a.go", "", None):
             with self.subTest(path=path):
                 self.assertIsNone(DETECTOR.candidate_skill(path))
 
@@ -375,6 +375,13 @@ class OperationSkillTests(unittest.TestCase):
                 result = DETECTOR.operation_skills(command)
                 self.assertEqual(result, expected)
                 self.assertNotIn("mainframe-ops-app-server-safety", result)
+
+    def test_help_flags_belong_to_the_wrapped_command(self):
+        self.assertEqual(DETECTOR.operation_candidates("mainframe-secret run TOKEN -- pg_dump -h db"),
+                         {"mainframe-secrets", "postgres-backup"})
+        self.assertEqual(DETECTOR.operation_candidates("mainframe-secret run TOKEN -- curl --version"),
+                         {"mainframe-secrets"})
+        self.assertEqual(DETECTOR.operation_candidates("mainframe-secret set TOKEN"), {"mainframe-secrets"})
 
     def test_cluster_operations_require_k3s_identity_and_cluster_resource(self) -> None:
         for command in (

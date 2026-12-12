@@ -26,7 +26,7 @@ WORKLOADS = {
     'kustomize.config.k8s.io/v1beta1': {'Kustomization'},
     'policy/v1': {'PodDisruptionBudget'},
 }
-KUBE_KINDS = {'ConfigMap', 'Secret', 'Namespace', 'PersistentVolumeClaim'}.union(*WORKLOADS.values())
+KUBE_KINDS = {'ConfigMap', 'Secret', 'Namespace', 'PersistentVolumeClaim'}
 BACKEND = {'backend', 'backends', 'server', 'servers', 'api'}
 GO_SERVICE = {'app', 'service', 'services', 'repository', 'repositories', 'store',
               'stores', 'httpserver', 'handler', 'handlers', 'worker', 'workers'}
@@ -78,7 +78,7 @@ def _dependencies(body: str) -> set[str]:
 def _python_web(path: Path, root: Path, source: str) -> bool:
     tree = ast.parse(source)
     imports = {node.module.split('.')[0] for node in ast.walk(tree)
-               if isinstance(node, ast.ImportFrom) and node.module}
+               if isinstance(node, ast.ImportFrom) and not node.level and node.module}
     imports.update(alias.name.split('.')[0] for node in ast.walk(tree)
                    if isinstance(node, ast.Import) for alias in node.names)
     if imports & {'fastapi', 'flask', 'django', 'starlette', 'aiohttp', 'litestar'}:
@@ -105,7 +105,7 @@ def _clickhouse(path: Path, root: Path, source: str) -> bool:
             if isinstance(node, ast.Import):
                 if any(a.name.split('.')[0] in {'clickhouse_connect', 'clickhouse_driver'} for a in node.names):
                     return True
-            if isinstance(node, ast.ImportFrom) and node.module:
+            if isinstance(node, ast.ImportFrom) and not node.level and node.module:
                 if node.module.split('.')[0] in {'clickhouse_connect', 'clickhouse_driver'}:
                     return True
     if path.suffix == '.go':
@@ -114,8 +114,7 @@ def _clickhouse(path: Path, root: Path, source: str) -> bool:
     if path.suffix in {'.ts', '.mts', '.cts', '.tsx', '.jsx', '.js', '.mjs', '.cjs'}:
         manifest = _nearest(path, root, 'package.json')
         if manifest and manifest[1] and '@clickhouse/client' in _dependencies(manifest[1]):
-            clean = re.sub(r'`(?:\\.|[^`\\])*`', '', source, flags=re.S)
-            clean = re.sub(r'/\*.*?\*/|//[^\n]*', '', clean, flags=re.S)
+            clean = _js_code(source)
             return bool(re.search(r'(?m)^\s*import\s+(?:[^;\n]*?\s+from\s+)?[\"\']@clickhouse/client[\"\']', clean))
     if path.suffix == '.sql':
         # Require actual leading DDL and a ClickHouse-specific engine, not a
@@ -138,17 +137,29 @@ def _go_service_import(source: str) -> bool:
                for block in _go_imports(source))
 
 
+def _js_code(source: str) -> str:
+    # Keep only directive and package literals used by the profile checks.
+    def mask(match):
+        value = match[0]
+        if value.startswith("/"):
+            return " "
+        if value[0] != "`" and value[1:-1] in {"use server", "react-dom", "react-dom/client", "@clickhouse/client"}:
+            return value
+        return "''"
+
+    return re.sub(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|/\*.*?\*/|//[^\n]*""", mask, source, flags=re.S)
+
+
 def _web_app(owner: Path, root: Path, deps: set[str]) -> bool:
     """Distinguish an application owner from a React component library."""
     if 'next' in deps:
         for rel in ('app/page.tsx', 'src/app/page.tsx', 'pages/_app.tsx',
                     'src/pages/_app.tsx', 'pages/index.tsx', 'src/pages/index.tsx'):
-            entry = _text(owner / rel, root)
+            entry = _js_code(_text(owner / rel, root))
             if re.search(r'(?m)^\s*export\s+default\b', entry):
                 return True
     for rel in ('src/main.tsx', 'src/main.jsx', 'src/index.tsx', 'src/index.jsx'):
-        entry = _text(owner / rel, root)
-        entry = re.sub(r'`(?:\\.|[^`\\])*`|/\*.*?\*/|//[^\n]*', '', entry, flags=re.S)
+        entry = _js_code(_text(owner / rel, root))
         mount = re.search(r'\b(?:createRoot\s*\(|ReactDOM\.render\s*\()', entry)
         imported = re.search(r'(?m)^\s*import\s+[^;\n]*?\s+from\s+[\"\']react-dom(?:/client)?[\"\']', entry)
         if mount and imported:
@@ -197,12 +208,23 @@ def _kubernetes_profiles(source: str) -> set[str]:
             return {'mainframe-argocd'}
         if resource in WORKLOADS.get(version, ()):
             result.update(('mainframe-infrastructure', 'mainframe-k3s'))
-        elif resource in KUBE_KINDS:
+        elif version == 'v1' and resource in KUBE_KINDS:
             result.add('mainframe-infrastructure')
     return result
 
 
-def candidates(path: Path, project: Path) -> set[str]:
+def source_for_advice(path: Path, project: Path) -> str | None:
+    """Read bounded source once. Generated files cannot trigger fallback routes."""
+    if (path.suffix.lower() not in SOURCE_SUFFIXES | {'.rs'}
+            and path.name not in {'Cargo.toml', 'Dockerfile'} and not path.name.startswith('Dockerfile.')):
+        return ''
+    text = _text(path, project)
+    if re.search(r'(?im)^\s*(?://|#|/\*)\s*(?:code )?generated\b', text):
+        return None
+    return text
+
+
+def candidates(path: Path, project: Path, *, source: str | None = None) -> set[str]:
     try:
         path, project = Path(path), Path(project)
         filename = path.name.lower()
@@ -224,8 +246,9 @@ def candidates(path: Path, project: Path) -> set[str]:
             return set()
         if re.search(r'(?:\.test\.|\.spec\.|_test\.|^test_)', path.name):
             return set()
-        source = _text(path, project)
-        if not source or re.search(r'(?im)^\s*(?://|#|/\*)\s*(?:code )?generated\b', source):
+        if source is None:
+            source = source_for_advice(path, project)
+        if not source:
             return set()
         if rust:
             return {'mainframe-rust'}
@@ -249,7 +272,7 @@ def candidates(path: Path, project: Path) -> set[str]:
                 next_server = 'next' in deps and (
                     ('app' in local_parts and 'api' in local_parts and path.stem == 'route')
                     or ('pages' in local_parts and 'api' in local_parts)
-                    or bool(re.match(r'\s*[\"\']use server[\"\'][ \t]*(?:;|\r?\n|$)', source)))
+                    or bool(re.match(r'\s*[\"\']use server[\"\'][ \t]*(?:;|\r?\n|$)', _js_code(source))))
                 server_package = bool(deps & {'@nestjs/core', 'express', 'fastify', 'hono', 'koa'})
                 nest_source = '@nestjs/core' in deps and 'src' in local_parts and bool(local_parts & {'modules', 'services', 'controllers', 'workers'})
                 if next_server or (server_package and (backend_path or nest_source) and path.suffix not in {'.tsx', '.jsx'}):

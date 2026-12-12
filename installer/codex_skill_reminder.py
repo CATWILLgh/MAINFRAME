@@ -72,7 +72,7 @@ def literal_calls(source):
                 break
         if not valid:
             return []
-    return results
+    return results if len(results) == len(starts) else []
 
 
 def initial_skill_read(command, hint, detector):
@@ -112,13 +112,15 @@ def workdir_hint(data, home):
     for line in lines[-128:]:
         try:
             row = json.loads(line)
+            if not isinstance(row, dict) or not isinstance(row.get('timestamp'), str):
+                continue
             stamp = datetime.fromisoformat(row['timestamp'].replace('Z', '+00:00')).timestamp()
         except (ValueError, KeyError, TypeError):
             continue
         if not 0 <= time.time() - stamp < 120:
             continue
         body = row.get('payload', {})
-        if row.get('type') != 'response_item' or body.get('type') not in ('function_call', 'custom_tool_call'):
+        if not isinstance(body, dict) or row.get('type') != 'response_item' or body.get('type') not in ('function_call', 'custom_tool_call'):
             continue
         args = body.get('arguments', body.get('input'))
         if not isinstance(args, str):
@@ -182,7 +184,7 @@ def catalog(home, project, cwd=None, skill_roots=None):
     binding = small_text(project / 'AGENTS.md')
     private_roots = tuple(skill_roots) if skill_roots is not None else (home / 'skills',)
     for root in (*private_roots, project / '.agents/skills'):
-        if not root.is_dir() or root.is_symlink():
+        if root.parent.is_symlink() or root.is_symlink() or not root.is_dir():
             continue
         for directory in sorted(root.iterdir())[:64]:
             if directory.is_symlink() or not directory.is_dir():
@@ -209,64 +211,113 @@ def catalog(home, project, cwd=None, skill_roots=None):
                     continue
             if root in private_roots and name in NAMES:
                 available[name] = path
-            elif root not in private_roots and name.endswith('-engineering') and name in binding:
+            elif root not in private_roots and name.endswith('-engineering') and re.search(
+                    rf'(?<![\w-]){re.escape(name)}(?![\w-])', binding):
                 project_methods.append((name, path))
     return available, project_methods[0] if len(project_methods) == 1 else None
 
 
-def reserve(state, scope, skill, seen=False):
+def reserve_many(state, scope, keys, seen=(), *, fits=None):
+    """Atomically account for one event. Count suggestions, not envelopes."""
+    if not keys and not seen:
+        return []
     if state.is_symlink():
-        return False
+        return []
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     if state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
-        return False
+        return []
     db = state / 'skill-reminders.sqlite3'
     if db.is_symlink():
-        return False
+        return []
     fd = os.open(db, os.O_CREAT | os.O_WRONLY, 0o600); os.close(fd)
     if db.stat().st_uid != os.getuid() or db.stat().st_mode & 0o077:
-        return False
+        return []
     with closing(sqlite3.connect(db, timeout=0.1)) as con, con:
         con.execute('CREATE TABLE IF NOT EXISTS reminders (scope TEXT, skill TEXT, sent INTEGER, expires REAL, PRIMARY KEY(scope,skill))')
         con.execute('BEGIN IMMEDIATE')
         now = time.time(); con.execute('DELETE FROM reminders WHERE expires <= ?', (now,))
-        if con.execute('SELECT 1 FROM reminders WHERE scope=? AND skill=?', (scope,skill)).fetchone():
-            return False
-        if con.execute('SELECT count(*) FROM reminders').fetchone()[0] >= 4096:
-            return False
-        if not seen and con.execute('SELECT coalesce(sum(sent),0) FROM reminders WHERE scope=?', (scope,)).fetchone()[0] >= 3:
-            return False
-        con.execute('INSERT INTO reminders VALUES (?,?,?,?)', (scope,skill,int(not seen),now+TTL))
-        return not seen
+        remaining = 4096 - con.execute('SELECT count(*) FROM reminders').fetchone()[0]
+        used = dict(con.execute('SELECT skill, sent FROM reminders WHERE scope=?', (scope,)))
+        budget = 3 - sum(used.values())
+        selected = []
+        for key in dict.fromkeys((*seen, *keys)):
+            if remaining <= 0:
+                break
+            if key in used:
+                continue
+            send = key not in seen
+            if send and len(selected) >= budget:
+                break
+            if send and fits and not fits([*selected, key]):
+                continue
+            con.execute('INSERT INTO reminders VALUES (?,?,?,?)', (scope, key, int(send), now+TTL))
+            remaining -= 1
+            if send:
+                selected.append(key)
+        return selected
 
 
-def advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):
+def operation_message(state, scope, operations, detector, methods, budget=1600):
+    """Combine independent literal actions without repeating methods or raw input."""
+    hints = {}
+    for route, (key, name, note) in detector.OPERATION_ADVISORIES.items():
+        if route in operations and name in methods:
+            hints.setdefault('operation:' + key, (name, note))
+    if 'scale-to-zero' in operations and 'operation:rollout' in hints:
+        # Keep the specialist path and the more specific warning for this handoff.
+        hints['operation:rollout'] = (hints['operation:rollout'][0],
+                                      detector.OPERATION_ADVISORIES['scale-to-zero'][2])
+    generic = operations & methods.keys()
+    for name in sorted(generic, key=lambda skill: (skill != 'mainframe-secrets', skill)):
+        if not any(skill == name for skill, _ in hints.values()):
+            hints[name] = (name, '')
+
+    def render(keys):
+        names = dict.fromkeys(hints[key][0] for key in keys)
+        locations = ', '.join(f'`{name}` at {json.dumps(str(methods[name]))}' for name in names)
+        notes = [hints[key][1] for key in keys if hints[key][1]]
+        if any(key in generic for key in keys):
+            notes.append('Apply if relevant and still needed, within assigned authority.')
+        return f"MAINFRAME skill reminder: {' '.join(notes)} See {locations}."
+
+    # Keep whole paths inside the native message budget. Never charge for omissions.
+    selected = reserve_many(state, scope, hints, fits=lambda keys: len(render(keys)) <= budget)
+    return render(selected) if selected else None
+
+
+def advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None, budget=1600):
     try:
-        return _advisory(data, state, hooks, detector, skill_roots=skill_roots, read_cwd=read_cwd)
+        return _advisory(data, state, hooks, detector, skill_roots=skill_roots, read_cwd=read_cwd, budget=budget)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
         return None
 
 
-def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):
+def valid_id(value, limit=4096):
+    return isinstance(value, str) and 0 < len(value) <= limit and value.isprintable() and bool(value.strip())
+
+
+def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None, budget=1600):
     event = data.get('hook_event_name', 'PostToolUse')
     if event not in {'PreToolUse', 'PostToolUse', 'SubagentStart'}:
         return None
     session, cwd = (data.get(k) for k in ('session_id', 'cwd'))
-    if not all(isinstance(v, str) and 0 < len(v) <= 4096 for v in (session, cwd)) or not Path(cwd).is_absolute():
+    if not valid_id(session) or not valid_id(cwd) or not Path(cwd).is_absolute():
         return None
     agent = data.get('agent_id')
-    if agent is not None and (not isinstance(agent, str) or not agent or len(agent) > 512):
+    if agent is not None and not valid_id(agent, 512):
         return None
     if event == 'SubagentStart':
-        if not agent or data.get('agent_type') not in ROLE_SKILLS:
+        if not agent or not isinstance(data.get('agent_type'), str) or data['agent_type'] not in ROLE_SKILLS:
             return None
         role = ROLE_SKILLS[data['agent_type']]
         command = ''; paths = []; operations = set()
     else:
         operation = data.get('tool_use_id')
-        if not isinstance(operation, str) or not 0 < len(operation) <= 4096:
+        if not valid_id(operation):
             return None
-        command = data.get('tool_input', {}).get('command')
+        if not isinstance(data.get('tool_input'), dict):
+            return None
+        command = data['tool_input'].get('command')
         if not isinstance(command, str) or len(command) > 32768:
             return None
         if event == 'PostToolUse':
@@ -295,13 +346,14 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):
     project = project_root(cwd)
     if project is None:
         return None
-    scope = hashlib.sha256((session+'\0'+(agent or 'root')+'\0'+str(project)).encode()).hexdigest()
+    # Preserve established scopes, disambiguating a child literally named root.
+    recipient = '\0root' if agent == 'root' else agent or 'root'
+    scope = hashlib.sha256('\0'.join((session, recipient, str(project))).encode()).hexdigest()
     methods, project_method = catalog(hooks.parent.parent, project, cwd, skill_roots=skill_roots)
-    for route, (key, skill, note) in detector.OPERATION_ADVISORIES.items():
-        if route in operations and skill in methods and reserve(state, scope, f'operation:{key}'):
-            location = json.dumps(str(methods[skill]), ensure_ascii=True)
-            return f'MAINFRAME skill reminder: {note} See `{skill}` at {location}.'
-    candidates = set(operations) & methods.keys()
+    if operations:
+        return operation_message(state, scope, operations, detector, methods, budget)
+    seen = set()
+    candidates = set()
     if role:
         candidates = {role} & methods.keys()
     project_read = False
@@ -324,41 +376,35 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):
         # prove read success or application. Repeating advice cannot repair a read.
         for name, skillpath in all_methods.items():
             if path == skillpath.resolve():
-                reserve(state, scope, name, seen=True)
+                seen.add(name)
         if not path.is_relative_to(project):
             continue
         rel = path.relative_to(project)
-        if any(p.lower() in {'.git', '.agents', '.codex', 'node_modules', 'vendor', 'dist', 'build', '.venv', 'fixtures', '__fixtures__', 'examples', 'testdata'} for p in rel.parts):
+        if not detector.eligible_read(str(rel)):
             continue
         if not path.is_file() or Path(raw).is_symlink():
+            continue
+        source = profile.source_for_advice(path, project) if profile else ""
+        if source is None:
             continue
         project_read = True
         if detector.candidate_skill(str(rel)) == 'mainframe-testing':
             candidates.add('mainframe-testing')
         elif profile:
-            matches = profile.candidates(path, project)
+            matches = profile.candidates(path, project, source=source)
             if 'mainframe-frontend' in matches:
                 frontend_reads.add(path)
             candidates.update(matches)
     candidates &= methods.keys()
     if candidates & {'mainframe-k3s', 'mainframe-clickhouse', 'mainframe-argocd'}:
         candidates.discard('mainframe-infrastructure')
-    # Credential delivery is an independent operation; prefer it once before
-    # the consumer method, while preserving the shared per-recipient budget.
-    if 'mainframe-secrets' in candidates and reserve(state, scope, 'mainframe-secrets'):
-        chosen = ('mainframe-secrets', methods['mainframe-secrets'])
-    else:
-        candidates.discard('mainframe-secrets')
-        if len(candidates) == 1:
-            name = candidates.pop()
-            if not reserve(state, scope, name):
-                return None
-            chosen = (name, methods[name])
-        elif not candidates and project_read and project_method and reserve(state, scope, project_method[0]):
-            chosen = project_method
-        else:
-            return None
-    name, path = chosen
+    if not candidates and project_read and project_method:
+        candidates.add(project_method[0])
+    if len(candidates) != 1:
+        reserve_many(state, scope, (), seen)
+        return None
+    name, = candidates
+    path = all_methods[name]
     location = json.dumps(str(path), ensure_ascii=True)
     note = ('Required by this role. Apply within assigned authority.' if role else
             'Apply if relevant and still needed, within assigned authority.')
@@ -371,4 +417,6 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):
             markers = []
         if markers:
             note += ' Possible package-relative sources: ' + ', '.join(markers) + '.'
-    return f'MAINFRAME skill reminder: `{name}` at {location}. {note}'
+    message = f'MAINFRAME skill reminder: `{name}` at {location}. {note}'
+    selected = reserve_many(state, scope, [name] if len(message) <= budget else (), seen)
+    return message if selected else None

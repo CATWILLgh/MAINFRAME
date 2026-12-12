@@ -24,7 +24,7 @@ evidence; consumer project names and transcripts do not belong in delivery.
   generated client or SQL file establishes a connection, environment or authority.
 - Resolve only bounded, non-secret project metadata needed for the route. A
   target map is orientation, not proof of live target state or permission.
-- Choose one most useful method at a decision point. Prefer a verified specialist
+- Select one method per attributed need. Prefer a verified specialist
   to a generic infrastructure method. Keep the shared reminder budget, recipient
   isolation, expiry, disable policy and readable-skill checks.
 - A PostToolUse advisory cannot ensure the skill was applied before the first
@@ -124,8 +124,10 @@ the method was read successfully or applied.
 The maintained Codex adapter uses the canonical detector, source profiles and
 recipient budget through its native normalizer. No callback executes the inspected
 command, reads the complete skill body into the model, changes permission or
-forces a model turn. One readable path is suggested conditionally; explicit
-skill-read awareness suppresses the generic method suggestion. State stores
+forces a model turn. Combine distinct literal operations in one notice with
+one path per method. The combined handler skips requests denied by its shell
+guards. Separate handlers cannot see sibling decisions. Ambiguous source profiles
+stay silent. Skill-read awareness suppresses the generic suggestion. State stores
 expiring scope hashes, skill identities and fixed operation keys, at most three
 sent suggestions per recipient/workspace and one per skill or operation.
 Unknown or conflicting identity,

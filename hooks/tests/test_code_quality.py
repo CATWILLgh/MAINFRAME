@@ -79,6 +79,27 @@ class CodeQualityTests(unittest.TestCase):
             patcher.stop()
         self.temporary.cleanup()
 
+    def test_compact_advice_deduplicates_and_bounds_five_sections(self):
+        self.assertEqual(QUALITY._join_notes("notice", "notice"), "notice")
+        notes = [str(i) + "h" * 83 + "\n  - " + "x" * 250 + "\n  - second" for i in range(5)]
+        result = QUALITY._join_notes(*notes)
+        self.assertLessEqual(len(result), QUALITY.MAX_ADVISORY_CHARS)
+        self.assertEqual(len(result.split("\n\n")), 5)
+
+    def test_competing_notices_keep_scope_and_repair_guidance(self):
+        path = self.workspace / "tests" / ("feature" * 24 + ".py")
+        rows = [(path, QUALITY.Occurrence("TODO comment", n, str(n))) for n in (1, 2)]
+        result = QUALITY._join_notes(
+            QUALITY._advisory(rows, self.workspace), QUALITY._review_advisory(rows, self.workspace),
+            QUALITY._growth_advisory([QUALITY.GrowthFinding(path, "file", None, None, 399, 405)],
+                                     self.workspace, "Review related responsibilities."),
+            QUALITY._issue_advisory(["Scanner unavailable " + "x" * 120, "Missing reviewer"]),
+            QUALITY._unavailable("after-edit verification").advisory,
+        )
+        self.assertLessEqual(len(result), QUALITY.MAX_ADVISORY_CHARS)
+        for text in ("Code quality", "non-blocking", "no forced split", "verify directly", "unavailable"):
+            self.assertIn(text, result)
+
     def test_compact_advice_keeps_each_subsection_and_diagnostic_suffix(self) -> None:
         long_path = self.workspace.joinpath(*(["directory" * 10] * 6), "worker.py")
         rows = [(long_path, QUALITY.Occurrence("TODO comment", line, str(line)))

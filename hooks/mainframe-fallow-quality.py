@@ -156,24 +156,15 @@ def _number(value: object) -> str:
     return str(value) if type(value) is int and 0 <= value <= 1_000_000_000 else "?"
 
 
-def _touches(root: Path, finding: dict[str, object], owned: set[Path]) -> bool:
-    values: list[object] = []
-    for key in ("path", "from_path", "to_path", "callee"):
-        value = finding.get(key)
-        if value:
-            values.append(value)
-    for key in ("files", "instances"):
-        value = finding.get(key)
-        if isinstance(value, list):
-            for item in value:
-                values.append(item.get("file") if isinstance(item, dict) else item)
-    return any(_finding_path(root, value) in owned for value in values)
-
-
 def _complexity_row(root: Path, finding: dict[str, object]) -> str:
+    exceeded = finding.get("exceeded")
+    metrics = ("cognitive",) if exceeded == "cognitive" else ("cyclomatic",)
+    if exceeded in ("both", "all"):
+        metrics = ("cyclomatic", "cognitive")
+    scores = ", ".join(f"{key} {_number(finding.get(key))}" for key in metrics)
     return (
         f"complexity: {_display(root, finding.get('path'))}:{_number(finding.get('line'))} "
-        f"`{finding.get('name', '?')}` (cyclomatic {_number(finding.get('cyclomatic'))})"
+        f"`{finding.get('name', '?')}` ({scores})"
     )
 
 
@@ -184,8 +175,8 @@ def _bounded_advice(rows: list[str], introduction: str) -> str | None:
     remainder = len(rows) - len(shown)
     more = f"\n  - ...and {remainder} more" if remainder else ""
     return (
-        "Fallow advisory (non-blocking). Verify findings before acting. Fix in-scope "
-        "issues. Report evidenced out-of-scope issues via the configured issue route.\n"
+        "Fallow (non-blocking). Verify findings before acting. Fix in-scope issues. "
+        "If authorized, report evidenced out-of-scope issues via the configured issue route.\n"
         + introduction + ":\n  - " + "\n  - ".join(shown) + more
     )
 
@@ -221,40 +212,34 @@ def build_advisory(
         for row in _introduced(dead.get("unused_files"))
         if _finding_path(root, row.get("path")) in wholly_owned
     ]
-    cycles = [
-        row
-        for row in _introduced(dead.get("circular_dependencies"))
-        if _touches(root, row, affected)
-    ]
     boundaries = [
         row
         for row in _introduced(
             list(dead.get("boundary_violations") or [])
             + list(dead.get("boundary_call_violations") or [])
         )
-        if _touches(root, row, affected)
+        if any(_finding_path(root, row.get(key)) in affected
+               for key in ("path", "from_path", "to_path", "callee"))
     ]
     complex_rows = [
         row
         for row in _introduced(complexity.get("findings"))
-        if _touches(root, row, affected)
-    ]
-    duplicate_rows = [
-        row
-        for row in _introduced(duplication.get("clone_groups"))
-        if _touches(root, row, affected)
+        if _finding_path(root, row.get("path")) in affected
     ]
 
     rows: list[str] = []
     for finding in unused:
         rows.append(f"unused file: {_display(root, finding.get('path'))}")
-    for finding in cycles:
-        paths = [
-            _display(root, value)
-            for value in finding.get("files", [])
-            if isinstance(value, str)
-        ]
-        rows.append("import cycle: " + " -> ".join(paths[:3]))
+    for finding in _introduced(dead.get("circular_dependencies")):
+        files = finding.get("files")
+        if not isinstance(files, list):
+            continue
+        for index, file in enumerate(files):
+            if _finding_path(root, file) in affected:
+                # Put the edited path at an edge so row compaction keeps it visible.
+                segment = files[max(0, index - 2):index + 1] if index else files[:3]
+                rows.append("import cycle: " + " -> ".join(_display(root, p) for p in segment))
+                break
     for finding in boundaries:
         rows.append(
             "boundary: "
@@ -264,19 +249,19 @@ def build_advisory(
         )
     for finding in complex_rows:
         rows.append(_complexity_row(root, finding))
-    for finding in duplicate_rows:
-        instances = finding.get("instances") or []
-        first = instances[0] if isinstance(instances, list) and instances else {}
-        first = first if isinstance(first, dict) else {}
-        rows.append(
-            "duplication: "
-            f"{_display(root, first.get('file'))}:{_number(first.get('start_line'))} "
-            f"({_number(finding.get('line_count'))} lines)"
-        )
+    for finding in _introduced(duplication.get("clone_groups")):
+        instances = finding.get("instances")
+        if not isinstance(instances, list):
+            continue
+        for instance in instances:
+            if isinstance(instance, dict) and _finding_path(root, instance.get("file")) in affected:
+                rows.append(
+                    f"duplication: {_display(root, instance['file'])}:{_number(instance.get('start_line'))} "
+                    f"({_number(finding.get('line_count'))} lines)"
+                )
+                break
 
-    return _bounded_advice(
-        rows, f"Found {len(rows)} newly introduced issue(s) in current TS/JS edit scope"
-    )
+    return _bounded_advice(rows, f"TS/JS edit · newly introduced findings ({len(rows)})")
 
 
 def _creation_advice(report: object, root: Path, created: Path) -> FallowResult:

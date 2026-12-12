@@ -2863,6 +2863,8 @@ def _bounded_row(value: str, limit: int = MAX_ROW_CHARS) -> str:
     value = "".join(char if char.isprintable() else "?" for char in value)
     if len(value) <= limit:
         return value
+    if limit < 5:
+        return value[:max(0, limit)]
     # Preserve both the directory prefix and the file/line/diagnostic suffix.
     half = (limit - 3) // 2
     return value[:half] + " … " + value[-half:]
@@ -2898,19 +2900,24 @@ def _issue_advisory(messages: Iterable[str]) -> str | None:
     body = "\n".join(f"  - {message}" for message in shown)
     if len(unique) > MAX_MESSAGE_ROWS:
         body += f"\n  - … {len(unique) - MAX_MESSAGE_ROWS} more unavailable checks"
-    return "Code-quality protection unavailable for these checks (non-blocking), verify directly:\n" + body
+    return "Code-quality protection unavailable (non-blocking), verify directly:\n" + body
 
 
 def _join_notes(*notes: str | None) -> str | None:
-    sections = [section for note in notes if note for section in note.split("\n\n") if section]
+    sections = list(dict.fromkeys(section for note in notes if note for section in note.split("\n\n") if section))
     if not sections:
         return None
     available = MAX_ADVISORY_CHARS - 2 * (len(sections) - 1)
     if sum(map(len, sections)) <= available:
         return "\n\n".join(sections)
-    limit = available // len(sections)
+    limits = {}
+    for section in sorted(sections, key=len):
+        limit = min(len(section), available // (len(sections) - len(limits)))
+        limits[section] = limit
+        available -= limit
     compact = []
     for section in sections:
+        limit = limits[section]
         if len(section) <= limit:
             compact.append(section)
             continue
@@ -2925,6 +2932,12 @@ def _join_notes(*notes: str | None) -> str | None:
             compact.append(findings)
             continue
         marker = "\n  - … more findings" if len(rows) > 1 else ""
+        # Keep decision boundaries intact even when all five channels compete.
+        if len(heading) + len(marker) + 32 > limit:
+            heading = heading.replace(" · keep assertions visible", "").replace(" (non-blocking), verify", ", verify")
+            if marker:
+                marker = " …"
+        heading = _bounded_row(heading, max(0, limit - len(marker) - 24))
         row_limit = limit - len(heading) - len(marker) - 1
         first = _bounded_row(rows[0], row_limit)
         compact.append(heading + "\n" + first + marker)
@@ -3052,9 +3065,10 @@ def capture_before(
                 })
             _save(path, state)
         _cleanup_stale(path.parent)
-        note = _join_notes(_issue_advisory(claimed), _reuse_advice(snapshots, workspace, deadline))
-        if recovered:
-            note = _join_notes(note, _unavailable("before-edit capture").advisory)
+        note = _join_notes(
+            _issue_advisory(claimed), _reuse_advice(snapshots, workspace, deadline),
+            _unavailable("before-edit capture").advisory if recovered else None,
+        )
         return QualityResult(advisory=note)
     except Exception:
         return _unavailable("before-edit capture")
@@ -3357,9 +3371,9 @@ def record_after(
             _review_advisory(review_rows, workspace) if review_rows else None,
             _growth_advisory(growth_rows, workspace, inspect() if inspect else "") if growth_rows else None,
             _issue_advisory(claimed),
+            _unavailable("after-edit verification").advisory
+            if recovered_before or recovered_after or expired_before or expired_after or unavailable else None,
         )
-        if recovered_before or recovered_after or expired_before or expired_after or unavailable:
-            note = _join_notes(note, _unavailable("after-edit verification").advisory)
         return QualityResult(advisory=note)
     except Exception:
         return _unavailable("after-edit verification")

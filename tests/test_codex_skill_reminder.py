@@ -111,14 +111,14 @@ class ReminderTests(unittest.TestCase):
 
     def test_budget_expiry_and_observed_skill_read(self):
         from unittest.mock import patch
-        self.assertFalse(reminder.reserve(self.state, 'scope', 'already-read', seen=True))
-        self.assertFalse(reminder.reserve(self.state, 'scope', 'already-read'))
+        self.assertFalse(reminder.reserve_many(self.state, 'scope', [], seen=['already-read']))
+        self.assertFalse(reminder.reserve_many(self.state, 'scope', ['already-read']))
         for name in ('first', 'second', 'third'):
-            self.assertTrue(reminder.reserve(self.state, 'scope', name))
-        self.assertFalse(reminder.reserve(self.state, 'scope', 'fourth'))
-        self.assertTrue(reminder.reserve(self.state, 'other-recipient', 'fourth'))
+            self.assertTrue(reminder.reserve_many(self.state, 'scope', [name]))
+        self.assertFalse(reminder.reserve_many(self.state, 'scope', ['fourth']))
+        self.assertTrue(reminder.reserve_many(self.state, 'other-recipient', ['fourth']))
         with patch.object(reminder.time, 'time', return_value=reminder.time.time()+reminder.TTL+1):
-            self.assertTrue(reminder.reserve(self.state, 'scope', 'first'))
+            self.assertTrue(reminder.reserve_many(self.state, 'scope', ['first']))
         self.assertEqual((self.state/'skill-reminders.sqlite3').stat().st_mode & 0o777, 0o600)
 
     def test_reading_skill_suppresses_later_suggestion(self):
@@ -232,6 +232,128 @@ class ReminderTests(unittest.TestCase):
         self.assertIsNone(self.invoke())
         self.data['agent_id']='ordinary';self.data['agent_type']='explorer'
         self.assertIsNone(self.invoke())
+
+    def install_methods(self, *names):
+        for name in names:
+            skill = self.home / "skills" / ("mainframe-" + name) / "SKILL.md"
+            skill.parent.mkdir()
+            shutil.copyfile(ROOT / "skills" / skill.parent.name / "SKILL.md", skill)
+
+    def test_advice_only_spends_budget_for_complete_notices(self):
+        self.assertIsNone(reminder.advisory(self.data, self.state, self.hooks, detector, budget=10))
+        self.assertIn("mainframe-python-backend", self.invoke())
+        self.install_methods("testing", "secrets")
+        self.data["hook_event_name"] = "PreToolUse"
+        self.data["tool_input"]["command"] = "mainframe-secret run KEY -- pytest"
+        self.assertIsNone(reminder.advisory(self.data, self.state, self.hooks, detector, budget=10))
+        self.assertEqual(self.invoke().count("SKILL.md"), 2)
+
+    def test_wrapper_and_consumer_share_one_message_and_keep_budget(self):
+        self.install_methods("secrets", "curl-requests", "testing", "infrastructure")
+        self.data["hook_event_name"] = "PreToolUse"
+        self.data["tool_input"]["command"] = "mainframe-secret run PRIVATE_KEY -- curl https://example.invalid/"
+        note = self.invoke()
+        self.assertIn("mainframe-secrets", note)
+        self.assertIn("mainframe-curl-requests", note)
+        self.assertNotIn("PRIVATE_KEY", note)
+        self.assertNotIn("example.invalid", note)
+        self.assertEqual(note.count("within assigned authority"), 1)
+        self.assertIsNone(self.invoke())
+        self.data["tool_input"]["command"] = "pytest -q"
+        self.assertIn("mainframe-testing", self.invoke())
+        self.data["tool_input"]["command"] = "git push origin stage"
+        self.assertIsNone(self.invoke())
+
+    def test_distinct_release_signals_combine_without_repeating_the_path(self):
+        self.install_methods("infrastructure", "testing")
+        self.data["hook_event_name"] = "PreToolUse"
+        self.data["tool_input"]["command"] = (
+            "git push origin stage && kubectl scale deployment/api --replicas=0 && glab ci retry deploy"
+        )
+        note = self.invoke()
+        self.assertIn("auto-deploy", note)
+        self.assertIn("Zero replicas", note)
+        self.assertIn("partial deployment", note)
+        self.assertEqual(note.count("mainframe-infrastructure/SKILL.md"), 1)
+        self.assertIsNone(self.invoke())
+
+    def test_no_project_or_test_hint_for_ignored_or_sensitive_reads(self):
+        self.install_methods("testing")
+        target = self.project / ".agents/skills/demo-engineering/SKILL.md"
+        target.parent.mkdir(parents=True)
+        target.write_text("---\nname: demo-engineering\ndescription: project\n---\n")
+        (self.project / "AGENTS.md").write_text("Use demo-engineering for substantive work.")
+        for path in ("tests/.env", "tests/secrets.yml", "docs/tests/example.md",
+                     "generated/tests/main.go", ".github/workflows/README.md", "examples/main.py",
+                     ".docs/tests/README.md", "docs/test_signing.md", "tests/types.generated.ts"):
+            file = self.project / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("fixture")
+            self.data["tool_input"]["command"] = f"cat {file}"
+            self.data["session_id"] = path
+            with self.subTest(path=path):
+                self.assertIsNone(self.invoke())
+        generated = self.project / "server/app.py"
+        generated.write_text("# Code generated by tool. DO NOT EDIT.\nfrom fastapi import FastAPI")
+        self.data["tool_input"]["command"] = f"cat {generated}"
+        self.assertIsNone(self.invoke())
+        self.assertFalse(self.state.exists())
+
+    def test_concurrent_compound_claims_respect_scope_and_message_size(self):
+        from concurrent.futures import ThreadPoolExecutor
+        keys = ["mainframe-curl-requests", "mainframe-secrets", "mainframe-infrastructure"]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            outcomes = list(pool.map(lambda _: reminder.reserve_many(self.state, "same", keys), range(4)))
+        self.assertEqual([result for result in outcomes if result], [keys])
+        methods = {key: Path("/" + "x" * 800 + "/" + key + "/SKILL.md") for key in keys}
+        first = reminder.operation_message(self.state, "next", set(keys), detector, methods)
+        self.assertLessEqual(len(first), 1600)
+        self.assertIn("mainframe-secrets", first)
+        self.assertNotIn("mainframe-curl-requests", first)
+        self.assertIn("mainframe-curl-requests", reminder.operation_message(
+            self.state, "next", {keys[0]}, detector, methods))
+
+    def test_actor_identity_and_literal_workdir_are_unambiguous(self):
+        for key in ("agent_id", "session_id", "tool_use_id"):
+            for value in (" ", "x\0y", "x\ny"):
+                with self.subTest(key=key, value=value):
+                    self.data[key] = value
+                    self.assertIsNone(self.invoke())
+            self.data[key] = "valid"
+        self.data.pop("agent_id")
+        self.assertIn("mainframe-python-backend", self.invoke())
+        self.data["agent_id"] = "root"
+        self.assertIn("mainframe-python-backend", self.invoke())
+        self.data["agent_id"] = "other"
+        self.write_call({"cmd": "cat server/app.py", "workdir": str(self.project)},
+                        '; tools.exec_command({cmd:"cat server/app.py",workdir:"/other"},)')
+        self.assertIsNone(self.invoke())
+        self.transcript.write_text('{"timestamp": 42}\n')
+        self.assertIsNone(self.invoke())
+
+    def test_mixed_rollout_keeps_specific_warning_and_specialist(self):
+        self.install_methods("argocd", "infrastructure")
+        self.data["hook_event_name"] = "PreToolUse"
+        self.data["tool_input"]["command"] = "argocd app diff app; kubectl scale deploy/api --replicas=0"
+        note = self.invoke()
+        self.assertIn("mainframe-argocd", note)
+        self.assertIn("Zero replicas", note)
+        self.assertEqual(note.count("user route"), 1)
+        self.assertIsNone(self.invoke())
+
+    def test_project_skill_needs_exact_binding_and_local_root(self):
+        skill = self.project / ".agents/skills/demo-engineering/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("---\nname: demo-engineering\ndescription: project\n---\n")
+        rules = self.project / "AGENTS.md"
+        rules.write_text("Use other-demo-engineering or demo-engineering-extra.")
+        self.assertIsNone(reminder.catalog(self.home, self.project)[1])
+        rules.write_text("Use `demo-engineering`.")
+        self.assertIsNotNone(reminder.catalog(self.home, self.project)[1])
+        root = self.project / ".agents"
+        moved = root.rename(self.base / "outside")
+        root.symlink_to(moved, target_is_directory=True)
+        self.assertIsNone(reminder.catalog(self.home, self.project)[1])
 
     def test_operation_advice_is_before_tool_and_once(self):
         skill=self.home/'skills/mainframe-curl-requests/SKILL.md';skill.parent.mkdir(parents=True)

@@ -28,6 +28,16 @@ class ProfileTests(unittest.TestCase):
         comment = self.put('internal/app/example.go', 'package app\n// import "database/sql"\n')
         self.assertEqual(candidates(comment, self.root), set())
 
+    def test_local_imports_and_commented_next_entry_are_not_owners(self):
+        source = self.put("server/run.py", "from .fastapi import app\nfrom .clickhouse_connect import api\n")
+        self.assertEqual(candidates(source, self.root), set())
+        self.put("package.json", '{"dependencies":{"react":"1","next":"1"}}')
+        page = self.put("app/page.tsx", "/*\nexport default function Placeholder() {}\n*/\n")
+        self.assertEqual(candidates(page, self.root), set())
+        page.write_text("export default function Page() {}")
+        action = self.put("app/action.tsx", "// header\n/* next */\n'use server'\nexport async function save() {}")
+        self.assertEqual(candidates(action, self.root), {"mainframe-typescript-backend"})
+
     def test_python_service_and_cli_rejection(self):
         self.put('pyproject.toml', '[project]\ndependencies = ["fastapi>=0.1"]\n')
         path = self.put('backend/services/orders.py', 'def get_order(): pass\n')
@@ -75,6 +85,15 @@ class ProfileTests(unittest.TestCase):
         ordinary = self.put('src/utils.ts', 'export const one = 1;')
         self.assertEqual(candidates(ordinary, self.root), set())
 
+    def test_quoted_js_is_not_a_mount_or_leading_comment(self):
+        self.put("package.json", '{"dependencies":{"react":"1","next":"1","react-dom":"1"}}')
+        main = self.put("src/main.tsx", "import { createRoot } from 'react-dom/client';\nconst help = 'createRoot(node)';")
+        self.assertEqual(candidates(main, self.root), set())
+        action = self.put("app/action.ts", '`example`\n"use server";')
+        self.assertEqual(candidates(action, self.root), set())
+        action.write_text('/* license */\n"use server";')
+        self.assertEqual(candidates(action, self.root), {"mainframe-typescript-backend"})
+
     def test_infrastructure_requires_config_syntax(self):
         manifest = self.put('deploy/app.yaml', 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n')
         self.assertEqual(candidates(manifest, self.root), {'mainframe-infrastructure', 'mainframe-k3s'})
@@ -91,7 +110,7 @@ class ProfileTests(unittest.TestCase):
                      "apiVersion: example/v1\nkind: Deployment\n",
                      "apiVersion: apps/v1\nkind: Service\n"):
             path.write_text(text)
-            self.assertNotIn("mainframe-k3s", candidates(path, self.root))
+            self.assertEqual(candidates(path, self.root), set())
 
     def test_argocd_profile_requires_one_application_document(self):
         api = 'apiVersion: argoproj.io/v1alpha1\n'

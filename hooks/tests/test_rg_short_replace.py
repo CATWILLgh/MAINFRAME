@@ -38,6 +38,46 @@ class RgShortReplaceTests(unittest.TestCase):
                 note = DETECTOR.advisory_message(command)
                 self.assertIn("recursion is already the default", note or "")
                 self.assertIn("was not blocked", note or "")
+                self.assertIn("by this check", note or "")
+
+    def test_newlines_and_comments_do_not_mix_command_arguments(self) -> None:
+        for command in (
+            "rg needle .\necho -r",
+            "rg needle . # -r example",
+            "echo ready;# rg -r example",
+            "printf 'line\nrg -r replacement needle'",
+            "echo ready \\\nrg -r example",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(DETECTOR.advisory_message(command))
+        for command in (
+            "echo ready\nrg -r replacement needle .",
+            "echo ready # 'comment\nrg -r replacement needle .",
+            "rg -\\\nr replacement needle .",
+            "rg 'a # b' -r replacement",
+            "rg a#b -r replacement",
+            r"rg a\ #b -r replacement",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(DETECTOR.short_replace_options(command), ["-r"])
+
+    def test_adjacent_shell_operators_preserve_commands(self) -> None:
+        self.assertEqual(DETECTOR.short_replace_options("true &&(rg -r value foo)"), ["-r"])
+        self.assertIsNone(DETECTOR.advisory_message("echo 'true &&(rg -r value foo)'"))
+
+    def test_only_plain_literal_cat_heredoc_is_inert(self) -> None:
+        example = 'cat << "DOC"\nrg -r value foo\nDOC\n'
+        self.assertIsNone(DETECTOR.advisory_message(example))
+        self.assertEqual(DETECTOR.short_replace_options(example + "rg -nr value foo"), ["-nr"])
+        for command in (
+            "cat <<'DOC' | sh\nrg -r value foo\nDOC",
+            "sh <<'DOC'\nrg -r value foo\nDOC",
+            "cat <<DOC\n$(rg -r value foo)\nDOC",
+            'sh -c "$(cat <<\'DOC\'\nrg -r value foo\nDOC\n)"',
+            'sh -c "cat <<\'DOC\'\nrg -r value foo\nDOC" | sh',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(DETECTOR.short_replace_options(command), ["-r"])
 
     def test_preserves_explicit_replace_and_other_option_values(self) -> None:
         for command in (

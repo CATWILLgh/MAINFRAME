@@ -510,14 +510,22 @@ def _combine_pre_shell(outputs: list[dict], event: str) -> dict | None:
             advice.append(context)
     if not reasons and not advice:
         return None
+
     def join(messages, budget):
-        if not messages:
-            return ""
-        limit = max(1, (budget - 2 * (len(messages) - 1)) // len(messages))
-        return "\n\n".join(
-            message if len(message) <= limit else message[:limit - 2].rstrip() + " …"
-            for message in messages
-        )
+        # Short notices leave room for details in longer ones. Keep delivery order.
+        remaining = budget - 2 * (len(messages) - 1)
+        parts = messages.copy()
+        for count, index in enumerate(sorted(range(len(parts)), key=lambda i: len(parts[i]))):
+            limit = max(2, remaining // (len(parts) - count))
+            if len(parts[index]) > limit:
+                prefix = parts[index][:limit - 2].rstrip()
+                boundary = prefix.rfind("\n")
+                if event == "PostToolUse" and boundary >= limit // 2:
+                    prefix = prefix[:boundary]
+                parts[index] = prefix + " …"
+            remaining -= len(parts[index])
+        return "\n\n".join(parts)
+
     specific: dict[str, str] = {"hookEventName": event}
     output = {"hookSpecificOutput": specific}
     budget = MAX_MESSAGE_CHARS
@@ -540,7 +548,14 @@ def _dispatch_combined(names: tuple[str, ...], state: Path, data: dict,
     outputs = []
     for name in names:
         try:
-            output = _dispatch_data(name, state, data, shell_cwd=shell_cwd)
+            if name == "mainframe-skill-reminder":
+                prior = [item["hookSpecificOutput"] for item in outputs]
+                if any(item.get("permissionDecision") == "deny" for item in prior):
+                    continue
+                used = sum(len(item["additionalContext"]) + 2 for item in prior if item.get("additionalContext"))
+                output = _dispatch_data(name, state, data, budget=MAX_MESSAGE_CHARS - used)
+            else:
+                output = _dispatch_data(name, state, data, shell_cwd=shell_cwd)
         except Exception:
             continue
         if output is not None:
@@ -591,7 +606,8 @@ def _dispatch_selection(data: dict) -> dict | None:
     return None
 
 
-def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None = None) -> dict | None:
+def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None = None,
+                   budget: int = MAX_MESSAGE_CHARS) -> dict | None:
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
     event = data.get("hook_event_name")
@@ -654,7 +670,11 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         detector = _load_detector(name)
-        message = module.advisory(data, state, ROOT, detector) if detector else None
+        if detector is None:
+            return None
+        # A scoped /todo upgrade can leave the earlier helper beside this bridge.
+        options = {"budget": budget} if "budget" in (module.advisory.__kwdefaults__ or {}) else {}
+        message = module.advisory(data, state, ROOT, detector, **options)
         return _context(event, message) if message else None
     if name == "mainframe-commit-checkpoint":
         return _dispatch_checkpoint(data, state, event)

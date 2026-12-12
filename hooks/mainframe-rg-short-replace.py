@@ -20,7 +20,12 @@ import shlex
 
 
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
-_SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|([;&|()]+)""")
+_SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|(&&|\|\||\|&|[;&|()])""")
+# Only a standalone leading cat with a quoted delimiter. Nested output can feed a shell.
+_LITERAL_CAT = re.compile(
+    r"""\A[ \t]*cat[ \t]*<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n.*?^\2(?:\n|\Z)""",
+    re.MULTILINE | re.DOTALL,
+)
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval"}
 SIMPLE_WRAPPERS = {"command", "builtin", "exec", "nohup", "time"}
 SHORT_VALUE_OPTIONS = frozenset("efEmjgdtTABCMr")
@@ -66,10 +71,44 @@ LONG_VALUE_OPTIONS = frozenset(
 MAX_NESTED_DEPTH = 3
 
 
-def _tokenize(command: str) -> list[tuple[str, bool]] | None:
+def _shell_lines(command: str) -> str:
+    """Preserve quoted text and continuations. Only a new word can start a comment."""
+    result: list[str] = []
+    quote: str | None = None
+    boundary = True
+    index = 0
+    while index < len(command):
+        character = command[index]
+        if character == "#" and boundary:
+            index = command.find("\n", index)
+            if index < 0:
+                break
+            continue
+        if character == "\\" and quote != "'" and index + 1 < len(command):
+            following = command[index + 1]
+            if following != "\n":
+                result.extend((character, following))
+                boundary = False
+            index += 2
+            continue
+        if character in {"'", '"'}:
+            if quote is None:
+                quote = character
+            elif quote == character:
+                quote = None
+        boundary = quote is None and character in " \t\n;&|()"
+        result.append(" ; " if character == "\n" and quote is None else character)
+        index += 1
+    return "".join(result)
+
+
+def _tokenize(command: str, *, depth: int = 0) -> list[tuple[str, bool]] | None:
     if not isinstance(command, str):
         return None
     try:
+        if depth == 0:
+            command = _LITERAL_CAT.sub("", command, count=1)
+        command = _shell_lines(command)
         tokens: list[tuple[str, bool]] = []
         start = 0
         for match in _SHELL_CONTROL.finditer(command):
@@ -164,7 +203,7 @@ def short_replace_options(command: str, *, depth: int = 0) -> list[str]:
     """Return ambiguous short replacement option tokens from actual rg calls."""
     if depth > MAX_NESTED_DEPTH:
         return []
-    tokens = _tokenize(command)
+    tokens = _tokenize(command, depth=depth)
     if tokens is None:
         return []
     findings: list[str] = []
@@ -183,5 +222,5 @@ def advisory_message(command: str) -> str | None:
         return None
     return (
         "ripgrep option check: `-r` replaces matched output and recursion is already the default. "
-        "Use `--replace=...` for replacement or remove `r`. The command was not blocked."
+        "Use `--replace=...` for replacement or remove `r`. The command was not blocked by this check."
     )

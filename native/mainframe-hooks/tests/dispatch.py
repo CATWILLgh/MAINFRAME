@@ -179,6 +179,10 @@ def skill_cases(layout):
     ):
         install_skill(layout.home / "skills", skill)
         layout.compare(skill, BEFORE, layout.bash(command), delegated=True, expected=expected)
+    install_skill(layout.home / "skills", "mainframe-secrets")
+    layout.compare("combined wrapper and consumer", BEFORE,
+                   layout.bash("mainframe-secret run TOKEN -- curl https://example.invalid/status"),
+                   delegated=True, expected="mainframe-curl-requests")
     request = layout.bash("curl https://example.invalid/status")
     for hook in (SKILL, BEFORE):
         layout.compare("operation advice", hook, request, delegated=True,

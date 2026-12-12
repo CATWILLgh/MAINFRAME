@@ -350,8 +350,8 @@ _BACKUP_NOTE = (
     "destination, restore check, retention and cleanup owner."
 )
 _BACKEND_NOTE = (
-    "Check DB ACID, lock duration and query cost. Share API quotas across replicas. "
-    "Wait for confirmed results before dependent calls."
+    "For DB work check ACID, lock duration and query cost. For APIs share quotas across replicas "
+    "and confirm results before dependent calls."
 )
 SKILL_ADVISORIES = {
     "mainframe-go-backend": _BACKEND_NOTE,
@@ -364,7 +364,7 @@ SKILL_ADVISORIES = {
 }
 
 _ROLLOUT_NOTE = (
-    "Check version compatibility and serving overlap. Probe a user route before, during and after. "
+    "For authorized rollouts check version compatibility and serving overlap. Probe a user route before, during and after. "
     "For downtime confirm approval and recovery that survives disconnect."
 )
 OPERATION_ADVISORIES = {
@@ -763,8 +763,6 @@ def _operation_argv(
     route = _operation_advisory(argv, executable, args)
     if route:
         return {route}
-    if _HELP_VERSION.intersection(args):
-        return set()
     if executable == "sudo":
         if not args or args[0] != "-n":
             return set()
@@ -783,9 +781,11 @@ def _operation_argv(
                 return set()
             return {"mainframe-secrets"} | _operation_argv(args[boundary + 1:], depth + 1, remote, budget, piped_input)
         if (args[0] in {"list", "edit"} and len(args) == 1) or (
-            args[0] in {"get", "copy", "del"} and len(args) == 2 and valid_name(args[1])
+            args[0] in {"get", "copy", "del", "set"} and len(args) == 2 and valid_name(args[1])
         ) or (args[0] == "set" and len(args) == 3 and valid_name(args[1]) and args[2] in {"--clipboard", "--prompt"}):
             return {"mainframe-secrets"}
+        return set()
+    if _HELP_VERSION.intersection(args):
         return set()
     if executable == "curl" and _curl_transfer(args):
         return {"mainframe-curl-requests"}
@@ -879,6 +879,29 @@ def operation_skills(command: str) -> set[str]:
             for route in operation_candidates(command)}
 
 
+def eligible_read(relative_path: str) -> bool:
+    """Apply path exclusions before testing, source and project fallback advice."""
+    parts = relative_path.lower().split("/")
+    if set(parts) & {".git", ".agents", ".codex", "node_modules", "vendor", "target", "dist",
+                     "build", ".venv", "generated", "fixture", "fixtures", "__fixtures__", "testdata",
+                     "example", "examples", ".ssh", ".aws", ".gnupg", "secrets", "credentials"}:
+        return False
+    name = parts[-1]
+    if name.startswith(".env") or name.endswith((".pem", ".key", ".p12", ".pfx")) or name in {"id_rsa", "id_ed25519", "id_ecdsa"} or re.search(
+            r"(^|[._-])(?:secret|secrets|credential|credentials|password|private|key)(?:[._-]|$)", name):
+        return False
+    if parts[:2] == [".github", "workflows"]:
+        return len(parts) == 3 and name.endswith((".yml", ".yaml"))
+    if re.search(r"(?:^|[._-])generated(?:[._-]|$)", name):
+        return False
+    if {"docs", ".docs"}.intersection(parts[:-1]) and (
+        set(parts) & {"test", "tests", "spec", "specs", "__tests__"}
+        or re.search(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", name)
+    ):
+        return False
+    return True
+
+
 def candidate_skill(relative_path: str) -> str | None:
     """Suggest a narrow skill; caller must verify React for frontend candidates.
 
@@ -889,7 +912,7 @@ def candidate_skill(relative_path: str) -> str | None:
     if not isinstance(relative_path, str) or not relative_path:
         return None
     path = posixpath.normpath(relative_path.replace("\\", "/"))
-    if path.startswith("/") or path == ".." or path.startswith("../"):
+    if path.startswith("/") or path == ".." or path.startswith("../") or not eligible_read(path):
         return None
     parts = path.lower().split("/")
     filename = parts[-1]

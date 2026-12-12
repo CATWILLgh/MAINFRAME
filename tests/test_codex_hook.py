@@ -14,6 +14,42 @@ from installer import codex_hook
 
 
 class HookStateTests(unittest.TestCase):
+    def test_compact_advice_uses_spare_space_without_reordering(self):
+        messages = ["a" * 1220 + " diagnostic", "short", "last"]
+        outputs = [{"hookSpecificOutput": {"additionalContext": m}} for m in messages]
+        result = codex_hook._combine_pre_shell(outputs, "PostToolUse")
+        self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "\n\n".join(messages))
+
+    def test_prior_advice_bounds_skill_reservation(self):
+        with patch.object(codex_hook, "_dispatch_data", side_effect=[
+            codex_hook._context("PreToolUse", "a" * 182), None
+        ]) as dispatch:
+            codex_hook._dispatch_combined((codex_hook.PRE_SHELL_TRANSPORT, "mainframe-skill-reminder"),
+                                          Path("."), {"hook_event_name": "PreToolUse"})
+        self.assertEqual(dispatch.call_args.kwargs["budget"], codex_hook.MAX_MESSAGE_CHARS - 184)
+
+    def test_scoped_todo_bridge_keeps_older_reminder_callback(self):
+        # --todo replaces the bridge but preserves the previous reminder helper.
+        root = self.state.parent
+        (root / "skill_reminder.py").write_text(
+            'def advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):\n'
+            '    return "legacy method"\n')
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                   "tool_input": {"command": "rg -r name pattern . && pytest"}}
+        with patch.object(codex_hook, "ROOT", root), patch.object(
+            codex_hook, "_load_detector", return_value=SimpleNamespace(advisory_message=lambda _: "rg advice")
+        ), patch.object(codex_hook, "claim_event", return_value=True):
+            result = codex_hook._dispatch_data(codex_hook.PRE_EVENT_TRANSPORT, self.state, payload)
+        self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "rg advice\n\nlegacy method")
+
+    def test_denial_preserves_skill_budget(self):
+        with patch.object(codex_hook, "_dispatch_data", return_value=codex_hook._deny("stop")) as dispatch:
+            output = codex_hook._dispatch_combined(
+                (codex_hook.PRE_SHELL_TRANSPORT, "mainframe-skill-reminder"),
+                Path("."), {"hook_event_name": "PreToolUse"})
+        self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
+        dispatch.assert_called_once()
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="mainframe-hook-state-test-")
         self.state = Path(self.temporary.name) / "state"

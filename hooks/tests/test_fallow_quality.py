@@ -101,11 +101,37 @@ class FallowQualityTests(unittest.TestCase):
             FALLOW.build_advisory(isolated, self.root, ["src/new.ts"])
         )
 
+    def test_long_cycle_and_clone_point_to_the_edited_file(self) -> None:
+        audit = report()
+        cycle = ["src/a.ts", "src/b.ts", "src/c.ts", "src/new.ts", "src/d.ts"]
+        audit["dead_code"]["circular_dependencies"][0]["files"] = cycle
+        audit["duplication"]["clone_groups"][0]["instances"].insert(
+            0, {"file": "src/other.ts", "start_line": 99},
+        )
+        note = FALLOW.build_advisory(audit, self.root, ["src/new.ts"]) or ""
+        self.assertIn("duplication: src/new.ts:2", note)
+        self.assertIn("src/c.ts -> src/new.ts", note)
+        self.assertNotIn("src/other.ts:99", note)
+
+    def test_complexity_identifies_the_exceeded_metric_in_audit_and_creation(self) -> None:
+        audit = report()
+        row = audit["complexity"]["findings"][0]
+        row["cognitive"] = 37
+        for exceeded, expected in (("cognitive", "(cognitive 37)"),
+                                   ("both", "(cyclomatic 19, cognitive 37)")):
+            with self.subTest(exceeded=exceeded):
+                row["exceeded"] = exceeded
+                self.assertIn(expected, FALLOW.build_advisory(audit, self.root, ["src/new.ts"]) or "")
+                root = self.root.resolve()
+                health = {"kind": "health", "findings": [row]}
+                result = FALLOW._creation_advice(health, root, root / "src/new.ts")
+                self.assertIn(expected, result.advisory or "")
+
     def assert_early_decision_guidance(self, note: str) -> None:
         prefix = note[:180].lower()
         for guidance in (
             "non-blocking", "verify findings before acting", "in-scope",
-            "evidenced out-of-scope", "configured issue route",
+            "evidenced out-of-scope", "configured issue route", "if authorized",
         ):
             self.assertIn(guidance, prefix)
         self.assertLess(note.index("configured issue route"), note.index("\n  - "))
