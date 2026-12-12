@@ -33,18 +33,11 @@ Sources: [version](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/
 
 ## Inspect one application
 
-In these templates `ARGOCD_ENDPOINT`, `APP_NAMESPACE`, `APP_NAME` and
-`APP_REVISION` are already resolved **non-secret** values. Supply the established
-authentication and transport separately. Never execute the templates with
-unresolved values. Pipe JSON through a narrow field projection before exposing
-it to model context; inspect source settings privately where they may hold secrets.
-
-```sh
-argocd app get "$APP_NAME" --server "$ARGOCD_ENDPOINT" \
-  --app-namespace "$APP_NAMESPACE" --timeout 30 --output json
-argocd app diff "$APP_NAME" --server "$ARGOCD_ENDPOINT" \
-  --app-namespace "$APP_NAMESPACE" --revision "$APP_REVISION"
-```
+Resolve the non-secret server, application namespace, name and revision
+before use. Supply established authentication and transport separately.
+Bound `app get` by timeout and project only required status fields from
+JSON before any model-visible output. Keep raw source settings and
+`app diff` output private. Compare the intended revision explicitly.
 
 `app get` returns observed status; `--refresh` requests reconciliation and
 `--hard-refresh` also invalidates target-manifest cache. With automation enabled,

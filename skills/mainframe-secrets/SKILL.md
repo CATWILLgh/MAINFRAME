@@ -35,10 +35,10 @@ mainframe-secret run REGISTERED_NAME -- consumer-command
 
 Never load the complete store from shell startup files.
 
-If the consumer requires a value in a specific input and no safer native,
-environment, or stdin mechanism exists, nest `mainframe-secret get REGISTERED_NAME`
-directly inside that single consumer invocation only if delivery stays protected.
-Never run `mainframe-secret get` for standalone inspection.
+Use nested `mainframe-secret get REGISTERED_NAME` only for one protected
+consumer input with no safer native, environment or stdin route. Require
+that failed retrieval prevents dispatch. Shell substitution alone cannot
+ensure this. Never use standalone `get` for inspection.
 
 Never manually echo, log, serialize, retain, or place a value in a response,
 prompt, ticket, URL, commit, patch, manifest, telemetry event, diagnostic trace,
