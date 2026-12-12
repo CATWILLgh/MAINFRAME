@@ -9,15 +9,32 @@ import {ownedEffects} from './test-effects.mjs';
 // Pure Host fixture; no clipboard, network, process or credential store access.
 async function fixture({httpOperation=async()=>({status:200}),sshOperation=async()=>({exitCode:0})}={}) {
  const source=(await readFile(new URL('./index.js',import.meta.url),'utf8')).split('export const inject')[1];
- const owner=ownedEffects(),peer={},calls=[],notifications=[];let tool,route;
+ const owner=ownedEffects(),peer={},calls=[],notifications=[];let tool,route,prompt;
  const rows=Array.from({length:105},(_,i)=>({id:String(i),metadata:{name:`Synthetic ${i}`,kind:'token',allowAgentUse:true,url:'https://synthetic.invalid/',tags:['fixture']},revision:1,updated:String(i),created:String(i)}));
  Object.assign(rows[104].metadata,{kind:'ssh-key',host:'synthetic.invalid',username:'fixture'});
  const store={status:async()=>({exists:true,unlocked:true}),list:async()=>{calls.push('list');return rows;},listPage:async options=>{calls.push(['page',options]);return {records:rows.slice(options.offset||0,(options.offset||0)+(options.limit||100)),total:105,nextOffset:(options.offset||0)+(options.limit||100)<105?(options.offset||0)+(options.limit||100):null};},getMetadata:async id=>{calls.push('metadata');return rows.find(r=>r.id===id);},internalGet:async()=>{calls.push('secret');return {token:'SYNTHETIC-SECRET'};},save:async()=>({id:'saved'}),updateMetadata:async()=>({id:'updated'}),dispose:async()=>{}};
- const ctx={...owner,connection:{browserPeer:peer,admit:()=>({peer}),fetch:{register:value=>{route=value;return()=>{};}}},tools:{register:value=>{tool=value;return()=>{};}},systemPrompt:{section:()=>()=>{}},agents:{get:id=>({inject:message=>notifications.push({id,message})})}};
+ const ctx={...owner,connection:{browserPeer:peer,admit:()=>({peer}),fetch:{register:value=>{route=value;return()=>{};}}},tools:{register:value=>{tool=value;return()=>{};}},systemPrompt:{section:value=>{prompt=value.text;return()=>{};}},agents:{get:id=>({inject:message=>notifications.push({id,message})})}};
  vm.runInNewContext('const inject'+source.replace(/export /g,'')+';apply(ctx,{profileDirectory:"/synthetic-unused"});',{ctx,hasAuthenticationService,isPrivateUiPeer,path,process:{env:{}},Response,URL,Buffer,VaultStore:class{constructor(){return store;}},RecoveryStore:class{status(){return {}; }},httpOperation,sshOperation,importClipboard:async()=>({id:'saved'})});
  const ui=async args=>(await route.fetch(new Request('http://synthetic.invalid/api/secrets-vault/ui',{method:'POST',headers:{'x-secrets-vault-ui':'1','content-type':'application/json'},body:JSON.stringify(args)}))).json();
- return {tool,calls,ui,notifications,dispose:owner.dispose};
+ return {tool,calls,ui,notifications,prompt,store,agents:ctx.agents,dispose:owner.dispose};
 }
+test('Vault access requires task authority for remote effects',async t=>{
+ const f=await fixture();t.after(f.dispose);
+ assert.match(f.prompt,/task authority/i);
+ assert.match(f.prompt,/profile/i);
+ assert.match(f.tool.description,/remote effects/i);
+});
+test('ownership and recovery messages require permission before Host changes',async t=>{
+ const f=await fixture();t.after(f.dispose);
+ for(const code of ['VAULT_BUSY','VAULT_OWNERSHIP_LOST','VAULT_UNCERTAIN_COMMIT','VAULT_DISPOSED','VAULT_EXTERNAL_CHANGE']){
+  f.store.status=async()=>{throw Object.assign(new Error('synthetic-private'),{code});};
+  const {error}=await f.tool.execute({action:'status'},{});
+  assert.equal(error.code,code);
+  assert.match(error.message,/permission|authorized/i);
+  assert.doesNotMatch(error.message,/synthetic-private/);
+  if(code==='VAULT_BUSY'||code==='VAULT_OWNERSHIP_LOST')assert.match(error.message,/verify.*owner/i);
+ }
+});
 test('remote failures preserve HTTP evidence and distinguish uncertain writes from vault errors',async t=>{
  let attempts=0;
  const f=await fixture({httpOperation:async(_row,_secret,_args,_signal,dispatch)=>{
@@ -77,14 +94,38 @@ test('discovery delegates bounded paging and metadata lookups avoid full catalog
  await f.tool.execute({action:'http',id:'0',url:'https://synthetic.invalid/'},{});
  assert.equal(f.calls.includes('list'),false);assert.ok(f.calls.includes('metadata'));await f.dispose();
 });
-test('prepare carries only trusted calling agent id to optional metadata notification',async()=>{
- const f=await fixture();
+test('save notifies the preparing agent with ID, access status and lookup only',async t=>{
+ const f=await fixture();t.after(f.dispose);
  await f.tool.execute({action:'prepare',name:'Prepared',kind:'password'},{agent:{id:'trusted-session'}});
  const state=await f.ui({op:'status'});assert.equal(state.pendingRequest.sessionId,'trusted-session');
- await f.ui({op:'save',sessionId:state.pendingRequest.sessionId,record:{...state.pendingDraft,secret:{password:'synthetic-private'}}});
- assert.equal(f.notifications[0].id,'trusted-session');assert.equal(JSON.stringify(f.notifications).includes('synthetic-private'),false);
+ for(const allowAgentUse of [false,true]){
+  const record={...state.pendingDraft,allowAgentUse,url:'https://synthetic.invalid/',description:'untrusted'.repeat(900),tags:['private-tag'],secret:{password:'synthetic-private'}};
+  const saved=await f.ui({op:'save',sessionId:state.pendingRequest.sessionId,record});
+  assert.equal(saved.ok,true);
+  const {id,message}=f.notifications.at(-1);
+  assert.equal(id,'trusted-session');
+  const notice=message.content[0].text;
+  assert.ok(notice.length<256);
+  assert.ok(notice.includes(JSON.stringify(saved.id)));
+  assert.match(notice,allowAgentUse?/enabled/:/disabled/);
+  assert.match(notice,/list.*query/);
+  assert.doesNotMatch(JSON.stringify(message),/synthetic-private|untrusted|private-tag|synthetic.invalid|Prepared/);
+ }
  await f.tool.execute({action:'prepare'},{});assert.equal((await f.ui({op:'status'})).pendingRequest.sessionId,undefined);
- await f.dispose();
+});
+test('a failed optional notice cannot turn a completed save into a failed write',async t=>{
+ const f=await fixture();t.after(f.dispose);
+ const fail=()=>{throw new Error('recipient unavailable');};
+ let saves=0;
+ f.store.save=async()=>({id:String(++saves)});
+ for(const lookup of [fail,()=>({inject:fail}),()=>({inject:async()=>fail()})]){
+  f.agents.get=lookup;
+  const record={kind:'token',name:'synthetic',secret:{token:'fixture'}};
+  const reply=await f.ui({op:'save',sessionId:'recipient',record});
+  assert.equal(reply.ok,true);
+  assert.equal(reply.id,String(saves));
+ }
+ assert.equal(saves,3);
 });
 test('shared Host queue blocks metadata behind remote use and releases it after caller abort',async()=>{
  let started,release;const entered=new Promise(resolve=>{started=resolve;});

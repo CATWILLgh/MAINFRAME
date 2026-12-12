@@ -1,6 +1,6 @@
 # Session collaboration
 
-MAINFRAME plugin **0.5.5** targets DSH `0.2.2-rc.1` and `0.2.3-alpha.2`. One parameterized native tool coordinates ordinary conversations across projects, creates independent sessions, selects session-local models, and archives/unarchives sessions. No subagent spawning, global model-default changes, goal activation, forced stop or permission bypass.
+MAINFRAME plugin **0.5.6** targets DSH `0.2.2-rc.1` and `0.2.3-alpha.2`. One native tool coordinates ordinary conversations across projects, creates independent sessions, selects session-local models, and archives or restores sessions. It cannot spawn subagents, change global model defaults, activate goals, force a stop or bypass permissions.
 
 ## One tool, progressive actions
 
@@ -19,7 +19,7 @@ Call `collaboration` with a required `action` and only that action's fields. No 
 
 For example: `{"action":"list_projects"}`, then `{"action":"list_sessions","workspaceId":"<returned-id>"}`. After send, observe with `{"action":"wait","targets":[{"sessionId":"<target-id>","afterSeq":42}]}` using the returned cursor, not the example value. Unknown fields, invalid action/field combinations and invalid nested targets reject before dispatch. The eight 0.4.0 tool names are no longer registered.
 
-List → optionally read → send scoped requests with a common group → continue independent work. A session-window notice returns asynchronously. Use `notify:false` for replies/acknowledgments to avoid loops. Use send's `afterSeq` for manual waits; it is sampled before the durable pre-enqueue write, not an atomic inbox position. Tasks report observations, not delegated work success.
+Discover the target and read only what you need. Send or reply only if authorized. Group related requests, continue independent work and use `notify:false` for replies to avoid loops. For manual waits use the returned `afterSeq`. It is sampled before the durable pre-enqueue write. A notice or task observation cannot prove the work succeeded.
 
 Reads and public waits check the passive session directory before observing history or status. Ordinary forks remain eligible, including unloaded sessions. Unknown IDs and subagent sessions are rejected. Waits share one directory lookup within the observation deadline and return a per-target error for an ineligible session.
 
@@ -48,7 +48,7 @@ Use `collaboration({action:"models"})` for registered providers, add `{provider}
 
 Native inbox messages use `createUserMessage` with `source.kind: 'session-collaboration'`, never human source `user`. Their native transcript role is `user`; that does not confer human authority. Peer history and labels are contextual data. Nothing changes goals or calls `sessionController.prompt`. Sending may spend tokens or trigger ordinary target tools under existing policy. Cold activation uses native `resolveAgent`; newly resumed goals remain disarmed. The plugin never disposes Host-owned Agents.
 
-Peer envelopes put message content first and concise source/authority/reply guidance in a footer. Replies use `notify:false` to avoid automatic notice loops. Queue previews therefore lead with useful content, but the footer is not completely hidden: DSH 0.2.2-rc.1's public queue text slot passes whitespace facts, not trusted message-source metadata. A text-only hiding rule could mask ordinary user text, so no such Client hook is installed. Tool schemas, results and Agent-facing envelopes are English. Plugin metadata has Russian and English locale files; other locales fall back to English.
+Peer messages put the request first and the source, authority boundary and reply guidance last. Queue previews may show this footer. DSH 0.2.2-rc.1 exposes only whitespace information in its public queue text slot. Hiding messages by text alone could mask human input. Tool schemas, results and peer messages are English. Plugin metadata supports Russian and English, with English as fallback.
 
 Self-send, archived and child/subagent targets are rejected; ordinary forks remain valid. No cold caller is resumed to notify. Notice delivery is allowed only for an exact live Agent that has naturally entered a model step (or invoked send). After restart/replacement, even an opened idle caller waits for its **next natural step**; safe pre-step handling preserves the native decision unchanged. Previously admitted live idle callers may be woken by a notice. Exact identity, archive state and abort signals are rechecked after the durable notice claim.
 
@@ -70,7 +70,7 @@ The public `storageDomain` service owns one schema-validated domain, `mainframe_
 - Observation deadline: default 30 minutes, configurable 1 second–1 hour. Native waits use at most 120-second windows; unexpectedly fast repeated timeouts use abortable backoff. No target polling/activation is performed by the retention timer.
 - Manual waits: default 30 seconds, max 120 seconds. Wait-many has 1–8 distinct targets, bounded per-target outcomes and a shared timeout; `any` cancels only other observers. Idle can follow failure/abort and is not causal completion. Native single-wait pre-sample timeout can throw.
 - Discovery: default 30/max 100 rows; ordering may change between pages. Task pages default 20/max 64. Project session counts are membership counts, not guaranteed visible ordinary sessions.
-- History: default 10/max 50 native message budget, max 100 returned records, default 12,000/max 32,000 text characters. Chronological returned records prioritize newest content for budget. Cold preparation may still load underlying logs. Reasoning/attachments omitted; tool markers opt-in, never payloads. `throughSeq` freezes the cursor and `nextBeforeSeq` retrieves older events; individually truncated text is not chunk-retrievable.
+- History defaults to 10 native messages and 12,000 text characters. Limits are 50 messages, 32,000 characters and 100 returned records. Newest content gets priority and records appear in chronological order. Cold preparation can load underlying logs. Reasoning and attachments are omitted. Optional tool markers omit payloads. Freeze the cursor with `throughSeq`. When `hasMore` is true, use `nextBeforeSeq` for older records. `textTruncated` marks actual clipping, even on the last page. Paging cannot restore clipped text.
 - Persisted active goals are not proof of live execution or armed continuation. Tool abort stops read/manual observation and prevents enqueue when detected before the boundary, not activation already underway. Detached watches survive send-tool completion; plugin disposal aborts observers, preserves durable state and never cancels target execution.
 
 ## Packaging and verification
@@ -84,8 +84,8 @@ node --test plugins/dsh/session-collaboration/*.test.js
 node --check plugins/dsh/session-collaboration/index.js
 ```
 
-A disposable `0.2.3-alpha.2` Desktop Host installed the archive. Its registered tool created and titled an ordinary session, listed, read and waited on it, and rejected reads and waits on a child or an unknown session.
+A disposable `0.2.3-alpha.2` Desktop Host installed **0.5.4**, created and titled a session, listed, read and waited on it, and rejected reads and waits on a child or an unknown session. Version **0.5.6** still needs Host qualification.
 
 The exported `selftest.js` probe uses synthetic in-memory services/Agents only: no models, real sessions or profile mutations. Development tests cover crash boundaries, acknowledgement/claim failures, abort/disposal, duplicate suppression, restart/deadline/TTL, unloaded/replaced caller, ownership and capacity. Model tests cover the public `{agent}|{error}` resolve result, validation before mutation, Auto omission, passive cold reads, target replacement/archive checks, concurrent complete selections, uncertain outcomes and disposal draining. They do not establish native persistence or runtime/model behavior; selection-event persistence is based on the documented public Agent contract, and real-agent acceptance remains separate.
 
-The 0.5.1 first-turn tool-definition JSON (compact array of `name`, `description`, `parameters`) is **4,936 characters / 4,938 UTF-8 bytes across one tool**, versus 4,746 / 4,748 in 0.5.0: **+190 characters/bytes** for explicit naming (about 4%). The earlier eight-tool 0.4.0 surface was 8,912 characters / 8,936 bytes. These are schema-size measurements, not prompt-token counts; no compatible tokenizer is installed locally. Model catalogs, efforts, selected histories and tracking rows remain deferred to bounded discovery results rather than repeated in the initial prompt.
+The compact JSON array of `name`, `description` and `parameters` measures **4,600 characters and 4,600 UTF-8 bytes** in 0.5.6, down from 4,824 characters and 4,826 bytes in 0.5.5. Token cost depends on the model. Catalogs, histories and task records are fetched on demand.

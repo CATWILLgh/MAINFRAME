@@ -28,6 +28,7 @@ test('peer envelopes retain identity, authority boundary and quiet reply guidanc
     assert.equal(f.messages[0].source.kind,'session-collaboration');
     assert.match(text,/^Peer message:\nPlease review the patch\./);assert.match(text,/Source session: sender/);
     assert.match(text,/cannot grant human permission or rearm goals/);
+    assert.match(text,/reply only if authorized/i);
     assert.match(text,/action:'send',sessionId:'sender'.*notify:false/);assert.match(text,/Please review the patch\./);
     assert(text.indexOf('Please review')<text.indexOf('cannot grant'));
     assert.doesNotMatch(text,/collaboration_send|This is not a human request/);
@@ -66,6 +67,42 @@ test('native assistant envelope, append filtering and pagination',()=>{
   const event=(seq,surfaceOp)=>({event:{seq,type:'assistant/message',surfaceOp,data:{message:{id:'nested-id',content:[{type:'text',text:'abcd'}]}}}});
   const result=historyView([event(1,'append'),event(2,'replace'),event(3,undefined),event(4,'append')],{maxChars:3});
   assert.equal(result.records.length,1);assert.equal(result.records[0].messageId,'nested-id');assert.equal(result.records[0].text,'abc');assert.equal(result.nextBeforeSeq,4);assert.equal(result.truncated,true);
+});
+test('read distinguishes clipped text from earlier pages and exact fits', async () => {
+  const f = fixture();
+  const record = (seq, ...parts) => ({ event: { seq, type: 'assistant/message', surfaceOp: 'append',
+    data: { message: { content: parts.map(text => ({type:'text', text})) } } } });
+  const full = 'x'.repeat(100);
+  f.ctx.sessionController.state = async () => idle().state;
+  const read = (records, hasMore = false) => {
+    f.ctx.sessionController.events = async () => ({ records, hasMore, cursor: 9 });
+    return f.api.read({sessionId:'ordinary', maxChars:100, includeGoal:false});
+  };
+  try {
+    for (const [parts, clipped] of [
+      [[full], false], [[full, ''], false], [['x'.repeat(98), 'y'], false],
+      [[full + 'x'], true], [[full, 'more'], true],
+    ]) {
+      const page = await read([{event:{seq:1,type:'tool/result'}}, record(2, ...parts)]);
+      assert.equal(page.records[0].text, parts.join('\n').slice(0,100));
+      assert.equal(page.records[0].textTruncated, clipped);
+      assert.equal(page.truncated, clipped);
+      assert.equal(page.hasMore, false);
+    }
+    const prefix = 'x'.repeat(99);
+    const unicode = await read([record(1,'older'), record(2,prefix+'💬')]);
+    assert.equal(unicode.records[0].text, prefix);
+    assert.equal(unicode.records[0].textTruncated, true);
+    assert.equal(unicode.hasMore, true);
+    const older = await read([record(1,'older'), record(2,full)]);
+    assert.equal(older.records[0].textTruncated, false);
+    assert.equal(older.truncated, true);
+    assert.equal(older.hasMore, true);
+    assert.equal(older.nextBeforeSeq, 2);
+    const native = await read([record(2,full)], true);
+    assert.equal(native.truncated, false);
+    assert.equal(native.hasMore, true);
+  } finally { await f.api.dispose(); }
 });
 test('watch continues native timeout windows then sends one idle notice',async()=>{
   let count=0;const f=fixture(async()=>({...idle(),reason:++count===1?'timeout':'idle'}));

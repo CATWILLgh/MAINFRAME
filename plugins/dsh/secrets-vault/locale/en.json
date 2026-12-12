@@ -47,7 +47,7 @@
     "loading": "Loading vault…",
     "retry": "Retry",
     "empty": "No credentials yet",
-    "emptyHelp": "Add a token, account password, or SSH key. Only descriptions are shared with agents — never the secret itself.",
+    "emptyHelp": "Add a token, account password, or SSH key. Agents can see metadata. Secret values stay private.",
     "search": "Search credentials",
     "noMatches": "No matching credentials",
     "name": "Name",
@@ -69,7 +69,7 @@
     "scopeHelp": "Allow agents to use this credential only for the HTTPS origin / SSH host configured here. Secrets are never returned to agents.",
     "sshHelp": "Agent SSH access requires an existing verified known_hosts entry. For an encrypted private key, enter its passphrase here; it stays private.",
     "httpHelp": "Tokens use Bearer authentication. Account passwords use HTTP Basic authentication over HTTPS.",
-    "sessionHelp": "Share this credential’s description with the current conversation",
+    "sessionHelp": "Share the saved ID and agent access status with the conversation that opened this form",
     "metadataOnly": "Keep secret values out of names, descriptions, URLs, and tags. This metadata may be visible to agents.",
     "deleteTitle": "Delete credential?",
     "deleteHelp": "This permanently removes the saved credential from the vault. It does not revoke access at the service.",
@@ -82,11 +82,11 @@
     "refresh": "Refresh",
     "conflictError": "This credential changed in another session. Refresh the list and reopen it before saving.",
     "legacyError": "A legacy Vault was found. Preserve the old files and use the previous plugin. Automatic migration is not supported.",
-    "busyError": "The Vault is owned by another Host or has a stale ownership marker. Close the other Host; preserve the files before maintenance. Never remove a marker while a Host might be running.",
+    "busyError": "Vault ownership is active or unverified. Confirm the owner before closing a Host. Preserve files and ownership markers.",
     "uncertainError": "The write outcome is uncertain. Preserve the vault files and restart the Host before further operations.",
-    "externalError": "Vault files changed externally. Access stopped to avoid overwriting data. Preserve and inspect the files before restarting the Host.",
+    "externalError": "Vault files changed externally. Preserve them. Ask the owner to check file identity before authorized recovery.",
     "closedError": "The vault is shutting down. Try again after restarting Harness.",
-    "ownershipError": "Vault ownership changed. Preserve the files and stop other Hosts before restarting. Never remove a marker while a Host might be running.",
+    "ownershipError": "Vault ownership changed. Preserve files and ownership markers. Confirm the owner before stopping or restarting a Host.",
     "unsafePathError": "The vault path or permissions are unsafe. Preserve the files and inspect the path and permissions before retrying."
   }
 }

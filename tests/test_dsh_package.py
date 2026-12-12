@@ -63,8 +63,8 @@ class PackageTests(unittest.TestCase):
                 if name == 'message-time':
                     self.assertEqual(manifest['dependencies']['@deepseek-ai/schemastery'], '~3.19.0')
                 if name == 'session-collaboration':
-                    self.assertEqual(item['version'], '0.5.5')
-                    self.assertEqual(manifest['version'], '0.5.5')
+                    self.assertEqual(item['version'], '0.5.6')
+                    self.assertEqual(manifest['version'], '0.5.6')
                     for runtime in ('core.js', 'selftest.js', 'wait-many.js', 'tasks.js',
                                     'storage.js', 'lifecycle-management.js', 'lifecycle-reads.js', 'model-selection.js', 'tool-surface.js'):
                         self.assertEqual(
@@ -78,7 +78,7 @@ class PackageTests(unittest.TestCase):
                     self.assertEqual(manifest['peerDependencies']['@deepseek-ai/dsh-session-title'], '0.2.2-rc.1 || 0.2.3-alpha.2')
                     self.assertEqual(manifest['peerDependencies']['zod'], '4.4.3 || 4.6.6')
                 if name == 'secrets-vault':
-                    self.assertEqual(item['version'], '2.0.12')
+                    self.assertEqual(item['version'], '2.0.13')
                     self.assertEqual(manifest['version'], item['version'])
                     self.assertFalse(any(path.endswith('.test.mjs') for path in packed.getnames()))
                     self.assertEqual(packed.getmember('package/ssh-askpass').mode, 0o755)

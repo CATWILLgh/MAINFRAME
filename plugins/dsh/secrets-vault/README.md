@@ -14,7 +14,15 @@ One Host owns the store for its lifetime, including when locked. A canonical-pat
 
 The core is portable Node.js code, but POSIX permissions and directory fsync are currently tested on macOS. Windows filesystem durability/ACL behavior is not certified. Agent SSH operations still require local OpenSSH/Unix sockets; clipboard import still uses macOS `pbpaste`. Portable storage does not imply cross-platform support for every adapter operation.
 
-## Upgrade to 2.0.12
+## Upgrade to 2.0.13
+
+Save notices give the ID and profile-wide agent access status. Use
+`secrets_vault` with `action: list` and the ID as `query` to check current
+metadata. Match the exact ID. Verify authority for each remote action
+separately. Check ownership and permission before stopping or restarting
+a Host. Never bypass ownership markers.
+
+### Remote outcomes since 2.0.12
 
 With `ok: true`, check HTTP `status` or SSH `exitCode` and verify the effect.
 `VAULT_REMOTE_NOT_STARTED` means local setup failed. On cancellation or
