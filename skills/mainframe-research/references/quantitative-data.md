@@ -36,5 +36,3 @@ Cite the exchange rate for the stated period. Match definitions and vintages.
 Report incompatible values separately. Check historical revisions and retain
 material confidence intervals, sampling limits, methodology breaks and
 forecast status.
-
-Also apply [news and current events](news.md) when the number is part of a new release, policy decision, company announcement, market-moving event, or contested interpretation. Apply [software documentation](software-documentation.md) when the result depends on a data API, package, query parameter, or machine-readable schema.

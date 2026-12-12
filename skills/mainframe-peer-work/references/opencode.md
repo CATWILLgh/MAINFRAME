@@ -1,6 +1,6 @@
 # OpenCode CLI
 
-Check [OpenCode CLI documentation](https://opencode.ai/docs/cli/) and `opencode run --help` before use.
+`opencode run --help` · [OpenCode CLI documentation](https://opencode.ai/docs/cli/)
 
 Start with `opencode run <prompt> --format json --dir <project-root>`. Resume the returned ID with `opencode run <correction> --format json --dir <project-root> --session <session-id>`.
 

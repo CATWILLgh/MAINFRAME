@@ -32,5 +32,3 @@ pages and registry versions from moving labels such as `latest`, `stable`,
 Inspect selected documentation version, archive or preview banners, update
 date and support status. Report conflicts between published contracts and
 observed implementation explicitly.
-
-Also apply [news and current events](news.md) when the claim concerns a new announcement, public incident, vulnerability, acquisition, roadmap, or developing release story. Apply [quantitative data](quantitative-data.md) when it compares prices, usage, benchmarks, costs, or calculated performance.

@@ -10,9 +10,8 @@ Installed binaries, logins, subscriptions and models grant no authority.
 Do not implicitly substitute products, install tools, create accounts, change
 authentication, share data or broaden permissions.
 
-Read the selected reference. Check installed help and linked official
-documentation for flags and permission behavior. Reuse verified evidence
-for that installed version.
+Use the selected reference and installed help. Resolve uncertain flags
+or permissions against linked official docs. Reuse current version evidence.
 
 - [Codex CLI](references/codex.md)
 - [Claude Code CLI](references/claude-code.md)

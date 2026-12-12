@@ -18,6 +18,8 @@
 - Use deterministic time, seeded randomness, controlled scheduling and isolated data. Synchronize concurrent work with barriers/events or observable conditions, not arbitrary sleeps.
 - For a stateful regression, seed the smallest reachable prior state. When timing can change the outcome, exercise the event order or resumption boundary that separates the inputs and check what the consumer sees.
 - If faulty writes already produced visible records, exercise a new input, an affected existing record and a similar legitimate record in a fixture. Check what the reader shows after normal processing. If recovery needs a separate repair, report its scope and distinguish fixture evidence from repair verified on the affected target under the caller's authority.
+- For imports and backfills, check which records enter and stay out. Cover
+  initial activation, both time boundaries, older history and resumed runs.
 - Replace external collaborators at a stable boundary with explicit success, failure and ambiguous-outcome behavior. Do not mock the component whose semantics are being claimed.
 - Assert observable outcomes, including rejected side effects and cleanup. A call count can support an idempotency claim but cannot by itself prove durable business state.
 - When a retry consults external history, exercise a completion through another supported route and a separate intentional action with identical content. Check which intent the evidence confirms, what remains unknown, and how many external effects occur.

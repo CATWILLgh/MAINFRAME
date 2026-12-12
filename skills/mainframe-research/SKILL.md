@@ -10,16 +10,16 @@ Resolve entities, jurisdiction, versions, surface, period, baseline, units
 and definitions as relevant. Ask the caller only for essential inputs that
 cannot be recovered reliably. Continue independent research.
 
-Combine methods only where the claims need them.
+Combine relevant methods for mixed claims, such as a new API pricing policy.
 
 - [Software documentation](references/software-documentation.md) covers
-  products, APIs, libraries, tools, protocols, releases, compatibility,
-  incidents and security notices.
+  products, APIs, schemas, libraries, tools, protocols, releases,
+  compatibility, incidents and security notices.
 - [News and current events](references/news.md) covers events, announcements,
-  disputes, allegations, investigations and developing public claims.
+  policy changes, disputes, allegations, investigations and developing claims.
 - [Quantitative data](references/quantitative-data.md) covers statistics,
-  prices, rates, currencies, surveys, forecasts, ratios, benchmarks and
-  calculated comparisons.
+  prices, rates, currencies, surveys, financial results, forecasts, ratios,
+  benchmarks and calculated comparisons.
 
 ## Check the evidence
 

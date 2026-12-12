@@ -4,30 +4,28 @@ Choose the smallest checks that prove the affected guarantee. Start services,
 install validators, deploy, contact production or update snapshots only when
 required and authorized.
 
-- parse or validate edited configuration with the provider's native tool;
-- render configuration, plan, diff, or dry-run before mutation when faithful;
-- build an image or artifact when buildability is the changed guarantee;
-- observe the exact live resource after an authorized apply;
-- inspect health, logs, metrics, routing, certificates, storage, or database
-  state according to the guarantee;
-- exercise the user-facing route when networking, identity, or managed-service
-  integration is part of the change;
-- verify rollback or recovery when the change depends on it and the authorized
-  environment permits a safe test.
+- Validate edited configuration with native tools. Render, plan, diff or
+  dry-run before mutation when faithful. Build affected artifacts when
+  checking buildability.
+- After authorized changes inspect the exact resource and relevant health,
+  logs, metrics, routes, certificates, storage or database state. Exercise
+  the user route for networking, identity and managed-service changes.
+- Test required recovery or rollback where safe and authorized.
 
 Treat syntax, command exit status, API acceptance, asynchronous completion,
-resource health, and user-facing behavior as distinct evidence. One does not
-substitute for the others.
+resource health and user-facing behavior as distinct evidence.
 
-Before relying on an inbound provider callback, identify the permitted route
-from the sender to the receiver. A successful request from inside the network
-only verifies that internal route. If provider-side delivery cannot be tested
-within scope, report it as unverified and preserve the agreed exposure boundary.
+Trace inbound callbacks from provider to receiver within agreed exposure.
+Internal requests prove only the internal route. Report untested provider delivery.
 
-Before promoting a revision, trace the project's actual route from the source
-branch through CI to the deployed artifact. Confirm which ref triggers each
-external effect before pushing. An environment name alone does not establish
-that its namesake branch should be pushed or deployed.
+Trace promotion from source ref through CI to deployed artifact. Verify
+triggers and effects before pushing. Environment names alone cannot select a ref.
+
+For long releases, separate qualification time from downtime. Reuse valid
+checks and [recovery points](data-stores.md#own-the-backup-lifecycle).
+Before repeating costly work, identify what failed or changed and which
+stage must rerun. Keep required gates. Report the active stage, observed
+progress and risk to the agreed window while alternatives remain viable.
 
 CI/CD parsing does not prove runner permissions, secrets, protected-branch
 behavior, artifact publication, or deployment. A health endpoint does not by

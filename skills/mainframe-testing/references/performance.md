@@ -6,9 +6,11 @@ claims, link the usable outcome, workload, check and pass condition in the
 
 ## Choose the workload and what passes
 
-Define the measured interval from the normal entrypoint to useful completion.
-For asynchronous work distinguish acknowledgement, queue delay, processing, and
-durable completion. Test the existing journey alongside new reports, background
+Measure from the normal entrypoint to useful completion. For async work
+separate acknowledgement, queue delay, processing and durable completion.
+Run batches under the enclosing deadline. Check total time and peak memory
+across pages, including cancellation and restart from partial progress.
+Test the existing journey alongside new reports, background
 jobs or provider work when they share capacity. For example, while concurrent
 reports occupy the request pool, time an ordinary write and check that both
 the write and the reports finish. Where relevant, assert admission,

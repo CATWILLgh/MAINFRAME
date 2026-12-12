@@ -1,6 +1,8 @@
 # Pi CLI
 
-Check [Pi CLI documentation](https://pi.dev/docs/latest/) and `pi --help` before use. Use [Pi session documentation](https://pi.dev/docs/latest/sessions) when exact continuation behavior matters.
+`pi --help` · [Pi CLI documentation](https://pi.dev/docs/latest/)
+
+Use [Pi session documentation](https://pi.dev/docs/latest/sessions) when exact continuation behavior matters.
 
 Start with `pi -p --mode json <prompt>` in the exact project root. Use the returned session ID or select an explicit project session through the documented option. Continue the same result with `pi -p --mode json --session <session-id-or-path> <correction>`.
 

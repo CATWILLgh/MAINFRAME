@@ -37,9 +37,9 @@ source branch. Recheck head and reconcile concurrent changes first. Establish
 whether pushing triggers merge or deployment. Stop before unknown or
 unauthorized material effects and report the blocker.
 
-Wait for required CI and review gates for the final revision or integration
-candidate before direct merge or queue entry. Fix in-scope failures and
-identify missing evidence.
+Require all pre-entry gates before queueing and all merge gates before
+merging. Check queue-only jobs on the actual integration candidate after
+authorized entry. Fix in-scope failures and identify missing evidence.
 
 ## Protect the reviewed revision
 

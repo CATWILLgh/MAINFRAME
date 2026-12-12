@@ -5,58 +5,46 @@ description: Audit or repair project agent configuration, conflicting instructio
 
 # Maintain the project harness
 
-Trace the configuration implicated by the request or symptom. Use existing
-project evidence and current native contracts. Check official documentation
-for uncertain or version-sensitive discovery, precedence, permissions or reload
-behavior.
+Use project evidence and current native contracts. Check official docs
+for uncertain or version-sensitive discovery, precedence, permissions or reloads.
 
-When ZCode Desktop keeps verifying the same blocked goal, use the
-[goal controls](references/zcode-goals.md) to distinguish a resumable pause
-from another verification attempt.
+For recurring ZCode Desktop blocker checks, use the
+[goal controls](references/zcode-goals.md) to distinguish pause from retry.
 
 ## Establish the effective harness
 
-Trace the affected chain from relevant global settings through the project
-root to nested overrides. Record sources, scope, precedence, discovery gaps
-and which components load automatically or on demand. Preserve the global
-baseline. For an explicit project-wide audit, inspect relevant bodies across
-instructions, imports, settings, permissions, skills, agents, hooks, commands,
-workflows, MCP declarations and tool policies. Follow references, symlinks
-and generated copies to canonical owners. Keep secret values out of scope.
+Trace affected global, project and nested rules. Preserve the global baseline.
+Record sources, scope, precedence, discovery gaps and automatic or on-demand
+loading. For project-wide audits, inventory discoverable instructions, imports,
+settings, permissions, skills, agents, hooks, commands, workflows, MCP declarations
+and tool policies. Inspect relevant bodies. Follow references, symlinks and
+generated copies to canonical owners. Exclude secrets.
 
-When an instruction names a missing tool, compare the instruction the session
-received with the tools it can discover or invoke under its active grants.
-Trace each to its owner. An empty lookup alone cannot identify a disabled
-setting or justify asking the user to change permissions.
+Compare missing-tool instructions with actual session discovery and invocation
+grants. Trace both owners. An empty lookup cannot prove a disabled setting or
+justify a permission change. Resolve ambiguous skills by the recipient's
+advertised qualified name. Distinguish explicit commands from callable skills.
 
 Treat archives, backups, Trash, fixtures, caches, dependencies, and vendor trees as inactive unless documented discovery rules actually include them.
 
 ## Diagnose an affected hook event
 
-When a hook is missing, appears twice, or has an unexpected effect, identify
-the affected event, workspace, and product surface. Use the host's effective
-hook diagnostics when available. For each relevant callback, identify its
-source and owner, event, matcher, enabled and trust state, handler, and timeout.
-Check which declarations are loaded and how precedence, merging, or
-deduplication affects dispatch.
-
-Distinguish declarations, effective registrations, and observed executions for
-the same event occurrence. Where execution is observed, check the handler's
-result and which output or effect the host actually applied. If runtime evidence
-is missing, report the limits of static findings. Use a targeted, harmless probe
-only within existing authority and only when the callbacks it could trigger are
-known and safe to run. Route any authorized correction to the owning project
-configuration or the canonical source that generates it.
+For missing, duplicate or unexpected behavior, isolate one event, workspace
+and product surface. Use available host diagnostics. Compare declarations,
+effective registrations and observed executions for that occurrence.
+Check each callback's source, owner, event, matcher, enabled and trust state,
+handler and timeout. Trace loading, precedence, merging and deduplication
+through dispatch to the handler result and effect the host actually applied.
+State the limits of static evidence. Probe only with a focused, authorized,
+harmless action whose possible callbacks are known and safe.
 
 ## Surface conflicts proactively
 
-Verify scope and precedence before treating inheritance, specialization or
-equivalent wording as a conflict. Report actual conflicts or defects promptly
-to the caller. Give the sources, effective behavior, reason it wins, impact,
-correct owner and whether work can continue. Keep working wherever the
-result remains valid, safe and authorized. Limit investigation to the affected
-configuration. Exclude unrelated products, projects, histories, authentication
-and telemetry.
+Check scope and precedence before calling inheritance, specialization or
+equivalent wording a conflict. Promptly report defects and conflicts with
+sources, winning rule, reason, effect, owner and remaining safe work.
+Continue valid authorized work. Exclude unrelated configurations, products,
+projects, histories, authentication and telemetry.
 
 ## Correct the owning source
 

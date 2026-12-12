@@ -1,6 +1,6 @@
 # Claude Code CLI
 
-Check [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference) and `claude --help` before use.
+`claude --help` · [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference)
 
 Start with `claude -p <prompt> --output-format json`. Resume the returned ID with `claude -p --resume <session-id> <correction> --output-format json`. For agreed `--background` work, attach, check completion or stop through native session commands.
 

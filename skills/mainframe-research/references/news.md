@@ -24,5 +24,3 @@ State authentication limits.
 
 For breaking news, give the confirmed subset. Silence alone cannot rule out
 an event.
-
-Also apply [quantitative data](quantitative-data.md) to statistics, polls, prices, rates, budgets, company results, or calculated comparisons. Apply [software documentation](software-documentation.md) to technical releases, platform behavior, security advisories, or software incidents.

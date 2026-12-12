@@ -1,8 +1,8 @@
 # Refine project tickets
 
-Run only on explicit invocation, without arguments. Process the whole eligible
-queue under any existing goal, never starting a second. Investigate and route
-each ticket. Leave broad discovery and implementation to their own workflows.
+Run only on explicit invocation without arguments. Refine the whole eligible
+queue one ticket at a time. Continue any existing goal without starting
+another. Leave broad discovery and implementation to their own workflows.
 
 ## Establish scope
 
@@ -90,10 +90,11 @@ splits and transitions on unchanged inputs.
   evidence. Record in `Blocker` what is missing, why permitted checks fall
   short and what would unlock refinement.
 
-Validate YAML, Markdown, identity, destination and links. Refresh after each
-ticket, including eligible splits and enriched primaries. Continue until no
-further refinement can proceed. Require supported outcomes and saved updates
-before success. Preserve continuation and follow native status rules for
+Validate YAML, Markdown, identity, destination and links. After each decision
+refresh both queues, including eligible splits and enriched primaries. Take
+the next actionable ticket without waiting for another prompt. Finish only
+when no further refinement can proceed and supported outcomes are saved.
+Preserve continuation and follow native status rules for
 limits, stops and blockers. Report queue, changed tickets, outcomes, decisive
 trace and impact, split or merge links, uncertainty and further permitted
 work. Separate unsaved proposals and missing actions from persisted results.
