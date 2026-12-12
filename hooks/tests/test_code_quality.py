@@ -1164,7 +1164,7 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIsNone(result.block_reason)
         self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
 
-    def test_existing_large_file_and_later_edits_stay_silent(self) -> None:
+    def test_small_increases_in_already_large_files_stay_silent(self) -> None:
         file = self.workspace / "legacy.rs"
         file.write_text(source_lines(405), encoding="utf-8")
         self.capture("scope", "existing", file)
@@ -1708,7 +1708,7 @@ assert module._read_source(path, pathlib.Path(sys.argv[3])) is None
 
         state_file = QUALITY._state_path("scope", self.workspace, "test-adapter", self.state)
         state = json.loads(state_file.read_text(encoding="utf-8"))
-        self.assertEqual(set(state["pending"]), {QUALITY._operation_key("failed-without-post")})
+        self.assertEqual(set(state["pending"]), {QUALITY._state_key("failed-without-post")})
         next(iter(state["pending"].values()))["created"] = (
             time.time() - QUALITY.PENDING_MAX_AGE_SECONDS - 1
         )

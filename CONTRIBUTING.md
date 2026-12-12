@@ -242,6 +242,20 @@ Judge actual visual improvements separately on the affected screen.
 
 ### Run the quality analyzer contracts
 
+Run `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_growth test_hook_context`
+for [structure advice](hooks/README.md#adapt-mainframe-code-quality). Local and
+CI discovery cover first crossings, net growth, revision gaps, bounded state
+and one advisory through both post-edit transports. Size alone never blocks.
+
+With the analyzers below on PATH, run
+`python3 -B tests/probes/growth_budget.py --baseline /path/to/trusted/previous.py`
+to alternate the current detector with a trusted earlier copy. The
+[probe](tests/probes/growth_budget.py) times capture, write and post-edit
+in process, including analyzer calls. Each cycle adds 20 lines ten times
+to an 800-line file. Expect one current reminder on the last edit and a
+clean completion. Compare median, p95 and peak post-edit state bytes after
+warmup on the same host. Native startup and unrelated hooks are excluded.
+
 `hooks/tests/test_code_quality.py` combines in-process lifecycle checks with
 real analyzer/parser contracts. An unavailable scanner is not a clean result;
 do not replace expected findings with unavailable advice or skip these cases.

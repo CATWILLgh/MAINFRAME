@@ -11,8 +11,8 @@ component with fixed advisory and guard effects:
 * Ruff async and context-dependent Semgrep findings are review advice and
   never enter the completion guard;
 * syntax errors and duplicate configuration keys are post-edit review advice;
-* a file or Python function that crosses a conservative size-review threshold
-  produces one non-blocking cohesion advisory;
+* first size crossings and substantial further growth prompt a non-blocking
+  review of file and Python function responsibilities;
 * unavailable protection is reported once per execution scope and never
   becomes a hard lock.
 
@@ -109,7 +109,7 @@ class FunctionMetric(NamedTuple):
 
 class GrowthMetrics(NamedTuple):
     lines: int
-    python_functions: dict[str, FunctionMetric] | None
+    python_functions: dict[str, FunctionMetric | None] | None
 
 
 class ScanResult(NamedTuple):
@@ -1031,6 +1031,10 @@ def _occurrence(
 
 FILE_LENGTH_THRESHOLD = 400
 PYTHON_FUNCTION_LENGTH_THRESHOLD = 60
+FILE_GROWTH_STEP = 200
+PYTHON_FUNCTION_GROWTH_STEP = 40
+MAX_GROWTH_PATHS = 64
+MAX_GROWTH_BASES = 32
 _FILE_GROWTH_EXTENSIONS = CODE_EXTENSIONS - {".sql"}
 _PYTHON_SECURITY_CHANNEL = "python-security"
 _PYTHON_ASYNC_CHANNEL = "python-async-advice"
@@ -1243,14 +1247,14 @@ _PGXPOOL_RULES = {
 }
 
 
-def _growth_function_key(name: str) -> str:
+def _state_key(name: str) -> str:
     return hashlib.sha256(name.encode("utf-8", errors="replace")).hexdigest()[:24]
 
 
 class _FunctionMetricVisitor(ast.NodeVisitor):
     def __init__(self) -> None:
         self.stack: list[str] = []
-        self.functions: dict[str, FunctionMetric] = {}
+        self.functions: dict[str, FunctionMetric | None] = {}
 
     def _visit_scope(self, node: ast.AST, *, record: bool) -> None:
         name = getattr(node, "name", None)
@@ -1261,11 +1265,9 @@ class _FunctionMetricVisitor(ast.NodeVisitor):
             start = getattr(node, "lineno", None)
             end = getattr(node, "end_lineno", None)
             if isinstance(start, int) and isinstance(end, int) and end >= start:
-                self.functions[_growth_function_key(qualified)] = FunctionMetric(
-                    qualified,
-                    start,
-                    end - start + 1,
-                )
+                # Conditional definitions and overloads share a name, not an identity.
+                key = _state_key(qualified)
+                self.functions[key] = None if key in self.functions else FunctionMetric(qualified, start, end - start + 1)
         self.stack.append(name)
         self.generic_visit(node)
         self.stack.pop()
@@ -1283,7 +1285,7 @@ class _FunctionMetricVisitor(ast.NodeVisitor):
 def _growth_metrics(text: str, extension: str) -> GrowthMetrics | None:
     if extension not in _FILE_GROWTH_EXTENSIONS:
         return None
-    functions: dict[str, FunctionMetric] | None = None
+    functions = None
     if extension in _PYTHON_EXTENSIONS:
         try:
             tree = ast.parse(text)
@@ -1301,49 +1303,67 @@ def _serialize_growth(metrics: GrowthMetrics | None) -> dict[str, object] | None
     functions = None
     if metrics.python_functions is not None:
         functions = {
-            key: metric.lines
+            key: metric.lines if metric else None
             for key, metric in metrics.python_functions.items()
         }
     return {"lines": metrics.lines, "python_functions": functions}
 
 
+def _growth_history(state: dict) -> dict:
+    """Keep the optional review window independent of blocking findings."""
+    history = state.get("growth")
+    now = time.time()
+    if not isinstance(history, dict):
+        return {}
+    return {
+        key: entry for key, entry in history.items()
+        if isinstance(entry, dict) and isinstance(entry.get("bases"), dict)
+        and len(entry["bases"]) <= MAX_GROWTH_BASES
+        and isinstance(entry.get("updated"), (int, float))
+        and now - PENDING_MAX_AGE_SECONDS < entry["updated"] <= now
+    }
+
+
 def _growth_findings(
-    path: Path,
-    before_value: object,
-    current: GrowthMetrics | None,
+    path: Path, before: dict, scan: ScanResult, history: dict, captured: float,
 ) -> list[GrowthFinding]:
-    if current is None or not isinstance(before_value, dict):
+    """Track only unreported net growth along a continuous chain of snapshots."""
+    current, previous = scan.growth, before.get("growth")
+    path_key = _state_key(str(path))
+    prior = history.get(path_key, {})
+    if prior.get("revision") == scan.revision and prior.get("updated", 0) >= captured:
+        return []  # An overlapping callback already measured this exact result.
+    history.pop(path_key, None)
+    if current is None or not isinstance(previous, dict) or before.get("available") is not True:
         return []
-    before_lines = before_value.get("lines")
-    if not isinstance(before_lines, int) or before_lines < 0:
-        return []
+    contiguous = before.get("revision") and prior.get("revision") == before["revision"]
+    bases = prior["bases"] if contiguous else {}
+    findings = []
+    remaining = {}
 
-    findings: list[GrowthFinding] = []
-    if before_lines <= FILE_LENGTH_THRESHOLD < current.lines:
-        findings.append(
-            GrowthFinding(path, "file", None, None, before_lines, current.lines)
-        )
+    def measure(key, old, size, limit, step, function=None):
+        if type(old) is not int or old < 0 or size <= limit:
+            return
+        base = bases.get(key, old)
+        if type(base) is not int or not limit < base <= old:
+            base = old
+        if old <= limit or size - base >= step:
+            if function is None:
+                findings.append(GrowthFinding(path, "file", None, None, base, size))
+            else:
+                findings.append(GrowthFinding(path, "Python function", function.name, function.line, base, size))
+        elif size > base and len(remaining) < MAX_GROWTH_BASES:
+            remaining[key] = base
 
-    before_functions = before_value.get("python_functions")
-    if current.python_functions is None or not isinstance(before_functions, dict):
-        return findings
-    for key, metric in current.python_functions.items():
-        previous = before_functions.get(key, 0)
-        if (
-            isinstance(previous, int)
-            and previous >= 0
-            and previous <= PYTHON_FUNCTION_LENGTH_THRESHOLD < metric.lines
-        ):
-            findings.append(
-                GrowthFinding(
-                    path,
-                    "Python function",
-                    metric.name,
-                    metric.line,
-                    previous,
-                    metric.lines,
-                )
-            )
+    measure("file", previous.get("lines"), current.lines, FILE_LENGTH_THRESHOLD, FILE_GROWTH_STEP)
+    functions = previous.get("python_functions")
+    if isinstance(functions, dict) and current.python_functions:
+        for key, metric in current.python_functions.items():
+            if metric:
+                measure(key, functions.get(key, 0), metric.lines, PYTHON_FUNCTION_LENGTH_THRESHOLD,
+                        PYTHON_FUNCTION_GROWTH_STEP, metric)
+    if remaining or findings:
+        history[path_key] = {"revision": scan.revision, "bases": remaining, "updated": time.time()}
     return findings
 
 
@@ -2414,10 +2434,6 @@ def _cleanup_stale(root: Path) -> None:
             continue
 
 
-def _operation_key(operation_id: str) -> str:
-    return hashlib.sha256(operation_id.encode("utf-8", errors="replace")).hexdigest()[:24]
-
-
 def _inside_workspace(path: Path, workspace: Path) -> bool:
     try:
         path.relative_to(workspace)
@@ -2867,6 +2883,7 @@ def capture_before(
                 "channels": sorted(scan.channels),
                 "counts": _serialize_counts(scan.rows),
                 "growth": _serialize_growth(scan.growth),
+                "revision": scan.revision if scan.growth else None,
             }
 
         path = _state_path(scope, workspace, namespace, state_root)
@@ -2876,7 +2893,7 @@ def capture_before(
             claimed = _claim_issues(state, issues)
             pending = state["pending"]
             assert isinstance(pending, dict)
-            operation_key = _operation_key(operation)
+            operation_key = _state_key(operation)
             if "operation:" + operation_key not in state["notices"]:
                 pending.setdefault(operation_key, {
                     "created": time.time(),
@@ -2923,15 +2940,16 @@ def _revalidate_path(
     return unavailable
 
 
-def _advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
-    locations = [_bounded_row(f"{_display_path(path, workspace)}:{row.line} — {row.label}") for path, row in rows]
-    body = "\n".join(f"  - {location}" for location in locations[:MAX_MESSAGE_ROWS])
+def _bounded_locations(locations: list[str]) -> str:
+    body = "\n".join(f"  - {_bounded_row(location)}" for location in locations[:MAX_MESSAGE_ROWS])
     if len(locations) > MAX_MESSAGE_ROWS:
         body += f"\n  - … {len(locations) - MAX_MESSAGE_ROWS} more"
-    return (
-        "Code quality — fix and verify new findings:\n"
-        + body
-    )
+    return body
+
+
+def _advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
+    locations = [f"{_display_path(path, workspace)}:{row.line} — {row.label}" for path, row in rows]
+    return "Code quality — fix and verify new findings:\n" + _bounded_locations(locations)
 
 
 def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
@@ -2940,10 +2958,8 @@ def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> st
         location = _display_path(path, workspace)
         if row.line is not None:
             location += f":{row.line}"
-        locations.append(_bounded_row(f"{location} — {row.label}"))
-    body = "\n".join(f"  - {location}" for location in locations[:MAX_MESSAGE_ROWS])
-    if len(locations) > MAX_MESSAGE_ROWS:
-        body += f"\n  - … {len(locations) - MAX_MESSAGE_ROWS} more"
+        locations.append(f"{location} — {row.label}")
+    body = _bounded_locations(locations)
     if any(row.channel != _SEMGREP_SECURITY_CHANNEL for _, row in rows):
         return (
             "Code review advice (non-blocking):\n"
@@ -2961,24 +2977,16 @@ def _growth_advisory(rows: list[GrowthFinding], workspace: Path) -> str:
     locations: list[str] = []
     for row in rows:
         path = _display_path(row.path, workspace)
-        if row.kind == "file":
-            locations.append(
-                f"file: {path} crossed {FILE_LENGTH_THRESHOLD} lines "
-                f"({row.before} -> {row.after})"
-            )
-        else:
-            locations.append(
-                f"Python function: {path}:{row.line} `{row.name}` crossed "
-                f"{PYTHON_FUNCTION_LENGTH_THRESHOLD} lines "
-                f"({row.before} -> {row.after})"
-            )
-    body = "\n".join(f"  - {_bounded_row(location)}" for location in locations[:MAX_MESSAGE_ROWS])
-    if len(locations) > MAX_MESSAGE_ROWS:
-        body += f"\n  - … {len(locations) - MAX_MESSAGE_ROWS} more"
+        limit = FILE_LENGTH_THRESHOLD if row.kind == "file" else PYTHON_FUNCTION_LENGTH_THRESHOLD
+        if row.name:
+            path += f":{row.line} `{row.name}`"
+        change = (f"crossed {limit} lines" if row.before <= limit
+                  else f"grew by {row.after - row.before} lines")
+        locations.append(f"{row.kind}: {path} {change} ({row.before} -> {row.after})")
     return (
         "Code structure review (no forced split):\n"
-        + body
-        + "\nCheck whether these responsibilities belong together."
+        + _bounded_locations(locations)
+        + "\nTrace callers. Reuse an existing owner or extract a distinct responsibility. Keep cohesive code together."
     )
 
 
@@ -3004,7 +3012,7 @@ def record_after(
             expired_before = _prune_pending(state)
             pending = state["pending"]
             assert isinstance(pending, dict)
-            operation_key = _operation_key(operation)
+            operation_key = _state_key(operation)
             notice_key = "operation:" + operation_key
             if notice_key in state["notices"]:
                 return QualityResult()
@@ -3056,6 +3064,7 @@ def record_after(
             state, recovered_after = _load(path)
             expired_after = _prune_pending(state)
             active = _active_records(state)
+            growth = _growth_history(state)
             for file_path, scan in scanned.items():
                 before_record = before_records[file_path]
                 if scan.revision is None or not _revision_matches(
@@ -3070,9 +3079,7 @@ def record_after(
                     unavailable = True
                     continue
 
-                growth_rows.extend(
-                    _growth_findings(file_path, before_record.get("growth"), scan.growth)
-                )
+                growth_rows.extend(_growth_findings(file_path, before_record, scan, growth, snapshot["created"]))
                 unavailable = _revalidate_path(active, file_path, scan) or unavailable
                 raw_channels = before_record.get("channels", ["markers"])
                 if not isinstance(raw_channels, list) or any(
@@ -3127,6 +3134,11 @@ def record_after(
                 if not records:
                     active.pop(str(file_path), None)
 
+            if growth:
+                newest = sorted(growth.items(), key=lambda item: item[1]["updated"])
+                state["growth"] = dict(newest[-MAX_GROWTH_PATHS:])
+            else:
+                state.pop("growth", None)
             claimed = _claim_issues(state, issues)
             _save(path, state)
 

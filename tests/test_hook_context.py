@@ -20,6 +20,48 @@ def detector(name):
 
 
 class HookContextTests(unittest.TestCase):
+    def test_growth_reaches_both_post_edit_transports_once(self):
+        for adapter in (codex_hook, zcode_hook):
+            with self.subTest(adapter=adapter.__name__), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                state = root / "state"
+                work = root / "workspace"
+                work.mkdir()
+                path = work / "Service.java"
+                path.write_text("// existing\n" * 800)
+                detectors = root / "detectors"
+                detectors.mkdir()
+                name = "mainframe-code-quality"
+                (detectors / (name + ".py")).write_bytes((ROOT / "hooks" / (name + ".py")).read_bytes())
+
+                def invoke(hook, event):
+                    return adapter.dispatch(hook, state, io.BytesIO(json.dumps(event).encode()))
+
+                with patch.object(adapter, "ROOT", root):
+                    for i in (1, 2):
+                        added = f"// change {i}\n" * 100
+                        content = path.read_text() + added
+                        event = {"session_id": "session", "cwd": str(work), "tool_use_id": str(i),
+                                 "hook_event_name": "PreToolUse"}
+                        if adapter is codex_hook:
+                            command = ("*** Begin Patch\n*** Update File: Service.java\n@@\n"
+                                       + "".join("+" + line for line in added.splitlines(True)) + "*** End Patch\n")
+                            event.update(tool_name="apply_patch", tool_input={"command": command})
+                        else:
+                            event.update(tool_name="Write", tool_input={"file_path": str(path), "content": content})
+                        self.assertIsNone(invoke(name, event))
+                        path.write_text(content)
+                        event.update(hook_event_name="PostToolUse", tool_response={"ok": True})
+                        result = invoke(adapter.POST_EDIT_TRANSPORT, event)
+                        if i == 1:
+                            self.assertIsNone(result)
+                    output = result["hookSpecificOutput"]
+                    self.assertIn("800 -> 1000", output["additionalContext"])
+                    self.assertNotIn("permissionDecision", output)
+                    self.assertIsNone(invoke(adapter.POST_EDIT_TRANSPORT, event))
+                    self.assertIsNone(invoke(name, {"hook_event_name": "Stop", "session_id": "session",
+                                                     "cwd": str(work)}))
+
     def test_fallow_guidance_and_locus_survive_three_channel_delivery(self):
         fallow = detector("mainframe-fallow-quality")
         with tempfile.TemporaryDirectory(prefix="mainframe-fallow-context-") as temporary:

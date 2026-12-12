@@ -74,7 +74,7 @@ removing a registered executable is not a disable mechanism.
 | `mainframe-rg-short-replace` | `advisory` | Before a shell action, warn when an actual ripgrep invocation uses short `-r`, which selects output replacement rather than recursion | Stateless; adapter deduplicates duplicate delivery of one native event |
 | `mainframe-commit-secrets` | `guard` plus unavailable-check `advisory` | Before an agent-initiated `git commit`, block newly introduced high-confidence secret material; warn without blocking when the prospective commit cannot be inspected | Stateless |
 | `mainframe-commit-checkpoint` | `advisory` | After a successful native edit, remind the responsible agent to checkpoint a coherent verified part when editing has accumulated | Expiring hashes, counters and timestamps only |
-| `mainframe-code-quality` | Post-edit quality, security, and structure advisories plus an attributed-finding completion guard | Around a successful file edit, report new high-confidence residue, security findings, or a size-review threshold crossing; before completion, revalidate and block only attributed blocking findings | One private temporary JSON file per adapter namespace, native execution scope, and workspace |
+| `mainframe-code-quality` | Post-edit quality, security, and structure advisories plus an attributed-finding completion guard | After a successful edit, report new high-confidence residue, security findings or significant growth. Before completion, revalidate and block only attributed blocking findings. | One private temporary JSON file per adapter namespace, native execution scope, and workspace |
 | `mainframe-fallow-quality` | `advisory` | At a continuation-capable completion event after exact-scope TS/JS edits, report newly introduced structural findings or a decision-relevant unavailable check without blocking | Canonical detector is stateless; adapter may retain only bounded short-lived attribution state |
 | `mainframe-skill-reminder` | `advisory` | At a recognized operation, read or specialized role start, suggest one relevant readable skill without changing task authority | Expiring recipient/workspace hashes and skill identities; bounded suggestion count |
 | `mainframe-subagent-selection` | `guard` | Before native subagent creation with selectable model and reasoning effort, reject omitted or implicit choices | Stateless |
@@ -314,8 +314,8 @@ Treat `mainframe-code-quality.py` as one component with these fixed effects:
 - a post-edit advisory for Go code that discards rows or a connection from
   `pgxpool` in a recognized pattern;
 - context-dependent Semgrep review advice that never blocks completion;
-- a `new-growth-pressure` structure advisory for a file or Python function that
-  crosses a conservative size-review threshold in the current edit;
+- a `new-growth-pressure` structure advisory on first crossing or substantial
+  further growth of a file or Python function;
 - a completion guard for attributed blocking findings that remain after a
   fresh scan.
 
@@ -413,18 +413,33 @@ command references as prose. Ordinary comments, docstrings, `print`,
 extraction string-aware and conservative. Unsupported syntax or an unreadable
 boundary makes inspection unavailable and provides no finding.
 
-Keep `new-growth-pressure` inside this component because it consumes the same
-explicit path and before/after snapshot. Emit it immediately after the
-successful edit, never from the completion guard. A hand-authored code file
-crosses the review threshold only when it moves from at most 400 lines to more
-than 400; a Python function crosses only when it moves from at most 60 lines to
-more than 60. Count a new file or function from zero. Exclude SQL, skip function
-comparison when either Python snapshot cannot be parsed, and keep already-large
-files and functions silent. Bound the advisory and tell the recipient to review
-cohesion rather than mechanically split code to satisfy a number. These defaults
-are review pressure, not project policy; project-specific generated-file,
-complexity, and structural rules remain with the receiving project's own
-configuration and tooling.
+Keep `new-growth-pressure` on the same successful edit and snapshot pair.
+It never blocks or runs at completion. Count physical lines, including blanks
+and comments. New files and Python functions start at zero.
+
+| Scope | First review | Further review |
+| --- | --- | --- |
+| `CODE_EXTENSIONS` except SQL | Cross from ≤400 to >400 lines | 200 more lines |
+| Unambiguous named Python functions and methods with two parseable snapshots | Cross from ≤60 to >60 lines | 40 more lines |
+
+For already large code, measure net growth from the first observed size or
+the last threshold reached. Subtract reductions and restart from a new low.
+Report a large jump once within the existing row and message bounds.
+Advise tracing callers, reusing an existing owner and separating independent
+responsibilities. Line counts alone cannot justify splitting cohesive code.
+SQL, configuration and standalone markup and styles retain their own checks.
+
+These are local review defaults. [ESLint](https://eslint.org/docs/latest/rules/max-lines)
+and [Checkstyle](https://checkstyle.org/checks/sizes/filelength.html) use different
+file limits. Consider complexity and nesting alongside length, as in the
+[Linux function guidance](https://docs.kernel.org/process/coding-style.html#functions).
+
+Carry unreported growth only across matching content revisions in the same
+adapter, workspace and execution scope. Keep at most 64 recent paths and 32
+baselines per path as hashes, counts and timestamps. Restart after an hour of
+inactivity, missing continuity or eviction. Intervening writes inside one
+snapshot pair cannot be distinguished. The numbers describe observed file
+changes, not individual authorship.
 
 For Python files, run Ruff in isolated, no-cache, ignore-noqa mode. Keep security
 rules `S102`, `S307`, `S506`, `S602`, `S605`, `S501`, and `S324`. Discard Ruff's

@@ -31,10 +31,15 @@
   scope, cost, architecture, infrastructure or upkeep.
 - Trace defects through callers to the first broken contract. Fix the cause
   there. Bound urgent mitigation and keep the defect open until repaired.
-  Prefer the simplest complete solution. Reuse project code first, then
-  standard libraries, native features or existing dependencies where suitable.
+  Choose the simplest complete solution. Before adding code, trace the
+  entrypoint and callers. Reuse project code first, then suitable standard
+  libraries, native features or existing dependencies.
   Prefer clear local code when cheaper to maintain than a new dependency.
   Remove redundancy while preserving behavior and protections even for rare failures.
+- Keep code near its feature within the project layout. Make the next
+  call easy to find by name.
+  Separate responsibilities that change independently. Keep cohesive flows
+  together. Avoid duplicate logic, needless wrappers and splits for line counts.
 - Add complexity only for concrete needs or demonstrated limits. For retries,
   fallbacks or extra layers identify a reachable unhandled failure, bounds,
   side effects and recovery owner. State material limits and when to revisit them.

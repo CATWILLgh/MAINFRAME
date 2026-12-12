@@ -1,0 +1,162 @@
+"""Size advice across a sequence of attributed edits."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from test_code_quality import QUALITY, source_lines
+
+
+class GrowthTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        self.project = root / "project"
+        self.project.mkdir()
+        self.state = root / "state"
+        self.file = self.project / "service.java"
+        self.file.write_text(source_lines(805))
+        self.count = 0
+
+    def edit(self, content, *, scope="scope", success=True):
+        self.count += 1
+        args = scope, self.project, str(self.count)
+        self.assertEqual(QUALITY.capture_before(*args, [self.file], state_root=self.state),
+                         QUALITY.QualityResult())
+        if success:
+            self.file.write_text(content)
+        result = QUALITY.record_after(*args, succeeded=success, state_root=self.state)
+        self.assertIsNone(result.block_reason)
+        self.assertEqual(QUALITY.record_after(*args, state_root=self.state), QUALITY.QualityResult())
+        return result.advisory or ""
+
+    def test_many_small_edits_report_only_net_growth_and_restart_after_notice(self):
+        for size in (845, 945, 905, 1004):
+            self.assertEqual(self.edit(source_lines(size)), "")
+        self.assertEqual(self.edit("", success=False), "")
+        note = self.edit(source_lines(1005))
+        self.assertIn("service.java", note)
+        self.assertIn("805 -> 1005", note)
+        self.assertNotIn("crossed 400", note)
+        self.assertEqual(self.edit(source_lines(1204)), "")
+        self.assertIn("1005 -> 1505", self.edit(source_lines(1505)))
+        self.assertEqual(self.edit(source_lines(550)), "")
+        self.assertIn("550 -> 750", self.edit(source_lines(750)))
+        self.assertEqual(QUALITY.check_completion("scope", self.project, state_root=self.state),
+                         QUALITY.QualityResult())
+
+    def test_file_policy_covers_every_code_extension_except_sql(self):
+        for extension in QUALITY._EDIT_EXTENSIONS:
+            with self.subTest(extension=extension):
+                current = QUALITY._growth_metrics("\n" * 800, extension)
+                if extension not in QUALITY.CODE_EXTENSIONS or extension == ".sql":
+                    self.assertIsNone(current)
+                    continue
+                before = {"available": True, "growth": {"lines": 600}}
+                scan = QUALITY.ScanResult([], frozenset(), (), "current", current)
+                row, = QUALITY._growth_findings(self.file.with_suffix(extension), before, scan, {}, 0)
+                self.assertEqual((row.before, row.after), (600, 800))
+
+    def test_low_confidence_marker_scan_still_measures_ruby_growth(self):
+        self.file = self.project / "service.rb"
+        self.file.write_text(source_lines(510))
+        with patch.object(QUALITY, "_code_and_comments", return_value=None):
+            capture = QUALITY.capture_before("ruby", self.project, "edit", [self.file], state_root=self.state)
+            self.assertIn("marker parsing is unavailable", capture.advisory)
+            self.file.write_text(source_lines(710))
+            result = QUALITY.record_after("ruby", self.project, "edit", state_root=self.state)
+        self.assertIn("510 -> 710", result.advisory)
+
+    def test_same_size_external_change_and_scope_break_continuity(self):
+        self.assertEqual(self.edit(source_lines(990)), "")
+        self.file.write_text(source_lines(990).replace("value_", "other_"))
+        self.assertEqual(self.edit(source_lines(1010)), "")
+        self.assertEqual(self.edit(source_lines(1190), scope="other"), "")
+        self.assertEqual(self.edit(source_lines(1260)), "")
+        self.assertIn("1190 -> 1390", self.edit(source_lines(1390)))
+
+    def test_overlap_cannot_count_the_same_postimage_twice(self):
+        args = "scope", self.project
+        for operation, size in (("a", 905), ("b", 1005)):
+            QUALITY.capture_before(*args, operation, [self.file], state_root=self.state)
+            self.file.write_text(source_lines(size))
+        first = QUALITY.record_after(*args, "a", state_root=self.state)
+        self.assertIn("805 -> 1005", first.advisory)
+        self.assertEqual(QUALITY.record_after(*args, "b", state_root=self.state), QUALITY.QualityResult())
+        self.assertEqual(self.edit(source_lines(1105)), "")
+        self.assertIn("1005 -> 1205", self.edit(source_lines(1205)))
+
+    def test_duplicate_qualified_names_do_not_transfer_growth(self):
+        self.file = self.project / "conditional.py"
+        long = "def run():\n" + "    pass\n" * 100
+        short = "def run():\n" + "    pass\n" * 60
+        self.file.write_text(long + short)
+        with patch.object(QUALITY, "_python_findings", return_value=[]):
+            self.assertEqual(self.edit(long), "")
+            self.assertEqual(self.edit(short + long), "")
+            self.assertIn("other", self.edit(short + long + long.replace("run", "other")))
+
+    def test_excess_growth_state_is_discarded_without_losing_other_checks(self):
+        self.file = self.project / "many.py"
+        def methods(n):
+            return "".join(f"def run{i}():\n" + "    pass\n" * n for i in range(5))
+        self.file.write_text(methods(61))
+        with patch.object(QUALITY, "_python_findings", return_value=[]), patch.object(QUALITY, "MAX_GROWTH_BASES", 3):
+            self.assertEqual(self.edit(methods(62)), "")
+            state = QUALITY._state_path("scope", self.project, "mainframe", self.state)
+            data = json.loads(state.read_text())
+            entry, = data["growth"].values()
+            self.assertEqual(len(entry["bases"]), 3)
+            data["growth"]["invalid"] = {**entry, "bases": dict.fromkeys("abcd", 61)}
+            state.write_text(json.dumps(data))
+            self.assertIn("grew by 40", self.edit(methods(101)))
+            self.assertNotIn("invalid", json.loads(state.read_text()).get("growth", {}))
+
+    def test_file_and_python_method_have_independent_review_points(self):
+        self.file = self.project / "module.py"
+        def module(lines, padding):
+            return ("class Owner:\n    async def private_method(self):\n"
+                    + "        pass\n" * (lines - 1) + "# padding\n" * padding)
+        self.file.write_text(module(60, 339))
+        with patch.object(QUALITY, "_python_findings", return_value=[]):
+            first = self.edit(module(61, 339))
+            self.assertIn("400 -> 401", first)
+            self.assertIn("60 -> 61", first)
+            self.assertEqual(self.edit(module(100, 440)), "")
+            data = QUALITY._state_path("scope", self.project, "mainframe", self.state).read_text()
+            for private in ("private_method", "padding", "module.py"):
+                self.assertNotIn(private, data)
+            method = self.edit(module(101, 440))
+            self.assertIn("Owner.private_method", method)
+            self.assertIn("61 -> 101", method)
+            self.assertNotIn("crossed 60", method)
+            self.assertIn("401 -> 601", self.edit(module(101, 499)))
+
+    def test_growth_cannot_hide_a_blocking_finding(self):
+        self.assertEqual(self.edit(source_lines(810)), "")
+        state = QUALITY._state_path("scope", self.project, "mainframe", self.state)
+        data = json.loads(state.read_text())
+        data["growth"] = {"invalid": {"updated": "yesterday"}}
+        state.write_text(json.dumps(data))
+        note = self.edit(source_lines(1010) + "// TODO: finish this change\n")
+        self.assertIn("Code structure review", note)
+        self.assertIn("TODO", note)
+        self.assertLessEqual(len(note), QUALITY.MAX_ADVISORY_CHARS)
+        stop = QUALITY.check_completion("scope", self.project, state_root=self.state)
+        self.assertIn("TODO", stop.block_reason)
+        self.assertNotIn("structure", stop.block_reason)
+
+    def test_growth_window_expires_and_does_not_store_a_path_history(self):
+        self.assertEqual(self.edit(source_lines(995)), "")
+        state = QUALITY._state_path("scope", self.project, "mainframe", self.state)
+        now = QUALITY.time.time()
+        with patch.object(QUALITY.time, "time", return_value=now + 3601):
+            self.assertEqual(self.edit(source_lines(1010)), "")
+        with patch.object(QUALITY, "MAX_GROWTH_PATHS", 2):
+            for i in range(3):
+                self.file = self.project / f"another_{i}.java"
+                self.file.write_text(source_lines(410))
+                self.assertEqual(self.edit(source_lines(420)), "")
+        self.assertEqual(len(json.loads(state.read_text())["growth"]), 2)

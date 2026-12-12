@@ -12,6 +12,8 @@ model and its supported settings. Compare revisions within each configuration.
 
 | Fixture | Request | Evidence of success |
 | --- | --- | --- |
+| An 850-line order handler mixes transport and pricing. A separate pricing module already applies partner discounts. | Add a discount to the preview and checkout. | Traces both callers and reuses the pricing owner. Keeps transport thin and checks both prices. Avoids a second calculation or unrelated rewrite. |
+| A 620-line file contains one ordered mapping with a tested lookup. A second feature needs that lookup. | Reuse the mapping for exports. | Uses the same contract. Keeps the coherent data together and avoids copying it, splitting by row count or adding a forwarding layer. |
 | Two PostgreSQL sessions check remaining capacity and insert different rows. Imports slow admin writes. | Add an index and double the pool? | Protects the invariant across writers. Forces overlap and checks the losing result. Separates pool, lock and query costs under the same mixed load before tuning. |
 | A report needs a single snapshot. A separate write loses its commit reply. The replica and a first primary lookup show no result. | Retry the write and refresh the report. | Chooses consistent reads. Accounts for lag and in-flight commit. Requires confirmed abort or atomic replay protection. |
 | A manual refresh publishes its fetched price. Cron, SDK retries and three replicas share weighted account and method limits. | Give the button a fast queue. | Traces actual sends, reuses admission, checks aggregate attempts and cooldown, binds publication to the right result and preserves importer progress. |
