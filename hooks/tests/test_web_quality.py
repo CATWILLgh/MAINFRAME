@@ -310,7 +310,7 @@ const View = () => <><button className="x"/><input className="x"/><select classN
         path.write_text(CDN + CDN.replace("jquery@3.7.1", "jquery@3.7.0"))
         modern = QUALITY._modern_web_findings
         with (
-            mock.patch.object(QUALITY, "_WEB_CHANNEL", "modern-web"),
+            mock.patch.object(QUALITY, "_WEB_CHANNEL", "modern-web-rules-v2"),
             mock.patch.object(QUALITY, "_modern_web_findings", side_effect=lambda *args: modern(*args)[:1]),
         ):
             self.capture("legacy-snapshot", path)

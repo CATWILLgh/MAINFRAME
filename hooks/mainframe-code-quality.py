@@ -466,7 +466,7 @@ _WEB_STYLE_EXTENSIONS = {".css", ".html", ".htm", ".vue", ".svelte"}
 _WEB_MAX_BYTES = 128_000
 _WEB_MAX_LINE_CHARS = 2_000
 _WEB_SCAN_BUDGET_SECONDS = 1
-_WEB_CHANNEL = "modern-web-rules-v2"
+_WEB_CHANNEL = "modern-web-rules-v3"
 _WEB_LABELS = {
     "review-control-reuse": "styled native control alongside a matching import. Check shared variants and a sibling screen before keeping custom markup",
     "explicit-transition-properties": "transition: all can animate unrelated changes. Name the properties and check interruption and reduced motion",
