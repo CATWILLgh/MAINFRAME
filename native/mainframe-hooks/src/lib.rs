@@ -150,16 +150,17 @@ fn server_context(input: &[u8], product: &OsStr) -> Option<Value> {
     }}))
 }
 
-pub fn run(metrics: fn(&str) -> io::Result<ExitCode>) -> io::Result<ExitCode> {
+pub fn run(metrics: fn(&str, bool) -> io::Result<ExitCode>) -> io::Result<ExitCode> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         [version] if version == "--version" => {
             println!("mainframe-hooks {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
-        [mode, language] if mode == "functions-v1" => {
-            metrics(language.to_str().unwrap_or_default())
-        }
+        [mode, language] if mode == "functions-v1" || mode == "structure-v1" => metrics(
+            language.to_str().unwrap_or_default(),
+            mode == "structure-v1",
+        ),
         [mode, python, bridge, state] if mode == "codex-selection" => {
             dispatch::run("codex", python, Path::new(bridge), HOOK, state, false)
         }

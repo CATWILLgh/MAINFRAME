@@ -35,7 +35,7 @@ fn wrapped<'a>(node: Node<'a>, source: &[u8]) -> Option<Node<'a>> {
     }
 }
 
-fn binding(node: Node<'_>, source: &[u8]) -> Option<String> {
+pub(super) fn binding(node: Node<'_>, source: &[u8]) -> Option<String> {
     let field = match node.kind() {
         "pair" => "key",
         "field_definition" => "property",
@@ -50,6 +50,22 @@ fn binding(node: Node<'_>, source: &[u8]) -> Option<String> {
     }
     let text = id.utf8_text(source).ok()?;
     (!text.contains('\\')).then(|| text.to_owned())
+}
+
+pub(super) fn unwrap_value<'a>(mut node: Node<'a>, source: &[u8]) -> Option<Node<'a>> {
+    // Unwrap expressions iteratively, without descending into arbitrary calls.
+    loop {
+        let inner = match node.kind() {
+            "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression" => first(node),
+            "call_expression" => wrapped(node, source),
+            _ => break,
+        };
+        node = inner?;
+    }
+    Some(node)
 }
 
 fn qualified(scope: &str, name: &str) -> String {
@@ -121,20 +137,10 @@ impl Scan<'_> {
         Some(())
     }
 
-    fn value(&mut self, mut node: Node<'_>, name: &str, depth: usize) -> Option<()> {
-        // Unwrap expressions iteratively, without descending into arbitrary calls.
-        loop {
-            let inner = match node.kind() {
-                "parenthesized_expression"
-                | "as_expression"
-                | "satisfies_expression"
-                | "non_null_expression" => first(node),
-                "call_expression" => wrapped(node, self.source),
-                _ => break,
-            };
-            let Some(inner) = inner else { return Some(()) };
-            node = inner;
-        }
+    fn value(&mut self, node: Node<'_>, name: &str, depth: usize) -> Option<()> {
+        let Some(node) = unwrap_value(node, self.source) else {
+            return Some(());
+        };
         match node.kind() {
             "object" => self.visit(node, name, depth),
             "class" | "class_declaration" | "abstract_class_declaration" => {

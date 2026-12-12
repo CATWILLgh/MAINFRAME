@@ -3,6 +3,8 @@ mod javascript;
 mod jvm;
 mod php;
 mod rust;
+mod structure;
+mod styles_shell;
 
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -38,7 +40,7 @@ fn receiver(method: Node<'_>) -> Option<Node<'_>> {
 
 // Keep each grammar reference in its own group so the linker can drop
 // the others from a standalone executable, including in debug builds.
-type Parse = fn(&str, &[u8]) -> Option<Vec<Function>>;
+type Parse<T> = fn(&str, &[u8]) -> Option<Vec<T>>;
 
 fn tree(grammar: tree_sitter::Language, source: &[u8]) -> Option<tree_sitter::Tree> {
     let mut parser = Parser::new();
@@ -49,6 +51,7 @@ fn tree(grammar: tree_sitter::Language, source: &[u8]) -> Option<tree_sitter::Tr
 
 fn parse_systems(language: &str, source: &[u8]) -> Option<Vec<Function>> {
     let grammar = match language {
+        "bash" => tree_sitter_bash::LANGUAGE,
         "go" => tree_sitter_go::LANGUAGE,
         "java" => tree_sitter_java::LANGUAGE,
         "php" => tree_sitter_php::LANGUAGE_PHP,
@@ -58,6 +61,7 @@ fn parse_systems(language: &str, source: &[u8]) -> Option<Vec<Function>> {
     let tree = tree(grammar.into(), source)?;
     let root = tree.root_node();
     match language {
+        "bash" => styles_shell::bash(root, source),
         "go" => go(root, source),
         "java" => jvm::collect(root, source),
         "php" => php::collect(root, source),
@@ -74,42 +78,70 @@ fn parse_kotlin(language: &str, source: &[u8]) -> Option<Vec<Function>> {
     jvm::collect(tree.root_node(), source)
 }
 
-fn parse_web(language: &str, source: &[u8]) -> Option<Vec<Function>> {
+fn web_tree(language: &str, source: &[u8]) -> Option<tree_sitter::Tree> {
     let grammar = match language {
+        "css" => tree_sitter_css::LANGUAGE,
         "js" => tree_sitter_javascript::LANGUAGE,
         "ts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
         "tsx" => tree_sitter_typescript::LANGUAGE_TSX,
         _ => return None,
     };
-    let tree = tree(grammar.into(), source)?;
+    tree(grammar.into(), source)
+}
+
+fn parse_web(language: &str, source: &[u8]) -> Option<Vec<Function>> {
+    let tree = web_tree(language, source)?;
+    if language == "css" {
+        return styles_shell::css(tree.root_node(), source);
+    }
     javascript::collect(tree.root_node(), source)
 }
 
 fn parse(language: &str, source: &[u8]) -> Option<Vec<Function>> {
     match language {
         "kotlin" => parse_kotlin(language, source),
-        "js" | "ts" | "tsx" => parse_web(language, source),
+        "css" | "js" | "ts" | "tsx" => parse_web(language, source),
         _ => parse_systems(language, source),
     }
 }
 
+fn inspect_go(language: &str, source: &[u8]) -> Option<Vec<structure::Hint>> {
+    if language != "go" {
+        return None;
+    }
+    let tree = tree(tree_sitter_go::LANGUAGE.into(), source)?;
+    go(tree.root_node(), source)?;
+    structure::analyze(tree.root_node(), source)
+}
+
+fn inspect_web(language: &str, source: &[u8]) -> Option<Vec<structure::Hint>> {
+    if !matches!(language, "js" | "ts" | "tsx") {
+        return None;
+    }
+    let tree = web_tree(language, source)?;
+    structure::analyze(tree.root_node(), source)
+}
+
 pub fn systems() -> io::Result<ExitCode> {
-    standalone(parse_systems)
+    standalone(parse_systems, inspect_go)
 }
 
 pub fn web() -> io::Result<ExitCode> {
-    standalone(parse_web)
+    standalone(parse_web, inspect_web)
 }
 
 pub fn kotlin() -> io::Result<ExitCode> {
-    standalone(parse_kotlin)
+    standalone(parse_kotlin, |_, _| None)
 }
 
-fn standalone(parser: Parse) -> io::Result<ExitCode> {
+fn standalone(parser: Parse<Function>, inspect: Parse<structure::Hint>) -> io::Result<ExitCode> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
         [mode, language] if mode == "functions-v1" => {
             execute(language.to_str().unwrap_or_default(), parser)
+        }
+        [mode, language] if mode == "structure-v1" => {
+            execute(language.to_str().unwrap_or_default(), inspect)
         }
         _ => Ok(ExitCode::FAILURE),
     }
@@ -161,11 +193,15 @@ fn go(root: Node<'_>, source: &[u8]) -> Option<Vec<Function>> {
     Some(functions)
 }
 
-pub fn run(language: &str) -> io::Result<ExitCode> {
-    execute(language, parse)
+pub fn run(language: &str, structure: bool) -> io::Result<ExitCode> {
+    match (structure, language) {
+        (false, _) => execute(language, parse),
+        (true, "go") => execute(language, inspect_go),
+        (true, _) => execute(language, inspect_web),
+    }
 }
 
-fn execute(language: &str, parse: Parse) -> io::Result<ExitCode> {
+fn execute<T: serde::Serialize>(language: &str, parse: Parse<T>) -> io::Result<ExitCode> {
     let mut input = Vec::new();
     io::stdin()
         .lock()
