@@ -159,3 +159,46 @@ Across both adapters, 20 warmed transport pairs including digest checks
 took median 11.0–11.5 ms at 100 lines and 13.3–16.3 ms at 800 (p90 up to
 19.5 ms). Median increases for a silent shell callback were under 1 ms
 and for two 100-line Go or TSX scans under 1.3 ms.
+
+## PHP
+
+[PHPMD](https://phpmd.org/rules/codesize.html#excessivemethodlength)
+also uses a 100-line method threshold. Keep project linting independent.
+For the [edit policy](../../hooks/README.md#adapt-mainframe-code-quality),
+use [Tree-sitter PHP](https://github.com/tree-sitter/tree-sitter-php)
+0.25.2 in mixed mode so a JavaScript function in HTML cannot become a
+PHP finding. Follow PHP's [namespace forms](https://www.php.net/manual/en/language.namespaces.definitionmultiple.php)
+and [function scope and case rules](https://www.php.net/manual/en/functions.user-defined.php).
+Recognizing [short tags](https://www.php.net/manual/en/language.basic-syntax.phptags.php)
+is a source convention for legacy templates. Never execute PHP or inspect
+server settings to infer behavior.
+
+Compare `functions-v1 php` against [php-parser](https://github.com/glayzzle/php-parser)
+3.7.0 in PHP 8.4 mode with short tags and positions. Walk function and
+method bodies with namespace and class-like owners. Use the first declaration
+token after any attribute groups. All 988 qualified names, physical starts
+and lengths matched across 125 PHP files in [Symfony Console v7.3.0](https://github.com/symfony/console/tree/v7.3.0)
+and 48 in [Twenty Twenty-One](https://wordpress.org/themes/twentytwentyone/)
+2.9. The sample includes 26 files with closing tags. Bitrix-style short
+tags and inline HTML have separate synthetic tests.
+
+On macOS ARM64 with Rust 1.99 the release binary grew from 5,772,656 bytes
+at `97c5a32` to 6,833,088 bytes. The comparison package occupied 1,280 KiB
+excluding Node. For a 100/800-line trait method with inline HTML, 20 warmed
+single-process CLI runs including startup took median 3.34/4.82 ms in the
+hook and 60.77/62.97 ms with the reference script on Node 25.9.0.
+
+Interleave two copies of the previous binary and the candidate under the
+current adapters. Check one review at 100 → 101 and silence at 800 → 801.
+
+| Median ms over nine warmed pre-edit, write and post-edit cycles | Control A | Control B | With PHP |
+| --- | ---: | ---: | ---: |
+| Codex 100 | 165.9 | 163.8 | 175.8 |
+| Codex 800 | 171.3 | 171.3 | 186.5 |
+| ZCode 100 | 160.7 | 160.4 | 172.8 |
+| ZCode 800 | 170.2 | 171.0 | 191.5 |
+
+Across both adapters, 20 warmed PHP transport pairs with digest checks
+took median 12.9 ms at 100 lines and 15.3–16.2 ms at 800 (p90 up to
+17.1 ms). Median increases stayed below 0.7 ms per silent shell callback
+and 1.5 ms per Go, TSX or Rust pair at 100 lines on this host.

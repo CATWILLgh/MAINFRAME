@@ -64,18 +64,47 @@ class GrowthTests(unittest.TestCase):
                                      QUALITY.QualityResult())
                 self.assertEqual([call.args[1] for call in transport.spans.call_args_list], [dialect] * 2)
 
+    def test_php_identity_folds_only_ascii_and_preserves_display_spelling(self):
+        self.file = self.project / "catalog.php"
+        self.file.write_text("<?php namespace App; class Item { function Render() {} }\n"
+                             "if ($test) { function Load() {} } else { function LOAD() {} }\n"
+                             "function Ä() {} function ä() {}\n")
+        transport = Mock(MAX_SOURCE=256 * 1024)
+        transport.resolve.return_value = {"php": Path("verified")}
+        transport.spans.return_value = [
+            [r"App\Item::Render", 1, 1], [r"App\Load", 2, 1], [r"App\LOAD", 2, 1],
+            [r"App\Ä", 3, 1], [r"App\ä", 3, 1],
+        ]
+        with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport):
+            scan = QUALITY._read_edit_scans([self.file], self.project, QUALITY.time.monotonic() + 5)[self.file]
+        functions = scan.growth.functions
+        self.assertEqual(functions[QUALITY._state_key(r"app\item::render")].name, r"App\Item::Render")
+        self.assertIsNone(functions[QUALITY._state_key(r"app\load")])
+        self.assertEqual(len(functions), 4)
+
+    def test_templates_cannot_displace_blocking_paths_in_a_bulk_edit(self):
+        templates = [self.project / f"{i}.phtml" for i in range(QUALITY.MAX_FILES_PER_EDIT)]
+        result = QUALITY.capture_before("scope", self.project, "batch", [*templates, self.file],
+                                        state_root=self.state)
+        self.assertIn("more code paths", result.advisory)
+        self.file.write_text("// TODO: verify this change\n")
+        QUALITY.record_after("scope", self.project, "batch", succeeded=True, state_root=self.state)
+        stop = QUALITY.check_completion("scope", self.project, state_root=self.state)
+        self.assertIn("service.java", stop.block_reason or "")
+
     def test_existing_reviews_get_first_use_of_the_shared_budget(self):
-        files = [self.project / name for name in ("lib.rs", "View.tsx", "worker.go", "helper.js")]
+        files = [self.project / name for name in ("item.php", "lib.rs", "View.tsx", "worker.go", "helper.js")]
         for path in files:
             path.write_text("")
         transport = Mock(MAX_SOURCE=256 * 1024)
-        transport.resolve.return_value = dict.fromkeys(("go", "tsx", "js", "rust"), Path("verified"))
+        order = ["go", "tsx", "js", "rust", "php"]
+        transport.resolve.return_value = dict.fromkeys(order, Path("verified"))
         transport.spans.return_value = []
         with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
                 patch.object(QUALITY, "_node_findings", return_value=[]), \
                 patch.object(QUALITY, "_sdk_syntax_findings", return_value=[]):
             QUALITY._read_edit_scans(files, self.project, QUALITY.time.monotonic() + 5)
-        self.assertEqual([call.args[1] for call in transport.spans.call_args_list], ["go", "tsx", "js", "rust"])
+        self.assertEqual([call.args[1] for call in transport.spans.call_args_list], order)
 
     def test_incomplete_transport_does_not_drop_core_scans(self):
         path = self.project / "service.go"
@@ -145,11 +174,11 @@ class GrowthTests(unittest.TestCase):
         self.assertEqual(QUALITY.check_completion("scope", self.project, state_root=self.state),
                          QUALITY.QualityResult())
 
-    def test_file_policy_covers_every_code_extension_except_sql(self):
+    def test_file_policy_covers_code_except_sql_and_includes_php_templates(self):
         for extension in QUALITY._EDIT_EXTENSIONS:
             with self.subTest(extension=extension):
                 current = QUALITY._growth_metrics("\n" * 800, extension)
-                if extension not in QUALITY.CODE_EXTENSIONS or extension == ".sql":
+                if extension not in QUALITY.CODE_EXTENSIONS | {".phtml"} or extension == ".sql":
                     self.assertIsNone(current)
                     continue
                 before = {"available": True, "growth": {"lines": 600}}

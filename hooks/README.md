@@ -420,9 +420,9 @@ named functions and methods with usable measurements on both sides.
 
 | Scope | First review | Further review |
 | --- | --- | --- |
-| `CODE_EXTENSIONS` except SQL | Cross from ≤400 to >400 lines | 200 more lines |
+| `CODE_EXTENSIONS` except SQL, plus `.phtml` | Cross from ≤400 to >400 lines | 200 more lines |
 | Python via AST | Cross from ≤60 to >60 lines | 40 more lines |
-| Go, JS/JSX, TS/TSX and Rust with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
+| Go, JS/JSX, TS/TSX, Rust and PHP with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
 
 For Go, count from `func` through the closing brace. Match methods by
 [receiver base type](https://go.dev/ref/spec#Method_declarations) and name,
@@ -439,6 +439,17 @@ impl parameters, lifetimes, literal values and macro inputs. Skip duplicate
 keys (including some specializations and `cfg` alternatives), declarations
 without bodies and closures. Never expand macros, resolve types or select
 features. A failed parse leaves file review intact.
+
+For PHP (`.php`, `.phtml`), count from the first modifier or `function`
+through the closing brace, including inline HTML but excluding attributes.
+Qualify functions by namespace even inside a method. Include the declaring
+class, trait or enum for methods. Match ASCII letters case-insensitively
+and preserve display spelling. Skip closures, anonymous-class methods,
+bodyless signatures, ambiguous names and files with `__halt_compiler()`.
+The parser recognizes short `<?` tags for legacy templates regardless of
+server configuration. XML prologs can prevent a reliable parse. Keep file
+advice on parse failure. Review `.phtml` for growth only, using remaining
+path slots after existing checks.
 
 For JS/JSX (`.js`, `.jsx`, `.mjs`, `.cjs`) and TypeScript (`.ts`, `.mts`,
 `.cts`, `.tsx`), count the callable from its syntax start through its body,

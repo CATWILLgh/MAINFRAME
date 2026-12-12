@@ -52,7 +52,7 @@ python3 -B install.py zcode plan --surface desktop \
 The checksum binds the chosen bytes. Establish trust in the build first.
 Even `plan` and `verify` run the supplied executable's `--check-dispatch` in
 a temporary layout with planned Python sources. They also probe `functions-v1`
-using synthetic Go, JS, TS, TSX and Rust inputs. They download nothing.
+using synthetic Go, JS, TS, TSX, Rust and mixed PHP/HTML inputs. They download nothing.
 [Each dialect](../../installer/function_metrics.py) requires its own successful
 probe bound to the dispatch digest. Retained builds keep only previously
 verified dialects. Dispatch-only builds keep file advice. Rollback removes the pins.
@@ -91,26 +91,27 @@ after a policy change to restore matching shortcuts. ZCode Bash with an
 existing session database goes directly to Python to refresh the root TTL.
 Python retains checkpoint, quality decisions and completion checks.
 
-For Go, JS/TS and Rust edits the [transport](../../installer/function_metrics.py) checks the
+For native spans the [transport](../../installer/function_metrics.py) checks the
 installation receipt, ownership, mode and SHA-256 before invoking the optional
 [parser](../../native/mainframe-hooks/src/functions.rs) on stdin. The
 [Go](https://github.com/tree-sitter/tree-sitter-go),
 [JS/JSX](https://github.com/tree-sitter/tree-sitter-javascript),
-[TS and TSX](https://github.com/tree-sitter/tree-sitter-typescript) and
-[Rust](https://github.com/tree-sitter/tree-sitter-rust) grammars
+[TS and TSX](https://github.com/tree-sitter/tree-sitter-typescript),
+[Rust](https://github.com/tree-sitter/tree-sitter-rust) and
+[PHP](https://github.com/tree-sitter/tree-sitter-php) grammars
 compile into the binary. No parser install, project build or SDK is needed
 for spans. Syntax checks still use `gofmt`, Oxlint and `rustfmt`.
 
 Run after existing edit checks, within their deadline. On mixed patches
-process Go, then JS/TS, then Rust. Allow 850 ms per
+process Go, JS/TS, Rust and PHP in that order. Allow 850 ms per
 phase and 600 ms per child. Limit each snapshot to 256 KiB UTF-8, 1,024
 functions, 256 bytes per qualified name and 64 KiB of JSON output.
 Exit 0 returns complete `[name, startLine, lineCount]` rows. Exit 2 skips
 incomplete or out-of-bounds inputs. Operational failures get a bounded
 advisory once per scope. Preserve [file growth and blockers](../../hooks/README.md#adapt-mainframe-code-quality)
-independently. After activation verify a Go method, a TSX component and an
-async Rust method each produce one post-edit review at 100 → 101 lines
-and no completion block.
+independently. After activation verify a Go method, a TSX component, an
+async Rust method, a PHP trait method and a `.phtml` function each produce
+one post-edit review at 100 → 101 lines and no completion block.
 
 Measure local launch cost with `python3 -B native/mainframe-hooks/tests/benchmark.py "$binary"`.
 The fixture interleaves two Python controls with the accelerated registration

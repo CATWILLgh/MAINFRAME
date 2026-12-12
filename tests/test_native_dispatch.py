@@ -27,7 +27,7 @@ def run(cmd, data, **options):
 
 class NativeDispatchTests(unittest.TestCase):
     metric_pins = ("function_metrics_sha256", "js_function_metrics_sha256", "ts_function_metrics_sha256",
-                   "tsx_function_metrics_sha256", "rust_function_metrics_sha256")
+                   "tsx_function_metrics_sha256", "rust_function_metrics_sha256", "php_function_metrics_sha256")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -193,14 +193,21 @@ class NativeDispatchTests(unittest.TestCase):
         self.check_growth("lib.rs", b"Store::refresh", "impl Store {\n    pub async fn refresh(&self) {",
                           "    finish();", "    }\n}")
 
+    @unittest.skipUnless(BINARY, "requires the compiled hook CLI")
+    def test_php_growth_in_registered_edit_callbacks(self):
+        self.check_growth("component.php", b"Catalog::render", "<?php\ntrait Catalog {\npublic function render() {",
+                          "    ?><b><?= $title ?></b><?php", "}\n}")
+        self.check_growth("view.phtml", b"paintView", "<section><?php function paintView() {",
+                          "    ?><?= $title ?><?php", "} ?></section>")
+
     def check_growth(self, filename, binding, header, anchor, footer):
         for product in ("codex", "zcode"):
             with self.subTest(product=product):
                 adapter = self.adapter(product)
                 self.apply(adapter, dispatch_build=(self.binary, self.checksum))
                 command = self.quality_commands(adapter, product)
-                workspace = self.home / product
-                workspace.mkdir()
+                workspace = self.home / product / filename.replace(".", "-")
+                workspace.mkdir(parents=True)
                 path = workspace / filename
 
                 def body(size):
@@ -253,7 +260,7 @@ class NativeDispatchTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("metrics", companion)
         transport = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(transport)
-        self.assertEqual(transport.resolve({"js", "ts", "tsx", "rust"}), {})
+        self.assertEqual(transport.resolve({"js", "ts", "tsx", "rust", "php"}), {})
         self.assertEqual(set(transport.resolve({"ts", "go"})), {"go"})
 
     def test_optional_probe_timeout_keeps_dispatch(self):

@@ -10,6 +10,7 @@ MAX_SOURCE = 256 * 1024
 PINS = {
     "go": "function_metrics_sha256",  # Retain Go-only installations.
     "rust": "rust_function_metrics_sha256",
+    "php": "php_function_metrics_sha256",
     "js": "js_function_metrics_sha256",
     "ts": "ts_function_metrics_sha256",
     "tsx": "tsx_function_metrics_sha256",

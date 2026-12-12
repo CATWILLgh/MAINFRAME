@@ -1,5 +1,6 @@
 //! One bounded source snapshot per invocation. Never open project files.
 mod javascript;
+mod php;
 mod rust;
 
 use std::io::{self, Read, Write};
@@ -37,6 +38,7 @@ fn receiver(method: Node<'_>) -> Option<Node<'_>> {
 fn parse(language: &str, source: &[u8]) -> Option<Vec<Function>> {
     let grammar = match language {
         "go" => tree_sitter_go::LANGUAGE,
+        "php" => tree_sitter_php::LANGUAGE_PHP,
         "rust" => tree_sitter_rust::LANGUAGE,
         "js" => tree_sitter_javascript::LANGUAGE,
         "ts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
@@ -52,6 +54,7 @@ fn parse(language: &str, source: &[u8]) -> Option<Vec<Function>> {
     }
     match language {
         "go" => go(root, source),
+        "php" => php::collect(root, source),
         "rust" => rust::collect(root, source),
         _ => javascript::collect(root, source),
     }

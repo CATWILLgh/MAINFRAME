@@ -13,6 +13,7 @@ def _probe_metrics(probe, checksum):
     samples = {
         "go": (b"package p\nfunc F() {}\n", 2),
         "rust": (b"async fn F() {}\n", 1),
+        "php": (b"<main><?php\nfunction F() { ?>text<?php }", 2),
         "js": (b"const F = () => <div/>;", 1),
         "ts": (b"const F = (v: unknown) => <string>v;", 1),
         "tsx": (b"const F = React.memo((p: Props) => <div/>);", 1),

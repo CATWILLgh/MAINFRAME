@@ -1031,18 +1031,24 @@ def _occurrence(
 
 FILE_LENGTH_THRESHOLD = 400
 NATIVE_FUNCTIONS = None  # Optional transport factory supplied by the adapter.
+_PHP_EXTENSIONS = {".php", ".phtml"}
+_GROWTH_ONLY_EXTENSIONS = _PHP_EXTENSIONS - CODE_EXTENSIONS
+_PHP_CASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 _NATIVE_DIALECT = {
     **dict.fromkeys(_NODE_EXTENSIONS - _TS_EXTENSIONS, "js"),
     **dict.fromkeys(_TS_EXTENSIONS, "ts"), ".tsx": "tsx", ".go": "go", ".rs": "rust",
+    **dict.fromkeys(_PHP_EXTENSIONS, "php"),
 }
-_FUNCTION_KIND = {"js": "JavaScript function", "ts": "TypeScript function",
-                  "tsx": "TypeScript function", "go": "Go function", "rust": "Rust function"}
+_FUNCTION_KIND = {
+    "js": "JavaScript function", "ts": "TypeScript function", "tsx": "TypeScript function",
+    "go": "Go function", "rust": "Rust function", "php": "PHP function",
+}
 FUNCTION_LIMITS = {"Python function": 60, **dict.fromkeys(_FUNCTION_KIND.values(), 100)}
 FILE_GROWTH_STEP = 200
 FUNCTION_GROWTH_STEP = 40
 MAX_GROWTH_PATHS = 64
 MAX_GROWTH_BASES = 32
-_FILE_GROWTH_EXTENSIONS = CODE_EXTENSIONS - {".sql"}
+_FILE_GROWTH_EXTENSIONS = (CODE_EXTENSIONS - {".sql"}) | _PHP_EXTENSIONS
 _PYTHON_SECURITY_CHANNEL = "python-security"
 _PYTHON_ASYNC_CHANNEL = "python-async-advice"
 _PYTHON_ERROR_CHANNEL = "python-error-advice"
@@ -1058,7 +1064,7 @@ _WORKFLOW_DIRECTORY = (".github", "workflows")
 _YAML_EXTENSIONS = {".yaml", ".yml"}
 _JSON_EXTENSIONS = {".json", ".jsonc"}
 _CONFIG_EXTENSIONS = _YAML_EXTENSIONS | _JSON_EXTENSIONS | {".toml"}
-_EDIT_EXTENSIONS = CODE_EXTENSIONS | _CONFIG_EXTENSIONS | _WEB_EXTENSIONS
+_EDIT_EXTENSIONS = CODE_EXTENSIONS | _CONFIG_EXTENSIONS | _WEB_EXTENSIONS | _PHP_EXTENSIONS
 _SDK_SYNTAX_TOOLS = {
     ".go": ("Go", "gofmt"),
     ".dart": ("Dart", "dart"),
@@ -1320,8 +1326,8 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
         return
     token = _SCAN_DEADLINE.set(limit)
     try:
-        # Preserve the existing Go and JS/TS order within the shared budget.
-        priority = {"go": 0, "rust": 2}
+        # Preserve earlier checks' order within the shared budget.
+        priority = {"go": 0, "rust": 2, "php": 3}
         for path, lang in sorted(candidates.items(), key=lambda item: priority.get(item[1], 1)):
             try:
                 if lang not in binaries:
@@ -1338,7 +1344,7 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
                     continue
                 functions = {}
                 for name, line, lines in rows:
-                    key = _state_key(name)
+                    key = _state_key(name.translate(_PHP_CASE) if lang == "php" else name)
                     functions[key] = None if key in functions else FunctionMetric(name, line, lines)
                 scans[path] = scan._replace(growth=scan.growth._replace(functions=functions))
             except Exception:  # Keep transport failures local to this path.
@@ -2514,6 +2520,7 @@ def _normalize_paths(
     workspace: Path,
 ) -> tuple[list[Path], bool]:
     result: list[Path] = []
+    deferred: list[Path] = []
     truncated = False
     for raw in paths:
         try:
@@ -2523,14 +2530,17 @@ def _normalize_paths(
             continue
         if not _inside_workspace(candidate, workspace):
             continue
-        if candidate.suffix.lower() not in _EDIT_EXTENSIONS:
+        extension = candidate.suffix.lower()
+        if extension not in _EDIT_EXTENSIONS:
             continue
-        if candidate not in result:
-            if len(result) >= MAX_FILES_PER_EDIT:
+        bucket = deferred if extension in _GROWTH_ONLY_EXTENSIONS else result
+        if candidate not in bucket:
+            if len(bucket) >= MAX_FILES_PER_EDIT:
                 truncated = True
                 continue
-            result.append(candidate)
-    return result, truncated
+            bucket.append(candidate)
+    remaining = MAX_FILES_PER_EDIT - len(result)
+    return result + deferred[:remaining], truncated or len(deferred) > remaining
 
 
 def _read_source(path: Path, workspace: Path, *, max_bytes: int = MAX_FILE_BYTES) -> SourceSnapshot | None:
@@ -2751,8 +2761,14 @@ def _revision_matches(path: Path, workspace: Path, revision: str | None) -> bool
 
 
 def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float) -> dict[Path, ScanResult]:
-    # Finish established checks for every path before spending time on new web advice.
-    scans = {path: _read_scan(path, workspace, include_advisory=True, deadline=deadline) for path in paths}
+    # State serialization sorts paths. Keep growth-only files behind established checks on both passes.
+    scans = {}
+    deferred = []
+    for path in paths:
+        if path.suffix.lower() in _GROWTH_ONLY_EXTENSIONS:
+            deferred.append(path)
+        else:
+            scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline)
     web_deadline = min(deadline, time.monotonic() + _WEB_SCAN_BUDGET_SECONDS)
     token = _SCAN_DEADLINE.set(web_deadline)
     try:
@@ -2775,6 +2791,8 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float) ->
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
     finally:
         _SCAN_DEADLINE.reset(token)
+    for path in deferred:
+        scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline)
     _add_native_growth(scans, workspace, deadline)
     return scans
 
