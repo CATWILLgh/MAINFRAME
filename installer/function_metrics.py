@@ -14,6 +14,8 @@ PINS = {
     "js": "js_function_metrics_sha256",
     "ts": "ts_function_metrics_sha256",
     "tsx": "tsx_function_metrics_sha256",
+    "java": "java_function_metrics_sha256",
+    "kotlin": "kotlin_function_metrics_sha256",
 }
 
 

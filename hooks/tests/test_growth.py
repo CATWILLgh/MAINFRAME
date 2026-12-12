@@ -93,11 +93,13 @@ class GrowthTests(unittest.TestCase):
         self.assertIn("service.java", stop.block_reason or "")
 
     def test_existing_reviews_get_first_use_of_the_shared_budget(self):
-        files = [self.project / name for name in ("item.php", "lib.rs", "View.tsx", "worker.go", "helper.js")]
+        files = [self.project / name for name in (
+            "View.kt", "item.php", "lib.rs", "View.tsx", "Store.java", "worker.go", "helper.js", "build.gradle.kts",
+        )]
         for path in files:
             path.write_text("")
         transport = Mock(MAX_SOURCE=256 * 1024)
-        order = ["go", "tsx", "js", "rust", "php"]
+        order = ["go", "tsx", "js", "rust", "php", "kotlin", "java", "kotlin"]
         transport.resolve.return_value = dict.fromkeys(order, Path("verified"))
         transport.spans.return_value = []
         with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \

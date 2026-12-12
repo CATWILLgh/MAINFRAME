@@ -1038,10 +1038,12 @@ _NATIVE_DIALECT = {
     **dict.fromkeys(_NODE_EXTENSIONS - _TS_EXTENSIONS, "js"),
     **dict.fromkeys(_TS_EXTENSIONS, "ts"), ".tsx": "tsx", ".go": "go", ".rs": "rust",
     **dict.fromkeys(_PHP_EXTENSIONS, "php"),
+    ".java": "java", ".kt": "kotlin", ".kts": "kotlin",
 }
 _FUNCTION_KIND = {
     "js": "JavaScript function", "ts": "TypeScript function", "tsx": "TypeScript function",
     "go": "Go function", "rust": "Rust function", "php": "PHP function",
+    "java": "Java method", "kotlin": "Kotlin function",
 }
 FUNCTION_LIMITS = {"Python function": 60, **dict.fromkeys(_FUNCTION_KIND.values(), 100)}
 FILE_GROWTH_STEP = 200
@@ -1327,7 +1329,7 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
     token = _SCAN_DEADLINE.set(limit)
     try:
         # Preserve earlier checks' order within the shared budget.
-        priority = {"go": 0, "rust": 2, "php": 3}
+        priority = {"go": 0, "rust": 2, "php": 3, "java": 4, "kotlin": 4}
         for path, lang in sorted(candidates.items(), key=lambda item: priority.get(item[1], 1)):
             try:
                 if lang not in binaries:

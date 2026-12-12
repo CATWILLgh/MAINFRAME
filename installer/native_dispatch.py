@@ -11,22 +11,26 @@ from .core import Conflict, digest, observed, regular_bytes
 
 def _probe_metrics(probe, checksum):
     samples = {
-        "go": (b"package p\nfunc F() {}\n", 2),
-        "rust": (b"async fn F() {}\n", 1),
-        "php": (b"<main><?php\nfunction F() { ?>text<?php }", 2),
-        "js": (b"const F = () => <div/>;", 1),
-        "ts": (b"const F = (v: unknown) => <string>v;", 1),
-        "tsx": (b"const F = React.memo((p: Props) => <div/>);", 1),
+        "go": (b"package p\nfunc F() {}\n", "F", 2),
+        "rust": (b"async fn F() {}\n", "F", 1),
+        "php": (b"<main><?php\nfunction F() { ?>text<?php }", "F", 2),
+        "js": (b"const F = () => <div/>;", "F", 1),
+        "ts": (b"const F = (v: unknown) => <string>v;", "F", 1),
+        "tsx": (b"const F = React.memo((p: Props) => <div/>);", "F", 1),
+        "java": (b"class X { void f(int n) {} }", "X.f(int)", 1),
+        "kotlin": (b"suspend fun String.f(n: Int) = n", "String::f(Int)", 1),
     }
     pins = {}
-    for language, (source, line) in samples.items():
+    # Keep receipt bytes stable when the next plan retains this build.
+    for language, pin in PINS.items():
+        source, name, line = samples[language]
         try:
             result = subprocess.run([probe, "functions-v1", language], input=source,
                                     capture_output=True, timeout=1)
         except (OSError, subprocess.TimeoutExpired):
             continue
-        if (result.returncode, result.stdout, result.stderr) == (0, f'[["F",{line},1]]'.encode(), b""):
-            pins[PINS[language]] = checksum
+        if (result.returncode, result.stdout, result.stderr) == (0, f'[["{name}",{line},1]]'.encode(), b""):
+            pins[pin] = checksum
     return pins
 
 

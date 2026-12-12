@@ -27,7 +27,8 @@ def run(cmd, data, **options):
 
 class NativeDispatchTests(unittest.TestCase):
     metric_pins = ("function_metrics_sha256", "js_function_metrics_sha256", "ts_function_metrics_sha256",
-                   "tsx_function_metrics_sha256", "rust_function_metrics_sha256", "php_function_metrics_sha256")
+                   "tsx_function_metrics_sha256", "rust_function_metrics_sha256", "php_function_metrics_sha256",
+                   "java_function_metrics_sha256", "kotlin_function_metrics_sha256")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -200,6 +201,16 @@ class NativeDispatchTests(unittest.TestCase):
         self.check_growth("view.phtml", b"paintView", "<section><?php function paintView() {",
                           "    ?><?= $title ?><?php", "} ?></section>")
 
+    @unittest.skipUnless(BINARY, "requires the compiled hook CLI")
+    def test_jvm_growth_in_registered_edit_callbacks(self):
+        self.check_growth("Store.java", b"Store.load(String)",
+                          "class Store {\nvoid load(int id) {}\nvoid load(String id) {", "    finish();", "}\n}")
+        self.check_growth("Store.kt", b"Store.String::load(Int)",
+                          "class Store {\nfun Int.load(id: Int) {}\nsuspend fun String.load(id: Int) {",
+                          "    finish()", "}\n}")
+        self.check_growth("build.gradle.kts", b"configureProject()",
+                          "fun configureProject() {", "    finish()", "}")
+
     def check_growth(self, filename, binding, header, anchor, footer):
         for product in ("codex", "zcode"):
             with self.subTest(product=product):
@@ -260,7 +271,7 @@ class NativeDispatchTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("metrics", companion)
         transport = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(transport)
-        self.assertEqual(transport.resolve({"js", "ts", "tsx", "rust", "php"}), {})
+        self.assertEqual(transport.resolve({"js", "ts", "tsx", "rust", "php", "java", "kotlin"}), {})
         self.assertEqual(set(transport.resolve({"ts", "go"})), {"go"})
 
     def test_optional_probe_timeout_keeps_dispatch(self):

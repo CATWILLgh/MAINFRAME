@@ -8,11 +8,13 @@ locked Cargo packages, Rust standard library notices, and the Linux musl notice.
 Keep that archive with the binaries when redistributing them.
 [Release and verification guide](docs/installation/native-hook-releases.md)
 
-The published `tree-sitter-typescript` 0.23.2 crate omits its MIT notice.
-The [release packer](native/release_licenses.py) includes the
-[local copy](LICENSES/TreeSitterTypeScript-MIT.txt) from the
-[crate's source revision](https://github.com/tree-sitter/tree-sitter-typescript/blob/f975a621f4e7f532fe322e13c4f79495e0a7b2e7/LICENSE).
-Recheck the notice when updating the grammar.
+Two published crates omit their MIT notices. The [release packer](native/release_licenses.py)
+includes local copies from the exact source revisions. Recheck on upgrades.
+
+- [tree-sitter-java 0.23.5](LICENSES/TreeSitterJava-MIT.txt) from
+  [94703d5](https://github.com/tree-sitter/tree-sitter-java/blob/94703d5a6bed02b98e438d7cad1136c01a60ba2c/LICENSE)
+- [tree-sitter-typescript 0.23.2](LICENSES/TreeSitterTypeScript-MIT.txt) from
+  [f975a62](https://github.com/tree-sitter/tree-sitter-typescript/blob/f975a621f4e7f532fe322e13c4f79495e0a7b2e7/LICENSE)
 
 ## Frontend design references
 

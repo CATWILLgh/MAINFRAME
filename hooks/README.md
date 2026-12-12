@@ -422,7 +422,7 @@ named functions and methods with usable measurements on both sides.
 | --- | --- | --- |
 | `CODE_EXTENSIONS` except SQL, plus `.phtml` | Cross from ≤400 to >400 lines | 200 more lines |
 | Python via AST | Cross from ≤60 to >60 lines | 40 more lines |
-| Go, JS/JSX, TS/TSX, Rust and PHP with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
+| Go, JS/JSX, TS/TSX, Rust, PHP, Java and Kotlin with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
 
 For Go, count from `func` through the closing brace. Match methods by
 [receiver base type](https://go.dev/ref/spec#Method_declarations) and name,
@@ -450,6 +450,16 @@ The parser recognizes short `<?` tags for legacy templates regardless of
 server configuration. XML prologs can prevent a reliable parse. Keep file
 advice on parse failure. Review `.phtml` for growth only, using remaining
 path slots after existing checks.
+
+For Java (`.java`) and Kotlin (`.kt`, `.kts`), count from the first modifier
+or declaration token after leading annotations through the body. Include
+Java record constructors, Kotlin secondary constructors with bodies, local
+functions, `suspend` and expression bodies. Distinguish overloads by lexical
+owner, parameter types, type parameter bounds and Kotlin extension receiver.
+Ignore parameter names and defaults. Skip anonymous classes and objects,
+lambdas, free-form test labels and bodyless declarations. Names are syntactic.
+Imports and type aliases are unresolved, so changing type spelling can reset
+growth history. No project code runs.
 
 For JS/JSX (`.js`, `.jsx`, `.mjs`, `.cjs`) and TypeScript (`.ts`, `.mts`,
 `.cts`, `.tsx`), count the callable from its syntax start through its body,

@@ -202,3 +202,64 @@ Across both adapters, 20 warmed PHP transport pairs with digest checks
 took median 12.9 ms at 100 lines and 15.3–16.2 ms at 800 (p90 up to
 17.1 ms). Median increases stayed below 0.7 ms per silent shell callback
 and 1.5 ms per Go, TSX or Rust pair at 100 lines on this host.
+
+## Java and Kotlin
+
+[Checkstyle](https://checkstyle.org/checks/sizes/methodlength.html) and
+[detekt](https://detekt.dev/docs/rules/complexity/) offer project-level
+length checks. Keep [edit advice](../../hooks/README.md#adapt-mainframe-code-quality)
+independent of project tooling. Compare each overload with its own history.
+Use [Java parameter types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.2),
+[Kotlin extension receivers](https://kotlinlang.org/docs/extensions.html)
+and generic bounds, including `where`. Two `ReceiveChannel.filterNotNullTo`
+extensions in kotlinx.coroutines differ only by a bound. Test renamed
+parameters, nested owners, compact constructors and coroutine bodies separately.
+
+`tree-sitter-java` 0.23.5 and `tree-sitter-kt` 0.1.0 share the existing
+runtime. In a standalone Java/Kotlin probe the smaller `tree-sitter-kotlin-ng`
+1.1.0 build (4,439,728 vs 7,626,368 bytes) failed on `Channel.kt`,
+`Semaphore.kt` and a single-line class with a method. `tree-sitter-kotlin`
+0.3.8 required an older runtime and the runtime rejected the grammar ABI
+of `willbooster-tree-sitter-kotlin` 27.0.0.
+
+Compare files up to 256 KiB without building the projects. Strip leading
+annotations and compare multisets of simple name, first line and physical
+length for named declarations with bodies. All 8,017 rows matched. Check
+full signatures separately for duplicates within a file (none here).
+This comparison does not establish type equivalence.
+
+- Temurin 17.0.15 `src.zip`, direct Java files under `java.base/java/{io,time,util}`.
+  `JavacTask.parse` with processing disabled and `SourcePositions` gave 6,278
+  methods and constructors across 233 files.
+- [kotlinx.coroutines 1.10.2](https://github.com/Kotlin/kotlinx.coroutines/tree/1.10.2),
+  229 core source files and 41 Kotlin scripts. Kotlin 2.2.20 compiler
+  PSI gave 1,739 named functions and secondary constructors.
+
+On macOS ARM64 with Rust 1.99 the release grew from 6,833,088 bytes at
+`b795312` to 13,940,352. The Kotlin grammar's dense `ts_parse_table`
+alone occupies 5,879,522 bytes (7,223 × 407 × 2, confirmed by symbol
+offsets), 83% of the increase. Java's table occupies 259,840 bytes.
+
+Interleave two copies of that control and the
+candidate under the same current adapters. After two warmups time seven
+registered pre-edit, write and post-edit cycles per cell. Expect one
+function review only for the candidate at 100 → 101, none at 800 → 801.
+
+| Median ms | Control A | Control B | With JVM grammars | Candidate p90 |
+| --- | ---: | ---: | ---: | ---: |
+| Codex Java 100 | 412 | 395 | 470 | 524 |
+| Codex Java 800 | 416 | 405 | 445 | 503 |
+| Codex Kotlin 100 | 355 | 354 | 343 | 611 |
+| Codex Kotlin 800 | 593 | 533 | 563 | 784 |
+| ZCode Java 100 | 389 | 412 | 460 | 507 |
+| ZCode Java 800 | 481 | 508 | 486 | 702 |
+| ZCode Kotlin 100 | 445 | 497 | 447 | 678 |
+| ZCode Kotlin 800 | 523 | 517 | 569 | 672 |
+
+These short runs varied considerably. In 20 warmed transport pairs per
+cell including digest checks, Java took median 45.6–48.4 ms at 100 lines
+and 48.4–50.2 ms at 800 (p90 up to 53.8 ms). Kotlin took 48.9–51.4 and
+52.5–58.9 ms respectively (p90 up to 67.4 ms). Relative to the two
+controls, silent shell callbacks cost 6.5–8.7 ms more at the median and
+100-line Go, TSX, Rust and PHP pairs cost 11.2–16.7 ms more. Compare
+within this run only. Existing languages also pay for the larger build.

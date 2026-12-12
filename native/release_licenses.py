@@ -7,6 +7,13 @@ import sys
 import zipfile
 
 
+# These exact crate archives omit the upstream notice. Recheck on upgrades.
+MISSING_NOTICES = {
+    ("tree-sitter-java", "0.23.5"): "TreeSitterJava-MIT.txt",
+    ("tree-sitter-typescript", "0.23.2"): "TreeSitterTypeScript-MIT.txt",
+}
+
+
 def main(destination: Path, musl_notice: Path):
     root = Path(__file__).resolve().parents[1]
     crate = root / "native/mainframe-hooks"
@@ -27,10 +34,10 @@ def main(destination: Path, musl_notice: Path):
             directory = Path(package["manifest_path"]).parent
             notices = sorted(path for path in directory.iterdir() if path.is_file()
                              and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "UNLICENSE")))
-            # 0.23.2 omits the MIT notice from the published crate.
-            if not notices and (package["name"], package["version"]) == ("tree-sitter-typescript", "0.23.2"):
-                archive.write(root / "LICENSES/TreeSitterTypeScript-MIT.txt",
-                              "crates/tree-sitter-typescript-0.23.2/LICENSE")
+            fallback = MISSING_NOTICES.get((package["name"], package["version"]))
+            if not notices and fallback:
+                archive.write(root / "LICENSES" / fallback,
+                              f"crates/{package['name']}-{package['version']}/LICENSE")
                 continue
             if not notices:
                 raise ValueError(f"No license file in locked package {package['name']}")

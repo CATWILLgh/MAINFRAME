@@ -247,12 +247,13 @@ for [structure advice](hooks/README.md#adapt-mainframe-code-quality). Local and
 CI discovery cover first crossings, net growth, revision gaps, bounded state
 and one advisory through both post-edit transports. Size alone never blocks.
 The [native checks](docs/installation/native-hook-releases.md#build-and-verify)
-cover Go, JS/JSX, TS/TSX, Rust and PHP spans, invalid snapshots and Desktop callbacks with
-the actual binary. Check the 100 → 101 crossing, cumulative growth,
+cover Go, JS/JSX, TS/TSX, Rust, PHP, Java and Kotlin spans, invalid snapshots
+and Desktop callbacks with the actual binary. Check the 100 → 101 crossing, cumulative growth,
 unverified-binary fallback and rollback in `test_native_dispatch` using
 `MAINFRAME_TEST_NATIVE_BINARY`. Without it only the installer stub runs.
-Check mixed PHP/HTML in both adapters and verify in `test_growth` that
-templates cannot displace blocking checks at the path limit.
+Exercise mixed PHP/HTML, Java overloads, Kotlin `suspend` extensions and
+`.kts` scripts through both adapters. Verify in `test_growth` that templates
+cannot displace blocking checks and JVM scans preserve earlier priorities.
 See the [parser comparison and measured costs](.docs/hooks/function-metrics.md).
 
 With the analyzers below on PATH, run
