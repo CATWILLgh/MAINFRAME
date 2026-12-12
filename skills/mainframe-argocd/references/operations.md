@@ -48,8 +48,11 @@ and data identities, account for reclaim policy and restore requirements. A
 non-pruning command does not neutralize existing destructive resource options.
 Source: [sync options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Hooks and sync waves can run Jobs, migrations and external effects; inspect their
-idempotency and failure behavior. Selective resource sync skips hooks and is not
+Check hook and wave ordering, idempotency and external effects. A `PreSync`
+migration runs before the new manifests apply. Verify compatibility with
+still-running writers or arrange an authorized fence first. On retry inspect
+completed Jobs and actual data effects, including hooks from failed waves.
+Selective resource sync skips hooks and is not
 recorded in deployment history, so it cannot be rolled back through history.
 It is not equivalent to a full release. Distinguish it from version-specific
 `ApplyOutOfSyncOnly` behavior rather than treating both as the same optimization.
@@ -75,19 +78,12 @@ changes or all external effects; it requires authority and post-checks.
 
 ## Verify availability through the rollout
 
-For a compatible release, keep a serving endpoint available until its
-replacement is ready. Before sync or the Git change that triggers it, check the
-rendered rollout strategy, readiness and traffic draining, capacity for
-overlap, and compatibility of old/new application versions with migrations
-and shared workers. If the change requires taking serving endpoints offline,
-establish the maintenance impact, authority, recovery path and expected duration.
-
-Start a bounded external probe before the change and continue through the
-handoff. Exercise a representative read-only user journey as well as any
-necessary readiness check. Record HTTP and content failures, maximum gap
-between probes and affected revision. Verify serving endpoint overlap and the
-final operation result, revision, image identities and resource readiness.
-Measure outage at the external route. Controller duration alone cannot show it.
+Before sync or the triggering Git change, apply `mainframe-infrastructure`
+release checks and `mainframe-k3s` workload checks. Confirm serving overlap
+or approved maintenance. Correlate external user-route failures and sampling
+gaps with sync phases, revisions and ready endpoints through handoff. Verify
+the terminal operation, resolved sources, live images and resource readiness.
+Controller duration alone cannot establish outage length.
 
 ## Rollback and removal are different operations
 

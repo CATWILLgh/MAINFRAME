@@ -34,10 +34,12 @@ After a push or merge request update, look for the run triggered for the tested
 revision, event and required checks. Follow it if queued or running. Reuse its
 completed results and valid artifacts for the checks they cover.
 
-Read the failed job's diagnostics before retrying. On the same revision, retry
-a diagnosed transient failure at the smallest supported scope, including any
-dependents that need its output. If publication or deployment may have partly
-succeeded, check the target state before repeating it.
+Find the first failed job. Distinguish blocked dependents, queue delay,
+resource exhaustion and deterministic failures. On the same revision limit
+retries to diagnosed transient infrastructure failures. Bound attempts and
+rerun only the affected jobs and dependents needing fresh output where
+supported. For publication or deployment, check authority, current revision
+and partial effects first.
 
 For a code or CI fix, exercise the affected check first and group related
 corrections before the next authorized push. Verify the new revision through
@@ -48,9 +50,10 @@ requires it, or narrower checks cannot cover the remaining risk.
 ## Speed without changing the guarantee
 
 Measure a real run's critical path, runner queue, cache and setup, tests,
-deployment wait and total compute. Check duplicate work and serialized
-dependencies before adding capacity or extending timeouts. Parallelize
-independent jobs. Shard long suites with disjoint membership, isolated
+deployment wait and total compute. Locate the slow phase before extending
+timeouts or adding capacity. Build once per compatible target and trust
+boundary. Parallelize independent jobs and keep optional analysis off the
+release path. Shard long suites with disjoint membership, isolated
 fixtures and bounded runner and database concurrency. Balance fail-fast
 feedback against lost compatibility diagnostics. Compare under equal
 coverage and resource limits.
@@ -60,11 +63,12 @@ and trust boundary. Exclude secrets. A miss must work and a hit must preserve
 validation. Pass downstream outputs as artifacts with producer, revision,
 platform, expiry and failure diagnostics. Caches cannot prove provenance.
 
-Bound timeouts and cleanup. Retry only classified transient infrastructure
-failures with bounded attempts. Track flaky
-quarantine with an owner, repair and explicit impact on acceptance.
-Cancel superseded validation only when safe and authorized. Serialize shared
-mutations and protect ongoing migrations, publication and deployment.
+Bound timeouts and cleanup. Track flaky quarantine with an owner, repair
+and explicit impact on acceptance. Cancel superseded validation only when
+safe and authorized. Serialize writes by shared target across triggers.
+After queueing, reject stale promotions against the intended release.
+Protect active migrations and publication. Use `mainframe-infrastructure`
+for deployment handoff, interruption and recovery.
 
 Follow [small tool profiles](tooling.md) for analyzer reuse, failures and the
 explicit agreement required for hosted or server analysis even in CI.

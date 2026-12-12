@@ -852,9 +852,10 @@ three-suggestion budget and once-per-method state with role-start advice.
 Explicit attempts to read an available skill suppress redundant advice as
 awareness evidence, without claiming successful reading or application.
 
-The backup and rollout notes use the same Bash callback and shared budget.
-An attributed Argo Application manifest read also uses the existing read
-callback. Neither route adds a registration or completion event. Check
+Backup, rollout, possible deployment trigger and CI retry notes use the
+same Bash callback and shared budget. Attributed Argo and Kubernetes
+manifest reads use the existing read callback. Neither route adds a
+registration or completion event. Check
 the notes and their silent controls through the existing disposable-home
 reminder tests before claiming delivery.
 

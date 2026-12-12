@@ -77,16 +77,28 @@ class ProfileTests(unittest.TestCase):
 
     def test_infrastructure_requires_config_syntax(self):
         manifest = self.put('deploy/app.yaml', 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n')
-        self.assertEqual(candidates(manifest, self.root), {'mainframe-infrastructure'})
+        self.assertEqual(candidates(manifest, self.root), {'mainframe-infrastructure', 'mainframe-k3s'})
         other = self.put('config/settings.yaml', 'kind: greeting\nmessage: hi\n')
         self.assertEqual(candidates(other, self.root), set())
         docker = self.put('Dockerfile', 'FROM python:3\nCOPY . /app\n')
         self.assertEqual(candidates(docker, self.root), {'mainframe-infrastructure'})
 
+    def test_workload_evidence_requires_a_matching_api_in_one_document(self):
+        path = self.put("deploy/kustomization.yaml",
+                        "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n")
+        self.assertIn("mainframe-k3s", candidates(path, self.root))
+        for text in ("apiVersion: apps/v1\n---\nkind: Deployment\n",
+                     "apiVersion: example/v1\nkind: Deployment\n",
+                     "apiVersion: apps/v1\nkind: Service\n"):
+            path.write_text(text)
+            self.assertNotIn("mainframe-k3s", candidates(path, self.root))
+
     def test_argocd_profile_requires_one_application_document(self):
         api = 'apiVersion: argoproj.io/v1alpha1\n'
         app = 'kind: Application\nmetadata:\n  name: service\n'
         path = self.put('gitops/stage.yaml', api + app)
+        self.assertEqual(candidates(path, self.root), {'mainframe-argocd'})
+        path.write_text("apiVersion: apps/v1\nkind: Deployment\n---\n" + api + app)
         self.assertEqual(candidates(path, self.root), {'mainframe-argocd'})
         path.write_text(api + 'kind: Workflow\n---\napiVersion: sample/v1\n' + app)
         self.assertEqual(candidates(path, self.root), set())

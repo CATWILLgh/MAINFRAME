@@ -363,18 +363,26 @@ SKILL_ADVISORIES = {
     ),
 }
 
+_ROLLOUT_NOTE = (
+    "Check version compatibility and serving overlap. Probe a user route before, during and after. "
+    "For downtime confirm approval and recovery that survives disconnect."
+)
 OPERATION_ADVISORIES = {
     "postgres-backup": ("backup", "mainframe-infrastructure", _BACKUP_NOTE),
     "k3s-backup": ("backup", "mainframe-k3s", _BACKUP_NOTE),
-    "argo-release": (
-        "rollout", "mainframe-argocd",
-        "Check version compatibility and serving overlap. Probe a real user route "
-        "before, during and after rollout. Allow for required maintenance.",
-    ),
+    "argo-release": ("rollout", "mainframe-argocd", _ROLLOUT_NOTE),
+    "workload-release": ("rollout", "mainframe-k3s", _ROLLOUT_NOTE),
     "scale-to-zero": (
         "rollout", "mainframe-infrastructure",
-        "Scaling to zero can remove all endpoints. Check maintenance impact "
-        "and recovery path. Probe a real user route across the change.",
+        "Zero replicas can remove all endpoints. " + _ROLLOUT_NOTE,
+    ),
+    "release-ref": (
+        "release-ref", "mainframe-infrastructure",
+        "Check whether this push can auto-deploy. Verify target, authority and release plan before pushing.",
+    ),
+    "ci-retry": (
+        "ci-retry", "mainframe-testing",
+        "Check revision, failed job and any partial deployment. Retry only the affected work if still current and safe.",
     ),
     "openspec-apply": (
         "openspec-apply", "mainframe-openspec",
@@ -468,7 +476,63 @@ def _argo_release(args: list[str]) -> bool:
     return len(operands) == 1 or (args[1] == "rollback" and len(operands) == 2 and operands[1].isdigit())
 
 
+def _workload_release(args: list[str]) -> bool:
+    values: dict[str, list[str]] = {}
+    operands = _operation_operands(
+        args, {"--server-side"},
+        {"-n", "--namespace", "--context", "--kubeconfig", "--request-timeout",
+         "--timeout", "--to-revision", "-k", "--kustomize"}, values,
+    )
+    overlays = values.get("-k", []) + values.get("--kustomize", [])
+    if overlays:
+        return operands == ["apply"] and len(overlays) == 1
+    if not operands or len(operands) < 3 or "--server-side" in args:
+        return False
+    target = operands[2].split("/", 1)
+    if target[0] not in {"deploy", "deployment", "statefulset", "sts", "daemonset", "ds"}:
+        return False
+    tail = target[1:] + operands[3:]
+    if not tail or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", tail[0]):
+        return False
+    if operands[:2] == ["set", "image"]:
+        return len(tail) > 1 and all(re.fullmatch(r"[\w.-]+=\S+", item) for item in tail[1:])
+    return operands[0] == "rollout" and operands[1] in {"restart", "undo"} and len(tail) == 1
+
+
+def _delivery_advisory(executable: str, args: list[str]) -> str | None:
+    if "--" in args:
+        return None
+    if executable == "git" and "push" in args:
+        words = _operation_operands(args, {"-u", "--set-upstream"}, {"-C"})
+        if words and len(words) == 3 and words[0] == "push" and re.fullmatch(
+            r"(?:[\w./-]+:)?(?:refs/heads/)?(?:stage|staging|prod|production)", words[2]
+        ):
+            return "release-ref"
+    if executable == "helm" and args and args[0] in {"upgrade", "rollback"}:
+        words = _operation_operands(
+            args[1:], {"--wait", "--atomic", "--install", "-i", "--wait-for-jobs"},
+            {"-n", "--namespace", "--kube-context", "--kubeconfig", "--timeout",
+             "-f", "--values", "--set", "--set-string", "--version"},
+        )
+        if words and re.fullmatch(r"[a-z0-9][a-z0-9.-]*", words[0]):
+            if args[0] == "upgrade" and len(words) == 2:
+                return "workload-release"
+            if args[0] == "rollback" and (len(words) == 1 or (len(words) == 2 and words[1].isdigit())):
+                return "workload-release"
+    if executable == "glab" and args[:2] == ["ci", "retry"]:
+        words = _operation_operands(args[2:], set(), {"-R", "--repo"})
+        if words and len(words) == 1 and re.fullmatch(r"[\w.:-]+", words[0]):
+            return "ci-retry"
+    if executable == "gh" and args[:2] == ["run", "rerun"]:
+        words = _operation_operands(args[2:], {"--failed", "--debug"}, {"-R", "--repo", "-j", "--job"})
+        if words and len(words) == 1 and words[0].isdigit():
+            return "ci-retry"
+    return None
+
+
 def _kubectl_advisory(args: list[str]) -> str | None:
+    if "--" not in args and _workload_release(args):
+        return "workload-release"
     boundary = args.index("--") if "--" in args else len(args)
     values: dict[str, list[str]] = {}
     operands = _operation_operands(
@@ -491,6 +555,8 @@ def _kubectl_advisory(args: list[str]) -> str | None:
 def _operation_advisory(argv: list[str], executable: str, args: list[str]) -> str | None:
     if _postgres_backup(argv):
         return "postgres-backup"
+    if executable in {"git", "helm", "glab", "gh"}:
+        return _delivery_advisory(executable, args)
     if executable == "kubectl":
         return _kubectl_advisory(args)
     if executable == "k3s" and args[:1] == ["kubectl"]:
@@ -791,11 +857,11 @@ def operation_candidates(command: str) -> set[str]:
     or pipeline input, K3s cluster operations, Docker/Terraform operations and
     named test runners and documented Codex exec/exact-ID resume forms are
     candidates. Peer relevance does not establish product-assignment authority.
-    The additional operation advisories cover named Argo CD release commands,
-    scaling a workload to zero, explicit PostgreSQL/K3s backup commands, and
-    requesting OpenSpec apply instructions for a named change.
+    Additional advisories cover selected Argo CD, kubectl and Helm operations,
+    possible deployment pushes, CI retries, explicit PostgreSQL/K3s backups
+    and OpenSpec apply instructions for a named change.
     A single trailing literal stdout destination is accepted for a backup.
-    Other application-only kubectl/K3s work, opaque shell wrappers and dynamic
+    Ordinary Pod reads, opaque shell wrappers and dynamic
     commands stay silent. A malformed nested string or exceeded limit silences
     the complete result, never a partial set.
     """

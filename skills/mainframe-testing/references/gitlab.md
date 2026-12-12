@@ -27,9 +27,13 @@ shard membership and isolate job data and services. Keep protected caches
 separate unless explicitly agreed. Avoid overlapping cache and artifact paths.
 
 Apply `interruptible` only to cancelable jobs. Verify `workflow:auto_cancel`
-semantics. Serialize shared writes with `resource_group` or existing controls.
-Protect migrations and deployment. Limit `retry` to identified transient
-infrastructure failures.
+semantics. A [resource group](https://docs.gitlab.com/ci/resource_groups/)
+serializes participating jobs within a project. Check process mode and
+whether a trigger waits for downstream completion. Ensure the deployment
+owner still protects the target after a job hands off asynchronous work.
+Check [outdated deployment protection](https://docs.gitlab.com/ci/environments/deployment_safety/)
+and manual retries. Job start order can differ from commit order.
+Limit `retry` to identified transient infrastructure failures.
 
 Sources: [needs](https://docs.gitlab.com/ci/yaml/needs/), [caching](https://docs.gitlab.com/ci/caching/), [interruptible](https://docs.gitlab.com/ci/yaml/#interruptible), [retry](https://docs.gitlab.com/ci/yaml/#retry), [resource_group](https://docs.gitlab.com/ci/yaml/#resource_group), [pipeline efficiency](https://docs.gitlab.com/ci/pipelines/pipeline_efficiency/).
 

@@ -121,6 +121,9 @@
   Preserve faithful boundaries. Within write authority update affected
   verification map entries linking guarantees, commands, local/CI routes and
   acceptance. Otherwise propose corrections.
+- Use `mainframe-infrastructure` before releases, including pushes and merges
+  that can deploy. Keep compatible versions serving. Before downtime confirm
+  authority, a bounded window and recovery independent of this session.
 - Use `mainframe-testing` for CI decisions and its platform guidance for
   pipeline changes or diagnosis. Check existing runs for the revision and
   event before starting missing work. Reuse analyzers unless a concrete gap

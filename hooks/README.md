@@ -821,8 +821,11 @@ Keep suggestions brief and conditional. On exact role starts name the
 method already required by that role. Deduplicate by session, recipient,
 workspace and skill or operation, with at most three suggestions per scope and
 seven-day expiry. Explicit PostgreSQL or K3s backup commands get one lifecycle
-note. Named Argo CD release commands and explicit scaling of a workload to zero
-share one continuity note per scope. A named OpenSpec apply instruction request
+note. Named Argo CD releases, supported Kubernetes or Helm changes and scaling
+to zero share one continuity note. Literal pushes to stage, staging, prod or
+production prompt a trigger check. Explicit GitLab or GitHub CLI retries
+prompt a partial-effects check. Neither establishes that a release is running.
+A named OpenSpec apply instruction request
 gets one note on challenging material risks, acceptance evidence, and live-operation authority. These fixed notes point to a readable
 method and remain useful after an explicit skill read. An explicit read attempt
 suppresses the generic skill suggestion and establishes awareness only. Raw

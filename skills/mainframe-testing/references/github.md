@@ -33,8 +33,13 @@ Source: [Secure use](https://docs.github.com/en/actions/reference/security/secur
 
 ## Cost and failure diagnostics
 
-Scope concurrency by workflow and branch or PR purpose. Budget matrix setup,
-parallelism and fail-fast diagnostics. Keep required combinations free of
+Scope validation concurrency by workflow and branch or PR purpose. For
+deployments share a target group across competing workflows in the repository.
+Check pending-run replacement and avoid canceling an active rollout. Verify
+ownership separately across repositories and external controllers.
+
+Budget matrix setup, parallelism and fail-fast diagnostics.
+Keep required combinations free of
 `continue-on-error`. Follow shared cache and artifact rules, naming artifacts
 and preserving bounded, redacted failure reports across retries. Validate
 YAML, expressions, scripts and event graphs. Confirm runner behavior, artifacts

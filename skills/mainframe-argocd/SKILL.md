@@ -39,7 +39,7 @@ Use the same identity across CLI and REST.
 
 Use `mainframe-secrets` for credential delivery, `mainframe-curl-requests` for
 raw curl transport, and `mainframe-infrastructure` for deployment coordination.
-Use `mainframe-k3s` when the problem actually concerns the underlying K3s cluster.
+Use `mainframe-k3s` for Kubernetes workload handoff or K3s cluster issues.
 
 ## Separate inspection from deployment
 

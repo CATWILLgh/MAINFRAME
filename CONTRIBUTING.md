@@ -226,13 +226,15 @@ separate adapter tests on the requested surface. These are development and
 acceptance checks; an ordinary installation follows the bounded product
 procedure without replaying this development suite or starting model probes.
 
-For database and API guidance, run
-`PYTHONPATH=tests python3 -B -m unittest test_codex_skill_reminder test_skill_profiles test_delivery_parity`.
-These local and CI checks cover reminder scope and packaged review links.
+For release, CI, database and API guidance, run
+`PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_skill_reminder test_codex_skill_reminder test_skill_profiles test_delivery_parity`.
+These local and CI checks cover literal commands, manifest ownership, reminder
+scope and packaged review links. Use the dispatch checks above for native delivery.
 For partial upgrades, `PYTHONPATH=tests python3 -B -m unittest test_installer test_zcode_current -k skill_only`
 checks missing sibling files and preservation of unselected packages.
 Use [decision cases](tests/probes/instruction-decisions.md) for competing
-writes, shared quotas and recovery. Delivery alone cannot prove those decisions.
+writes, shared quotas, release continuity, retries and recovery. Delivery alone
+cannot prove those decisions.
 
 For frontend reuse guidance, run `PYTHONPATH=tests python3 -B -m unittest test_typescript_recon test_codex_skill_reminder test_skill_profiles`.
 Use the [web hook tests](hooks/tests/test_web_quality.py) with the prepared

@@ -1,27 +1,28 @@
 ---
 name: mainframe-k3s
-description: K3s cluster design, install, troubleshooting, security, upgrade, or recovery. Covers networking, storage, and datastore backups.
+description: Kubernetes workload rollouts, availability and troubleshooting, including Helm and Kustomize. K3s cluster design, installation, networking, storage, security, upgrades, datastore backup and recovery.
 ---
 
-# Operate K3s with evidence
+# Kubernetes workloads and K3s operations
 
-Resolve the intended outcome, environment, cluster, versions, datastore, node
-roles and affected workload. Verify the API endpoint and node identities without
-printing credentials. Local CLI, kubeconfig, loopback and SSH tunnels can target
-shared clusters. Resolve material gaps before acting.
+Resolve the outcome, environment, cluster, namespace, versions and workload.
+Verify the API endpoint without printing credentials. Local CLI, kubeconfig,
+loopback and SSH tunnels can target shared clusters. For cluster work verify
+the distribution, datastore, node identities and roles before using K3s procedures.
 
-Use `mainframe-infrastructure` for the project map and cross-service work,
+Use `mainframe-infrastructure` for release checks, project maps and cross-service work,
 `mainframe-secrets` for credentials. Reuse verified authority for the target.
 
 ## Load the relevant method
 
 | Decision | Read |
 | --- | --- |
+| Deploy or roll back an application, investigate lost traffic or stalled Pods | [Workloads](references/workloads.md) |
 | Choose topology, provision nodes, join servers or preserve configuration | [Topology and installation](references/topology-installation.md) |
 | CNI, DNS, ingress, ServiceLB, registry or connectivity failure | [Network and components](references/network-components.md) |
 | Access control, hardening, certificates or encryption | [Security](references/security.md) |
-| Persistent data, backup, disaster recovery or rollback | [Data and recovery](references/data-recovery.md) |
-| Upgrade, drain, capacity or incident investigation | [Operations](references/operations.md) |
+| Persistent data, backup, disaster recovery or cluster rollback | [Data and recovery](references/data-recovery.md) |
+| Node upgrade, drain, capacity or cluster incident | [Operations](references/operations.md) |
 | A flag, version gate, compatibility decision or missing detail | [Official source map](references/sources.md), then the applicable live documentation |
 
 Verify flags and compatibility against the installed binary and matching release

@@ -172,6 +172,13 @@ def skill_cases(layout):
         path.write_text(f"---\nname: {name}\ndescription: Synthetic fixture\n---\n")
 
     install_skill(layout.home / "skills", "mainframe-curl-requests")
+    for skill, command, expected in (
+        ("mainframe-k3s", "kubectl rollout restart deployment/web", "user route"),
+        ("mainframe-infrastructure", "git push origin stage", "auto-deploy"),
+        ("mainframe-testing", "glab ci retry 321", "mainframe-testing"),
+    ):
+        install_skill(layout.home / "skills", skill)
+        layout.compare(skill, BEFORE, layout.bash(command), delegated=True, expected=expected)
     request = layout.bash("curl https://example.invalid/status")
     for hook in (SKILL, BEFORE):
         layout.compare("operation advice", hook, request, delegated=True,

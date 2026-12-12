@@ -1,6 +1,6 @@
 ---
 name: mainframe-infrastructure
-description: Plan, change, or troubleshoot deployment, CI runners, containers, networking, TLS, storage, and recovery. Verify live infrastructure changes.
+description: Plan, run or troubleshoot releases, deployment triggers, CI runners, containers, networking, TLS, storage and recovery. Verify live changes.
 ---
 
 # Coordinate infrastructure changes and diagnosis
@@ -26,12 +26,13 @@ facts over the map. Withhold affected operations while ambiguity remains. Use
 
 | Work | Owner |
 | --- | --- |
+| Release, promotion or recovery, including automatic deployment | [Release checks](references/verification.md#keep-the-release-recoverable) |
 | Images, container runtimes or Compose | [Containers](references/containers.md) |
 | Local application server lifecycle, including Compose | `mainframe-ops-app-server-safety` |
 | PostgreSQL, Redis, replication, backup, restore or failover | [Data stores](references/data-stores.md) |
 | Dokploy | [Dokploy](references/dokploy.md) and its selected operation |
 | Pipeline design, required checks, GitHub Actions or GitLab CI | `mainframe-testing` |
-| K3s topology, installation, networking, storage, security or recovery | `mainframe-k3s` |
+| Kubernetes workloads and rollouts, K3s cluster setup, operations and recovery | `mainframe-k3s` |
 | ClickHouse queries, ingestion, schema, maintenance or recovery | `mainframe-clickhouse` |
 | Argo CD Applications, ApplicationSets, CLI/API, reconciliation or recovery | `mainframe-argocd` |
 | Self-hosted Sentry deployment and ingestion | `mainframe-sentry` |

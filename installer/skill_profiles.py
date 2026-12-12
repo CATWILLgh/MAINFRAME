@@ -18,6 +18,15 @@ EXCLUDED = {'fixtures', 'fixture', 'vendor', 'generated', 'node_modules', 'dist'
             '.ssh', '.aws', '.gnupg', 'secrets', 'credentials'}
 SOURCE_SUFFIXES = {'.py', '.go', '.sql', '.ts', '.mts', '.cts', '.tsx', '.jsx',
                    '.js', '.mjs', '.cjs', '.yaml', '.yml', '.tf'}
+WORKLOADS = {
+    'apps/v1': {'Deployment', 'StatefulSet', 'DaemonSet'},
+    'batch/v1': {'Job', 'CronJob'},
+    'v1': {'Service'},
+    'networking.k8s.io/v1': {'Ingress'},
+    'kustomize.config.k8s.io/v1beta1': {'Kustomization'},
+    'policy/v1': {'PodDisruptionBudget'},
+}
+KUBE_KINDS = {'ConfigMap', 'Secret', 'Namespace', 'PersistentVolumeClaim'}.union(*WORKLOADS.values())
 BACKEND = {'backend', 'backends', 'server', 'servers', 'api'}
 GO_SERVICE = {'app', 'service', 'services', 'repository', 'repositories', 'store',
               'stores', 'httpserver', 'handler', 'handlers', 'worker', 'workers'}
@@ -175,6 +184,24 @@ def design_markers(path: Path, project: Path) -> list[str]:
     return markers[:4]
 
 
+def _kubernetes_profiles(source: str) -> set[str]:
+    """Prefer the GitOps owner for bundles that also contain workloads."""
+    result = set()
+    for doc in re.split(r'(?m)^---(?:[ \t]+[^\n]*)?\r?$', source):
+        api = re.search(r'(?m)^apiVersion:[ \t]*([^\s]+)[ \t]*\r?$', doc)
+        kind = re.search(r'(?m)^kind:[ \t]*(\w+)[ \t]*\r?$', doc)
+        if not api or not kind:
+            continue
+        version, resource = api[1], kind[1]
+        if version == 'argoproj.io/v1alpha1' and resource in {'Application', 'ApplicationSet'}:
+            return {'mainframe-argocd'}
+        if resource in WORKLOADS.get(version, ()):
+            result.update(('mainframe-infrastructure', 'mainframe-k3s'))
+        elif resource in KUBE_KINDS:
+            result.add('mainframe-infrastructure')
+    return result
+
+
 def candidates(path: Path, project: Path) -> set[str]:
     try:
         path, project = Path(path), Path(project)
@@ -230,18 +257,12 @@ def candidates(path: Path, project: Path) -> set[str]:
                 elif path.suffix in {'.tsx', '.jsx'} and 'react' in deps and deps & {'react-dom', 'next'} and 'react-native' not in deps and _web_app(manifest[0], project, deps):
                     result.add('mainframe-frontend')
         yaml = path.suffix.lower() in {'.yaml', '.yml'}
-        if yaml and 'argoproj.io/v1alpha1' in source and any(
-            re.search(r'(?m)^apiVersion:[ \t]*argoproj\.io/v1alpha1[ \t]*\r?$', doc)
-            and re.search(r'(?m)^kind:[ \t]*Application(?:Set)?[ \t]*\r?$', doc)
-            for doc in re.split(r'(?m)^---(?:[ \t]+[^\n]*)?\r?$', source)
-        ):
-            result.add('mainframe-argocd')
-        kube = yaml and re.search(r'(?m)^apiVersion:\s*\S+', source) and re.search(
-            r'(?m)^kind:\s*(?:Deployment|StatefulSet|DaemonSet|Service|Ingress|Job|CronJob|ConfigMap|Secret|Namespace|PersistentVolumeClaim)\s*$', source)
+        if yaml and 'apiVersion:' in source:
+            result.update(_kubernetes_profiles(source))
         compose = yaml and path.name.lower() in {'compose.yml', 'compose.yaml', 'docker-compose.yml', 'docker-compose.yaml'} and re.search(r'(?m)^services:\s*$', source)
         docker = (path.name == 'Dockerfile' or path.name.startswith('Dockerfile.')) and re.search(r'(?im)^FROM\s+\S+', source)
         terraform = path.suffix == '.tf' and re.search(r'(?m)^\s*(?:resource|provider|module)\s+"[^"\n]+"', source)
-        if kube or compose or docker or terraform:
+        if compose or docker or terraform:
             result.add('mainframe-infrastructure')
         return result
     except (OSError, ValueError, TypeError, SyntaxError, RecursionError):

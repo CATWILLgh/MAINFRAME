@@ -337,9 +337,20 @@ class InstallationTests(unittest.TestCase):
         self.assertIn("mainframe-python-backend", result.stdout)
         self.assertNotIn("permissionDecision", result.stdout)
         self.assertEqual(self.invoke_payload("mainframe-skill-reminder", payload).stdout, "")
+        promotion = dict(payload, hook_event_name="PreToolUse", tool_use_id="promotion",
+                         tool_input={"command": "git push origin HEAD:stage"})
+        promotion.pop("tool_response")
+        notice = self.invoke_payload("mainframe-skill-reminder", promotion)
+        self.assertEqual(notice.returncode, 0)
+        self.assertIn("auto-deploy", notice.stdout)
+        self.assertNotIn("permissionDecision", notice.stdout)
+        self.assertNotIn("HEAD:stage", notice.stdout)
+        self.assertEqual(self.invoke_payload("mainframe-skill-reminder", promotion).stdout, "")
         (self.adapter.hooks / ".disabled-mainframe-skill-reminder").write_text("")
         payload["agent_id"] = "child"
         self.assertEqual(self.invoke_payload("mainframe-skill-reminder", payload).stdout, "")
+        promotion["agent_id"] = "child"
+        self.assertEqual(self.invoke_payload("mainframe-skill-reminder", promotion).stdout, "")
 
     def test_plan_is_read_only_and_repeat_install_converges(self):
         _, report = self.adapter.plan()

@@ -241,6 +241,30 @@ class ReminderTests(unittest.TestCase):
         self.assertIn('mainframe-curl-requests',self.invoke())
         self.assertIsNone(self.invoke())
 
+    def test_manifest_then_rollout_and_retry_have_distinct_budgeted_advice(self):
+        self.hooks.mkdir(parents=True)
+        shutil.copyfile(ROOT / "installer/skill_profiles.py", self.hooks / "skill_profiles.py")
+        for name in ("mainframe-infrastructure", "mainframe-k3s", "mainframe-testing"):
+            dest = self.home / "skills" / name
+            dest.mkdir()
+            shutil.copyfile(ROOT / "skills" / name / "SKILL.md", dest / "SKILL.md")
+        path = self.project / "workload.yaml"
+        path.write_text("apiVersion: apps/v1\nkind: Deployment\n")
+        self.data["tool_input"]["command"] = f"cat {path}"
+        self.assertIn("mainframe-k3s", self.invoke())
+        self.data["hook_event_name"] = "PreToolUse"
+        self.data["tool_input"]["command"] = "kubectl rollout restart deployment/private-workload"
+        note = self.invoke()
+        self.assertIn("user route", note)
+        self.assertIn("disconnect", note)
+        self.assertNotIn("private-workload", note)
+        self.assertIsNone(self.invoke())
+        self.data["tool_input"]["command"] = "glab ci retry 421855"
+        retry = self.invoke()
+        self.assertIn("mainframe-testing", retry)
+        self.assertNotIn("421855", retry)
+        self.assertIsNone(self.invoke())
+
     def test_backup_and_release_advice_remains_relevant_after_skill_read(self):
         for name in ('mainframe-infrastructure', 'mainframe-argocd'):
             skill = self.home / 'skills' / name / 'SKILL.md'

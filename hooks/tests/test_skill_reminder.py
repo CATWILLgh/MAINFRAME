@@ -217,6 +217,48 @@ class OperationSkillTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(DETECTOR.operation_candidates(command) & {"argo-release", "scale-to-zero"})
 
+    def test_delivery_paths_are_literal_and_bounded(self):
+        for route, commands in {
+            "workload-release": [
+                "kubectl -n stage rollout restart deployment/web",
+                "ssh host 'sudo -n k3s kubectl rollout undo deployment api --to-revision=7'",
+                "kubectl set image deployment/web web=registry.invalid/web:42 --namespace=stage",
+                "kubectl apply -k k8s/overlays/stage --server-side",
+                "helm upgrade --install api ./chart -f values.yaml --namespace stage --wait",
+                "helm rollback api 3 --timeout=2m",
+            ],
+            "release-ref": [
+                "git push origin stage", "git push -u origin HEAD:refs/heads/production",
+                "git -C app push origin release:staging",
+            ],
+            "ci-retry": [
+                "glab ci retry 123", "glab ci retry deploy -R group/project",
+                "gh run rerun 123 --failed", "gh run rerun 123 --job 456",
+            ],
+        }.items():
+            for cmd in commands:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(DETECTOR.operation_candidates(cmd), {route})
+
+    def test_delivery_does_not_guess_from_operands_or_simulations(self):
+        for command in (
+            "kubectl rollout status deployment/web", "kubectl rollout history deployment/web",
+            "kubectl rollout restart deploy/api --dry-run=server", "kubectl rollout restart --help",
+            "kubectl set image deployment/web", "kubectl set image deployment/web web=image --local",
+            "kubectl apply -k k8s --dry-run=client", "kubectl apply -f unrelated.yml",
+            "kubectl apply -k", "kubectl rollout restart deployment/web --unknown",
+            "kubectl exec pod -- kubectl rollout restart deployment/web",
+            "helm upgrade api chart --dry-run", "helm upgrade api chart --dry-run=server",
+            "helm template api chart", "helm rollback --help", "helm upgrade --install api",
+            "git push origin feature/stage", "git push --dry-run origin stage",
+            "git push origin stage:feature", "git push origin :stage", "git push origin refs/tags/stage",
+            "git push origin main", "git push stage", "git push origin $DEST",
+            "glab ci status", "glab ci retry --help", "gh run view 42", "gh run rerun sample",
+            "echo 'kubectl rollout restart deployment/web'", "helm upgrade api chart && echo $RESULT",
+        ):
+            with self.subTest(command=command):
+                self.assertFalse(DETECTOR.operation_candidates(command))
+
     def test_documented_codex_headless_peer_commands_without_authority_inference(self) -> None:
         session_id = "12345678-1234-4567-89ab-0123456789ab"
         for command in (
