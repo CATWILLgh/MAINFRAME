@@ -104,8 +104,10 @@ pub(super) fn run(
     {
         canonical.status()?
     } else {
-        let limit = if codex && matches!(name, "mainframe-todo-limits" | "mainframe-fallow-quality")
-        {
+        let limit = if matches!(
+            name,
+            "mainframe-todo-limits" | "mainframe-fallow-quality" | "mainframe-commit-checkpoint"
+        ) {
             4 * 1024 * 1024
         } else {
             INPUT_LIMIT

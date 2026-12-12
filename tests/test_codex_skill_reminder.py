@@ -373,6 +373,28 @@ class ReminderTests(unittest.TestCase):
         self.data["parent_tool_use_id"] = "outer"
         self.assertIn("mainframe-python-backend", self.invoke())
 
+    def test_unknown_outer_call_cannot_reuse_a_sibling_workdir(self):
+        first = self.transcript.read_text()
+        current = json.loads(first)
+        for code in ('await tools[shell](args)', 'await tools.exec_command({cmd:"pwd"}); await tools[shell](args)'):
+            current['payload'].update(call_id='current', arguments=code)
+            self.transcript.write_text(first + json.dumps(current) + '\n')
+            self.assertIsNone(self.invoke())
+        self.data['parent_tool_use_id'] = 'outer'
+        self.assertIn('mainframe-python-backend', self.invoke())
+
+    def test_direct_call_identity_outweighs_unrelated_opaque_rows(self):
+        row = json.loads(self.transcript.read_text())
+        row["payload"].update(name="exec_command", call_id=self.data["tool_use_id"],
+                              arguments=json.dumps({"cmd": "cat server/app.py", "workdir": str(self.project)}))
+        direct = json.dumps(row) + "\n"
+        row["payload"].update(name="exec", call_id="other", arguments="await tools.clock__curr_time({})")
+        other = json.dumps(row) + "\n"
+        for index, text in enumerate((direct + other, other + direct)):
+            self.transcript.write_text(text)
+            self.data["agent_id"] = str(index)
+            self.assertIn("mainframe-python-backend", self.invoke() or "")
+
     def test_latest_opaque_call_cannot_borrow_earlier_workdir(self):
         first = self.transcript.read_text()
         current = json.loads(first)

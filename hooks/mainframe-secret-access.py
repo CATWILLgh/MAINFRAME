@@ -39,7 +39,7 @@ _REDIRECT = re.compile(
 )
 
 
-def _strip_redirect(command: str, operator: int) -> str:
+def _strip_redirect(command: str, operator: int, direct: bool) -> tuple[str, bool]:
     """Remove only trailing literal redirects, never positional arguments."""
     start = operator
     if operator >= 2 and command[operator - 1] in "012" and command[operator - 2] in " \t":
@@ -48,15 +48,18 @@ def _strip_redirect(command: str, operator: int) -> str:
     while cursor < len(command):
         redirect = _REDIRECT.match(command, cursor)
         if not redirect:
-            return command
+            return command, False
+        if not redirect[0].startswith(("2>", "<", "0<")):
+            direct = False
         cursor = redirect.end()
         while cursor < len(command) and command[cursor] in " \t":
             cursor += 1
-    return command[:start]
+    return command[:start], direct
 
 
-def _first_shell_command(command: str) -> str:
-    """Keep direct set arguments and leave dynamic shell forms untouched."""
+def _first_shell_command(command: str) -> tuple[str, bool]:
+    """Return direct arguments and whether stdout still goes to the caller."""
+    direct = True
     quote = ""
     escaped = False
     redirect = None
@@ -74,7 +77,7 @@ def _first_shell_command(command: str) -> str:
         if character in "'\"":
             quote = character
         elif character == "`" or command.startswith("$(", index):
-            return command
+            return command, False
         elif (character == "#" and index and command[index - 1] in " \t"
               and (index < 2 or command[index - 2] != "\\")):
             command = command[:index]
@@ -84,16 +87,16 @@ def _first_shell_command(command: str) -> str:
         elif character in ";&|\n":
             if character == "&" and index and command[index - 1] in "<>":
                 continue
+            if character == "|" and not command.startswith("||", index):
+                direct = False
             command = command[:index]
             break
     if redirect is not None:
-        return _strip_redirect(command, redirect)
-    return command
+        return _strip_redirect(command, redirect, direct)
+    return command, direct
 
 
 def _direct_secret_tokens(command: str) -> list[str] | None:
-    if not isinstance(command, str):
-        return None
     try:
         tokens = shlex.split(command, posix=True)
     except ValueError:
@@ -113,11 +116,14 @@ def _direct_secret_tokens(command: str) -> list[str] | None:
 
 def decision_reason(command: str) -> str | None:
     """Return a hard-block reason for a recognized unsafe direct invocation."""
-    tokens = _direct_secret_tokens(command)
+    if not isinstance(command, str):
+        return None
+    first, direct = _first_shell_command(command)
+    tokens = _direct_secret_tokens(first)
     if tokens is None:
         return None
 
-    if len(tokens) == 3 and tokens[1] == "get" and tokens[2]:
+    if direct and len(tokens) == 3 and tokens[1] == "get" and tokens[2]:
         return (
             "Standalone `mainframe-secret get NAME` exposes the credential to the agent. "
             "Use `mainframe-secret copy NAME` for the recipient’s clipboard or "
@@ -125,9 +131,6 @@ def decision_reason(command: str) -> str | None:
         )
 
     if len(tokens) >= 4 and tokens[1] == "set" and tokens[2]:
-        tokens = _direct_secret_tokens(_first_shell_command(command))
-        if tokens is None or len(tokens) < 4:
-            return None
         if len(tokens) == 4 and tokens[3] in SAFE_SET_MODES:
             return None
         return (

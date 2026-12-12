@@ -61,9 +61,10 @@ otherwise fail silently. Test both semantic findings and operational failures
 during adaptation.
 
 For grouped shell events, claim advice once per native operation. Recheck
-every guard even on replay. Distinguish shell options from script arguments,
-literal output paths from operands, and comments from quoted text. A skipped
-command does not excuse a later executable command. Keep parsing bounded.
+every guard even on replay. Separate script arguments, literal input/output
+redirects, comments and quoted data from executable commands. Honor simple
+short circuits across line breaks. Check later commands independently.
+Keep parsing bounded.
 
 An explicitly disabled hook produces no finding, state, injected context, or
 completion continuation. Its adapter must tolerate late callbacks and launch
@@ -207,8 +208,9 @@ consumer invocation. Its denial never quotes the credential name or value.
 For a direct `set`, a following unquoted shell control operator ends that
 invocation; the next command is not a positional credential value. Quoted or
 escaped operator literals remain arguments, and an actual extra value still
-causes a denial. For `set` only, ignore trailing literal input and output
-redirects, including `2>&1`.
+causes a denial. Ignore trailing literal redirects for `set`. For `get`,
+comments, stdin and stderr redirects leave direct stdout exposure intact.
+Piping or redirecting stdout to a consumer is outside this standalone check.
 
 Keep the detector stateless and silent on allowed actions. It is deliberately
 not a shell parser, authorization mechanism, or credential sandbox. Protect
@@ -361,7 +363,9 @@ advisory once to the recipient responsible for the edit. Do not call the compone
 unsupported extensions, paths outside the current workspace, or changes not
 made through the bound native event.
 
-Preserve the first snapshot. Claim each operation before scanning its post
+Preserve the first snapshot. Skip repeated pre-edit scans when a pending or
+completed operation is already visible. Never change permissions on a shared
+or linked state directory. Claim each operation before scanning its post
 event and publish the result once. Interrupted scans can retry. Completion
 must leave in-flight snapshots for the matching event or expiry. Check
 the current file against the captured revision and native edit evidence
@@ -370,6 +374,8 @@ prevent attribution permit only non-blocking advice. Carry a blocking finding
 across edits only while each verified starting revision matches the last
 attributed result. A matching fingerprint alone cannot restore ownership.
 Older records without a revision cannot block completion.
+If a matching finding already existed, report the increase and file without
+guessing which identical occurrence was added.
 
 From a documented continuation-capable completion event, call
 `check_completion`. Map a returned `block_reason` to native continuation of that
@@ -699,7 +705,8 @@ adapter namespace plus native session and workspace identities, use atomic
 replacement and locking, expire abandoned state, and never retain source or
 diff text. Reuse the proven state mechanics of `mainframe-code-quality` when practical;
 do not merge the semantic components or inventory rows. The Desktop adapters
-claim a scan for 30 seconds and recheck addressed bytes before sending findings.
+claim a scan for 30 seconds and recheck file identity, timestamps and addressed
+bytes before sending findings.
 Grouped callbacks give one live process the quality, Fallow and checkpoint
 channels per operation. Concurrent copies skip without waiting or holding
 a shared database writer. Process exit releases the group lock. An interrupted
@@ -761,12 +768,13 @@ advisory only after crossing a threshold and confirming uncommitted Git changes
 through bounded metadata-only status. Check literal touched paths when
 available. A clean last path alone cannot trigger advice or erase prior work
 in a dirty tree. Run Git outside the write transaction and recheck HEAD and
-counters before claiming the reminder. Reset on a clean tree or HEAD change,
-including the first commit; deduplicate callbacks atomically, isolate scopes and
-repositories, and allow another reminder only after fresh threshold crossing
-and at least 10 minutes. Counters saturate; state has a six-hour TTL and bounded
-scope/event capacity; expired rows are pruned on a subsequent observation,
-without a background process. Retain no raw IDs, paths, commands or source text.
+counters before claiming the reminder. A delayed positive check can consume
+only its own accumulated edits. Preserve later increments. Start fresh on a
+clean tree or HEAD change, including the first commit. Deduplicate atomically
+per scope and repository. Require a new threshold crossing and at least ten
+minutes before reminding again. Bound counters, scopes and events. Prune
+expired state on subsequent observations after six hours. Retain no raw
+IDs, paths, commands or source text.
 
 The reminder cannot establish that work is finished or that a diff belongs to
 the agent. It directs the agent to select and verify a coherent owned part,

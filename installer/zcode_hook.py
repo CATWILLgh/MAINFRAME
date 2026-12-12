@@ -352,7 +352,12 @@ def _edit_verifier(data, cwd, workspace, tool):
                         return False
             return source.text == inputs.get("content")
         target, before, after, _, _ = _edit_images(data, cwd, workspace, tool)
-        return target == path and source.text == after and hashlib.sha256(before.encode()).hexdigest() == revision
+        if target != path or source.text != after:
+            return False
+        if revision == "missing":
+            inputs = _native_value(data, "tool_input", "toolInput")
+            return before == "" and inputs.get("old_string") == "" and inputs.get("new_string") == after
+        return hashlib.sha256(before.encode()).hexdigest() == revision
     return matches
 
 
@@ -514,19 +519,20 @@ def _edit_images(data: dict, cwd: str, workspace: str, tool: str):
     return path, before, after, created, wholly_owned
 
 
-def _fallow_postimage(path: Path, limit: int) -> bytes:
+def _fallow_postimage(path: Path, limit: int):
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(descriptor, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
             raise ValueError("nonregular addressed postimage")
-        return stream.read(limit + 1)
+        return stream.read(limit + 1), (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
     root = Path(workspace)
     path, before, after, created, wholly_owned = _edit_images(data, cwd, workspace, tool)
     observed = _fallow_postimage(path, FALLOW_MAX_BYTES)
-    if observed != after.encode("utf-8"):
+    if observed[0] != after.encode("utf-8"):
         raise ValueError("addressed postimage changed")
     relative = path.relative_to(root).as_posix()
     diff = "".join(difflib.unified_diff([line + "\n" for line in before.splitlines()], [line + "\n" for line in after.splitlines()],
@@ -560,7 +566,7 @@ def _fallow_dispatch(data: dict, state: Path, event: str) -> dict | None:
         # The analyzer reads live files. Discard stale findings before claiming delivery.
         if result.advisory:
             for path, image in images.items():
-                if path.resolve() != path or _fallow_postimage(path, len(image)) != image:
+                if path.resolve() != path or _fallow_postimage(path, len(image[0])) != image:
                     return None
         message = result.advisory or result.unavailable
         unavailable = "scanner" if not result.advisory and result.unavailable else None
@@ -781,7 +787,8 @@ def dispatch(name: str, state: Path, stream: BinaryIO) -> dict | None:
     """Return one native decision/context object, or the neutral result."""
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
-    data = _read_payload(stream, MAX_POST_INPUT_BYTES if name == POST_EDIT_TRANSPORT else MAX_INPUT_BYTES)
+    edit = name in {POST_EDIT_TRANSPORT, *POST_EDIT_HOOKS, "mainframe-todo-limits"}
+    data = _read_payload(stream, MAX_POST_INPUT_BYTES if edit else MAX_INPUT_BYTES)
     if data is None:
         return None
     return _dispatch_data(name, state, data)

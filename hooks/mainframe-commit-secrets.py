@@ -57,24 +57,23 @@ SECRET_PATTERNS = (
 )
 
 PLACEHOLDER_KEYWORDS = (b"example", b"placeholder")
-# Ignore one skipped simple command. Quoted separators stay inside its arguments.
-_SKIPPED = re.compile(
-    r"""\A\s*(?:false\s*&&|true\s*\|\||exit(?:\s+[0-9]+)?\s*;)"""
-    r"""(?:[^;&|()\n'"\\`]|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)*(?:;|\Z)"""
-)
-# A literal output path is never a command argument. Leave expansions intact.
+# Literal redirects are not command arguments. Keep heredocs and expansions visible.
 _OUTPUT_PATH = r"""(?:[A-Za-z0-9_./-]+|'[^'\n]+'|"[A-Za-z0-9_./ -]+")"""
-_OUTPUT = re.compile(r"(?:2>&1|[12]?>>?[ \t]*" + _OUTPUT_PATH + r")(?=[ \t\n;&|<>]|$)")
+_REDIRECT = re.compile(r"(?:2>&1|(?:[12]?>>?|0?(?<!<)<(?!<))[ \t]*" + _OUTPUT_PATH + r")(?=[ \t\n;&|<>]|$)")
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
 _QUOTED_OR_ESCAPED = r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]"""
 _SHELL_CONTROL = re.compile(_QUOTED_OR_ESCAPED + r"|([;&|()]+)")
 _SHELL_REDIRECT = re.compile(_QUOTED_OR_ESCAPED + r"|([;&|()<>]+)")
+_LITERAL_SCRIPT = re.compile(
+    r"""(?:(?:ba|da|z|k)?sh\s*<<-?\s*(['"])[A-Za-z_]\w*\1"""
+    r"""|cat\s*<<-?\s*(['"])[A-Za-z_]\w*\2\s*\|\s*(?:ba|da|z|k)?sh)"""
+)
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval"}
 SIMPLE_WRAPPERS = {"command", "builtin", "exec"}
 DYNAMIC_TEXT_RE = re.compile(r"\$|`|<\(|>\(")
 DYNAMIC_PATH_RE = re.compile(r"\$|`|[?*\[{}]|<\(|>\(")
-GIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[^\s;&|()]*/)?git(?=\s|$)")
-COMMIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])commit(?=\s|$)")
+GIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])git(?=[\s<>]|$)")
+COMMIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])commit(?=[\s<>&;|)'\"]|$)")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -174,6 +173,27 @@ def _introduced(old: bytes, new: bytes) -> list[SecretOccurrence]:
     return introduced
 
 
+def _active_tokens(tokens):
+    """Drop a simple skipped branch. Newlines after && or || continue the list."""
+    part = []
+    for index in range(len(tokens) + 1):
+        if index < len(tokens) and tokens[index] != (";", True):
+            part.append(tokens[index])
+            continue
+        if not part or part[-1] in (("&&", True), ("||", True)):
+            continue
+        if index == len(part) and part[0] == ("exit", False) and (
+            len(part) == 1 or len(part) == 2 and part[1][0].isdigit()
+        ):
+            return
+        skipped = part[:2] in ([("false", False), ("&&", True)], [("true", False), ("||", True)])
+        if not skipped or any(control for _, control in part[2:]):
+            yield from part
+            if index < len(tokens):
+                yield tokens[index]
+        part.clear()
+
+
 def _shell_tokens(text: str, controls: re.Pattern[str]) -> list[tuple[str, bool]]:
     tokens: list[tuple[str, bool]] = []
     start = 0
@@ -216,6 +236,8 @@ def _line_heredocs(line: str) -> list[tuple[str, bool]]:
 def _strip_heredoc_bodies(command: str) -> str:
     output: list[str] = []
     pending: list[tuple[str, bool]] = []
+    script = None
+    redirected = False
     quote = ""
     header = []
     boundary = True
@@ -225,6 +247,11 @@ def _strip_heredoc_bodies(command: str) -> str:
             candidate = line.rstrip("\r\n")
             if (candidate.lstrip("\t") if strip_tabs else candidate) == delimiter:
                 pending.pop(0)
+                if script is not None:
+                    output.append("sh -c " + shlex.quote("".join(script)) + " ; ")
+                    script = None
+            elif script is not None:
+                script.append(line.lstrip("\t") if strip_tabs else line)
             continue
         i = 0
         while i < len(line):
@@ -238,9 +265,10 @@ def _strip_heredoc_bodies(command: str) -> str:
                 boundary = False
                 i += 2
                 continue
-            if not quote and (char == ">" or (boundary and char in "12")):
-                target = _OUTPUT.match(line, i)
+            if not quote and (char in "<>" or (boundary and char in "012")):
+                target = _REDIRECT.match(line, i)
                 if target:
+                    redirected = True
                     header.append(" ")
                     boundary = True
                     i = target.end()
@@ -262,9 +290,13 @@ def _strip_heredoc_bodies(command: str) -> str:
         if logical:
             if "<<" in logical:
                 pending.extend(_line_heredocs(logical))
+                if not redirected and len(pending) == 1 and _LITERAL_SCRIPT.fullmatch(logical):
+                    script = []
+                    continue
             output.append(logical)
             continued = logical.endswith((";", "&", "|", "(")) and header_end == logical[-1]
             output.append(" " if continued else " ; ")
+        redirected = False
     if pending or quote or header:
         raise InspectionUnavailable("shell_parse")
     return "".join(output)
@@ -272,7 +304,7 @@ def _strip_heredoc_bodies(command: str) -> str:
 
 def _tokenize(command: str) -> list[tuple[str, bool]]:
     try:
-        return _shell_tokens(_SKIPPED.sub("", _strip_heredoc_bodies(command), count=1), _SHELL_CONTROL)
+        return list(_active_tokens(_shell_tokens(_strip_heredoc_bodies(command), _SHELL_CONTROL)))
     except ValueError as exc:
         raise InspectionUnavailable("shell_parse") from exc
 

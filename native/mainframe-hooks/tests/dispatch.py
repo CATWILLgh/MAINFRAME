@@ -146,6 +146,13 @@ def shell_cases(layout):
                        delegated=True, expected="")
         layout.compare("truncated event stays silent", hook, b'{"hook_event_name":', expected="")
         layout.compare("invalid UTF-8 stays silent", hook, b"\xff", expected="")
+    for name, command, expected in (
+        ("stdin is not a guard option", "git reset --hard < -h", '"permissionDecision": "deny"'),
+        ("comment preserves direct output", "mainframe-secret get FIXTURE # note", '"permissionDecision": "deny"'),
+        ("skipped continuation", "false &&\n git reset --hard", ""),
+        ("quoted document", "cat <<'DOC' | wc -l\nrg -r value foo\nDOC", ""),
+    ):
+        layout.compare(name, BEFORE, layout.bash(command), delegated=True, expected=expected)
     if layout.product == "zcode":
         camel = {"hookEventName": "PreToolUse", "toolName": "Bash",
                  "toolInput": {"command": "mainframe-secret get synthetic"}}
@@ -301,9 +308,7 @@ def boundary_cases(layout):
     )
     # Python-only callbacks have their own input limits above the shell limit.
     large = pack(layout.event("Edit", {"content": "x" * 300_000}, "PostToolUse"))
-    hooks = ["mainframe-post-edit"]
-    if layout.product == "codex":
-        hooks.append("mainframe-code-quality")
+    hooks = ["mainframe-post-edit", "mainframe-code-quality", "mainframe-commit-checkpoint", FALLOW, TODO]
     for hook in hooks:
         assert layout.invoke(layout.native(hook, layout.states / "echo"), large) == large, (
             layout.product, hook, "oversized shell limit applied to an edit",

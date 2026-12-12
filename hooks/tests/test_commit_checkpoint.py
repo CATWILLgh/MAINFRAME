@@ -118,6 +118,63 @@ class CheckpointTests(unittest.TestCase):
         (other / 'work.txt').write_text('dirty\n')
         self.assertIsNotNone(HOOK.observe('session', str(other), 'large', HOOK.LINE_THRESHOLD, state_root=self.state))
 
+    def test_dirty_crossing_survives_later_clean_path_without_blocking_its_status(self):
+        from threading import Event
+        dirty, clean, release = Event(), Event(), Event()
+        def changes(root, paths=()):
+            if paths == ["work.txt"]:
+                dirty.set()
+                clean.wait(3)
+                return True
+            if paths:
+                clean.set()
+                release.wait(3)
+                return False
+            return True
+
+        def edit(path, lines):
+            return HOOK.observe("scope", str(self.repo), path, lines, state_root=self.state, paths=[self.repo / path])
+        with patch.object(HOOK, "_has_changes", side_effect=changes), ThreadPoolExecutor(2) as pool:
+            first = pool.submit(edit, "work.txt", HOOK.LINE_THRESHOLD)
+            try:
+                self.assertTrue(dirty.wait(2))
+                last = pool.submit(edit, "clean.txt", 1)
+                self.assertTrue(clean.wait(2))
+                self.assertEqual(first.result(2), HOOK.MESSAGE)
+            finally:
+                release.set()
+            self.assertIsNone(last.result(2))
+
+    def test_old_dirty_status_cannot_claim_new_work_after_clean_reset(self):
+        from threading import Event
+        first, later, release, finish = (Event() for _ in range(4))
+        def changes(root, paths=()):
+            if paths == ["first"]:
+                first.set()
+                release.wait(4)
+                return True
+            if paths == ["later"]:
+                later.set()
+                finish.wait(4)
+                return True
+            return False
+
+        def edit(path, lines):
+            return HOOK.observe("scope", str(self.repo), path, lines, state_root=self.state, paths=[self.repo / path])
+        with patch.object(HOOK, "_has_changes", side_effect=changes), ThreadPoolExecutor(2) as pool:
+            try:
+                stale = pool.submit(edit, "first", 2000)
+                self.assertTrue(first.wait(2))
+                self.assertIsNone(edit("clean", 1))
+                current = pool.submit(edit, "later", 2500)
+                self.assertTrue(later.wait(2))
+                release.set()
+                self.assertIsNone(stale.result(2))
+            finally:
+                release.set()
+                finish.set()
+            self.assertEqual(current.result(2), HOOK.MESSAGE)
+
     def test_git_status_never_holds_writer_and_stale_result_cannot_reset_another_head(self):
         database = self.state / 'commit-checkpoint.sqlite3'
         def changes(root):

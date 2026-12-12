@@ -37,6 +37,18 @@ class SecretAccessTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNone(DETECTOR.decision_reason(command))
 
+    def test_comments_and_stderr_do_not_change_stdout_or_expose_literal_set(self):
+        for command in ("mainframe-secret get KEY # explanation", "mainframe-secret get KEY 2>/dev/null",
+                        "mainframe-secret get KEY 2>&1", "mainframe-secret get KEY </dev/null",
+                        "mainframe-secret set KEY value # don't echo"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(DETECTOR.decision_reason(command))
+        for command in ("mainframe-secret get KEY 2>/dev/null | pbcopy", "mainframe-secret get KEY>out",
+                        "mainframe-secret get KEY >out 2>&1", "mainframe-secret get KEY '# literal'",
+                        "mainframe-secret set KEY --prompt # don't echo"):
+            with self.subTest(command=command):
+                self.assertIsNone(DETECTOR.decision_reason(command))
+
     def test_blocks_value_bearing_set_and_allows_protected_modes(self) -> None:
         for command in (
             "mainframe-secret set API_TOKEN literal-value",

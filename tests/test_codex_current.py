@@ -846,6 +846,59 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
             self.assertIsNone(self.invoke("mainframe-fallow-quality", self.payload(text)))
         self.assertEqual(target.read_text(), "other\n")
 
+    def test_fallow_discards_same_bytes_on_a_replaced_inode(self):
+        target = self.workspace / "file.ts"
+        target.write_text("after\n")
+        text = "*** Begin Patch\n*** Update File: file.ts\n@@\n-before\n+after\n*** End Patch\n"
+        def analyze(*args, **kwargs):
+            replacement = target.with_suffix(".new")
+            replacement.write_text("after\n")
+            replacement.replace(target)
+            return SimpleNamespace(advisory="stale finding", unavailable=None)
+        with patch.object(codex_hook, "_load_detector", return_value=SimpleNamespace(analyze=analyze)):
+            self.assertIsNone(self.invoke("mainframe-fallow-quality", self.payload(text)))
+        self.assertEqual(target.read_text(), "after\n")
+
+    def test_two_add_operations_on_the_same_absent_path_cannot_claim_creation(self):
+        target = self.workspace / "shared.ts"
+        analyze = unittest.mock.Mock(return_value=SimpleNamespace(advisory="structure", unavailable=None))
+        quality = "mainframe-code-quality"
+        fallow = "mainframe-fallow-quality"
+        detectors = self.support / "detectors"
+        detectors.mkdir()
+        shutil.copyfile(ROOT / "hooks/mainframe-code-quality.py", detectors / (quality + ".py"))
+        original = codex_hook._load_detector
+        def load(name):
+            return SimpleNamespace(analyze=analyze) if name == fallow else original(name)
+        with patch.object(codex_hook, "_load_detector", side_effect=load):
+            for actor in ("a", "b"):
+                content = "// TODO: finish behavior\n" + ("const b = 1;\n" if actor == "b" else "")
+                text = "*** Begin Patch\n*** Add File: shared.ts\n" + "".join("+" + line for line in content.splitlines(True)) + "*** End Patch\n"
+                event = dict(self.payload(text), agent_id=actor)
+                for hook in (quality, fallow):
+                    self.invoke(hook, dict(event, hook_event_name="PreToolUse"))
+            target.write_text("// TODO: finish behavior\n")
+            target.write_text(content)
+            self.invoke(fallow, event)
+            self.invoke(quality, event)
+            self.assertIsNone(self.invoke(quality, dict(event, hook_event_name="SubagentStop")))
+            analyze.assert_not_called()
+
+    def test_consumed_add_claim_does_not_prevent_later_recreation(self):
+        target = self.workspace / "shared.ts"
+        analyze = unittest.mock.Mock(return_value=SimpleNamespace(advisory="structure", unavailable=None))
+        text = "*** Begin Patch\n*** Add File: shared.ts\n+export const x = 1;\n*** End Patch\n"
+        with patch.object(codex_hook, "_load_detector", return_value=SimpleNamespace(analyze=analyze)):
+            for operation in ("create", "recreate"):
+                event = self.payload(text, operation)
+                self.invoke("mainframe-fallow-quality", dict(event, hook_event_name="PreToolUse"))
+                target.write_text("export const x = 1;\n")
+                result = self.invoke("mainframe-fallow-quality", event)
+                self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "structure")
+                self.assertIsNone(self.invoke("mainframe-fallow-quality", event))
+                target.unlink()
+        self.assertEqual(analyze.call_count, 2)
+
     def test_exact_post_patch_diff_excludes_unrelated_changes_and_retains_no_source(self):
         target = self.workspace / "file.ts"
         target.write_text("unrelated user line\nconst newValue = 2;\nanchor\n")

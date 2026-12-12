@@ -137,6 +137,10 @@ exceptions, preserves individual disable markers, deduplicates advice, and
 aggregates output with denial taking precedence. Recheck guards on replay.
 Concurrent post-edit copies yield to one live handler per session and
 operation. Conflicting native response aliases cannot establish authorship.
+For a missing file created by `Edit`, require empty requested and reported
+originals and matching replacement and current content. Apply the same 4 MiB
+input bound to grouped and individual edit callbacks, including pre-edit
+capture. Bash keeps its 256 KiB limit.
 SessionStart root capture and the Write/Edit/Stop quality lifecycle remain
 separate registrations because they consume different events and state.
 

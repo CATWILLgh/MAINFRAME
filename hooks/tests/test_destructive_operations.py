@@ -288,6 +288,21 @@ class DestructiveOperationsTests(unittest.TestCase):
                         "cat <<DOC\n$(git reset --hard)\nDOC", "git reset --hard > log"):
             self.assertTrue(self.decide(command))
 
+    def test_literal_input_and_multiline_control_flow(self):
+        action = "git reset --hard"
+        for command in ("git branch --list < '-D'", "rm -r .cache </", "rm --help -rf /",
+                        "false &&\n    " + action, "true ||\n" + action, "pwd; false && " + action,
+                        "printf '%s' '(intro)'\ncat <<'DOC' | wc -l\n" + action + "\nDOC",
+                        "pwd\ncat <<'DOC'\n" + action + "\nDOC",
+                        "cat <<'A'\nexample\nA\ncat <<'B'\n" + action + "\nB"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command))
+        for command in ("git reset --hard < -h", "rm -rf / -- --help", "</dev/null " + action,
+                        "true &&\n" + action, "false ||\n" + action, "echo 'false &&'; " + action,
+                        "cat <<'DOC' | sh\n" + action + "\nDOC", "pwd\ncat <<'DOC'\nok\nDOC\n" + action):
+            with self.subTest(command=command):
+                self.assertTrue(self.decide(command))
+
     def test_only_plain_literal_cat_heredoc_is_inert(self) -> None:
         example = "cat <<'DOC'\ngit reset --hard\nDOC"
         self.assertIsNone(self.decide(example))

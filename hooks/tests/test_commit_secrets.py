@@ -140,6 +140,20 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
             with self.subTest(command=command):
                 self.assertIsNotNone(self.check(command).block_reason)
 
+    def test_commit_at_a_shell_boundary_still_inspects_the_index(self):
+        (self.root / "fixture").write_text(_token())
+        self.git("add", "fixture")
+        for command in ("git commit>log", "git commit; pwd", "git commit&&echo done",
+                        "bash -lc 'git commit'", "</dev/null git commit -m ok",
+                        "git commit -m ok < '-h'", "cat <<'SCRIPT' | sh\ngit commit -m ok\nSCRIPT"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.check(command).block_reason)
+        for command in ("sh <<'EOF' </dev/null\ngit commit -m ignored\nEOF",
+                        "cat <<'EOF' | sh </dev/null\ngit commit -m ignored\nEOF",
+                        "echo ready; false && git commit -m ignored",
+                        "cat <<'EXAMPLE' | wc -l\ngit commit -m ignored\nEXAMPLE"):
+            self.assertEqual(self.check(command), DETECTOR.CheckResult())
+
     def test_help_and_unrelated_oversized_input_need_no_commit_inspection(self):
         (self.root / "fixture").write_text(_token())
         self.git("add", "fixture")

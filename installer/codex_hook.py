@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 import difflib
 import fcntl
 import hashlib
@@ -97,12 +97,8 @@ def _event_database(state: Path, *, create: bool) -> Path | None:
     return database
 
 
-def claim_event(data: dict, state: Path, kind: str = "advisory", *, ttl: int = EVENT_TTL) -> bool:
-    """Record one kind for one native tool event and report its first delivery."""
-    key = _event_key(data, kind)
-    database = _event_database(state, create=True) if key else None
-    if database is None:
-        return False
+@contextmanager
+def _event_writer(database):
     with closing(sqlite3.connect(database, timeout=0.75)) as connection, connection:
         _begin_write(connection)
         connection.execute(
@@ -110,6 +106,16 @@ def claim_event(data: dict, state: Path, kind: str = "advisory", *, ttl: int = E
         )
         now = time.time()
         connection.execute("DELETE FROM events WHERE expires <= ?", (now,))
+        yield connection, now
+
+
+def claim_event(data: dict, state: Path, kind: str = "advisory", *, ttl: int = EVENT_TTL) -> bool:
+    """Record one kind for one native tool event and report its first delivery."""
+    key = _event_key(data, kind)
+    database = _event_database(state, create=True) if key else None
+    if database is None:
+        return False
+    with _event_writer(database) as (connection, now):
         if connection.execute(
             "SELECT 1 FROM events WHERE id = ?", (key,)
         ).fetchone():
@@ -118,17 +124,6 @@ def claim_event(data: dict, state: Path, kind: str = "advisory", *, ttl: int = E
             return False
         connection.execute("INSERT INTO events VALUES (?, ?)", (key, now + ttl))
     return True
-
-
-def _has_event(data: dict, state: Path, kind: str) -> bool:
-    key = _event_key(data, kind)
-    database = _event_database(state, create=False) if key else None
-    if database is None:
-        return False
-    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as connection:
-        return connection.execute(
-            "SELECT 1 FROM events WHERE id = ? AND expires > ?", (key, time.time())
-        ).fetchone() is not None
 
 
 def _read_payload(stream: BinaryIO, limit: int = MAX_INPUT_BYTES) -> dict | None:
@@ -320,14 +315,23 @@ def _reverse_update(after: list[str], body: list[str], *, matches_before=None) -
     for index, (context, hunk) in enumerate(hunks):
         old = [line[1:] for line in hunk if line[0] != "+"]
         new = [line[1:] for line in hunk if line[0] != "-"]
-        if not new:
-            raise ValueError("unanchored deletion")
         anchor = "\n" + "\n".join(new) + "\n"
         # Match the forward edit's search position as well as the reverse hash.
         cursor = previous_end
         if context:
             cursor = after.index(context, cursor) + 1
         at_end = not old or (end_of_file and index == len(hunks) - 1)
+        if not new:
+            if not old or len(hunks) != 1 or not matches_before:
+                raise ValueError("unanchored deletion")
+            # No surviving anchor. Test only a bounded set against the captured digest.
+            limit = min(512, 8_000_000 // (len(postimage) + sum(map(len, old)) + len(old)))
+            positions = (len(after),) if at_end else range(cursor, min(len(after) + 1, cursor + limit))
+            for start in positions:
+                candidate = after[:start] + old + after[start:]
+                if matches_before(candidate):
+                    return candidate
+            raise ValueError("unverified deletion")
         if at_end:
             start = len(after) - len(new)
             if start < cursor or after[start:] != new:
@@ -370,36 +374,71 @@ def _fallow_path(raw: str, root: Path, cwd: Path) -> Path:
     return path
 
 
-def _fallow_add_key(workspace: str, patch: str) -> str:
-    return "mainframe-fallow-quality:add:" + hashlib.sha256((workspace + "\0" + patch).encode()).hexdigest()
+def _addition_claims(data, state, workspace, patch, *, capture=False):
+    """Both pre hooks share one expiring claim per absent path. A rival voids it for both."""
+    if "\n*** Add File:" not in patch:
+        return set()
+    try:
+        owner = _event_key(data, "add:" + hashlib.sha256(patch.encode()).hexdigest())
+        root, cwd = Path(workspace), Path(data["cwd"]).resolve(strict=True)
+        additions = [raw for action, raw, _ in _patch_blocks(patch) if action == "Add"]
+        if not owner or not 0 < len(additions) <= FALLOW_MAX_PATHS:
+            return set()
+        keys = {}
+        for raw in additions:
+            path = _fallow_path(raw, root, cwd)
+            if capture:
+                try:
+                    path.lstat()
+                    continue  # Add can overwrite an existing file.
+                except FileNotFoundError:
+                    pass
+            keys[path] = "add:" + hashlib.sha256(os.fsencode(path)).hexdigest() + ":"
+        database = _event_database(state, create=capture) if keys else None
+        if not database:
+            return set()
+        verified = set()
+        with _event_writer(database) as (con, now):
+            remaining = MAX_EVENTS - con.execute("SELECT count(*) FROM events").fetchone()[0]
+            for path, prefix in keys.items():
+                active, disputed = prefix + owner, prefix + "-" + owner
+                receipt = "done:" + active
+                if con.execute("SELECT 1 FROM events WHERE id=?", (receipt,)).fetchone():
+                    verified.add(path)
+                    continue
+                if not capture:
+                    # Release the path on the first post. Both detectors can read the proof.
+                    if con.execute("UPDATE events SET id=? WHERE id=?", (receipt, active)).rowcount:
+                        verified.add(path)
+                    else:
+                        con.execute("DELETE FROM events WHERE id=?", (disputed,))
+                    continue
+                if con.execute("SELECT 1 FROM events WHERE id IN (?,?)", (active, disputed)).fetchone():
+                    continue
+                rival = con.execute("SELECT id FROM events WHERE id GLOB ? LIMIT 1", (prefix + "*",)).fetchone()
+                if rival and not rival[0].startswith(prefix + "-"):
+                    con.execute("UPDATE events SET id=? WHERE id=?",
+                                (prefix + "-" + rival[0][len(prefix):], rival[0]))
+                if remaining > 0:
+                    con.execute("INSERT INTO events VALUES (?,?)",
+                                (disputed if rival else active, now + FALLOW_PRE_TTL))
+                    remaining -= 1
+        return verified
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        pass
+    return set()
 
 
-def _capture_fallow_additions(data: dict, state: Path, workspace: str, patch: str) -> None:
-    root, cwd = Path(workspace), Path(data["cwd"]).resolve(strict=True)
-    additions = [raw for operation, raw, _ in _patch_blocks(patch)
-                 if operation == "Add" and Path(raw).suffix.lower() in FALLOW_SUFFIXES]
-    if not 0 < len(additions) <= FALLOW_MAX_PATHS:
-        return
-    for raw in additions:
-        path = _fallow_path(raw, root, cwd)
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            continue
-        # Native Add also overwrites existing files. We cannot recover that preimage.
-        return
-    claim_event(data, state, _fallow_add_key(workspace, patch), ttl=FALLOW_PRE_TTL)
-
-
-def _fallow_postimage(path: Path, limit: int) -> bytes:
+def _fallow_postimage(path: Path, limit: int):
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(descriptor, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
             raise ValueError("nonregular addressed postimage")
-        return stream.read(limit + 1)
+        return stream.read(limit + 1), (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: bool):
+def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: set[Path]):
     root, cwd = Path(workspace), Path(data["cwd"]).resolve(strict=True)
     diffs, affected, created, images = [], [], [], {}
     total = 0
@@ -411,14 +450,14 @@ def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: 
         path = _fallow_path(raw, root, cwd)
         if operation == "Delete" or not path.is_file():
             raise ValueError("missing addressed postimage")
-        raw_after = _fallow_postimage(path, FALLOW_MAX_BYTES - total)
-        images[path] = raw_after
+        images[path] = _fallow_postimage(path, FALLOW_MAX_BYTES - total)
+        raw_after = images[path][0]
         total += len(raw_after)
         if total > FALLOW_MAX_BYTES or len(affected) >= FALLOW_MAX_PATHS or str(path) in affected:
             raise ValueError("oversized or repeated edit scope")
         after = raw_after.decode("utf-8").splitlines()
         if operation == "Add":
-            if not additions_verified or any(not line.startswith("+") for line in body) or after != [line[1:] for line in body]:
+            if path not in additions_verified or any(not line.startswith("+") for line in body) or after != [line[1:] for line in body]:
                 raise ValueError("unverified creation or changed postimage")
             before = []
             created.append(str(path))
@@ -452,17 +491,14 @@ def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
     if not workspace:
         return None
     if event == "PreToolUse":
-        try:
-            _capture_fallow_additions(data, state, workspace, patch)
-        except (OSError, ValueError, RuntimeError, sqlite3.Error):
-            pass
+        _addition_claims(data, state, workspace, patch, capture=True)
         return None
     detector = _load_detector("mainframe-fallow-quality")
     if detector is None:
         return None
     unavailable = None
     try:
-        additions_verified = has_add and _has_event(data, state, _fallow_add_key(workspace, patch))
+        additions_verified = _addition_claims(data, state, workspace, patch)
         affected, created, diff, images = _fallow_diff(data, workspace, patch, additions_verified=additions_verified)
         if not affected or not diff:
             return None
@@ -472,7 +508,7 @@ def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
         # The analyzer reads live files. Discard stale findings before claiming delivery.
         if result.advisory:
             for path, image in images.items():
-                if path.resolve() != path or _fallow_postimage(path, len(image)) != image:
+                if path.resolve() != path or _fallow_postimage(path, len(image[0])) != image:
                     return None
         message = result.advisory or result.unavailable
         unavailable = "scanner" if result.unavailable else None
@@ -486,7 +522,7 @@ def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
     return None
 
 
-def _edit_verifier(data: dict):
+def _edit_verifier(data: dict, additions=()):
     """Match the actual update against its own preimage, even on a shared path."""
     edits = {}
     try:
@@ -507,7 +543,7 @@ def _edit_verifier(data: dict):
             return False
         after = source.text.splitlines()
         if action == "Add":
-            return (revision == "missing" and all(line.startswith("+") for line in body)
+            return (path in additions and revision == "missing" and all(line.startswith("+") for line in body)
                     and after == [line[1:] for line in body])
         # Context-free patches can omit the initial @@.
         if body and body[0].startswith((" ", "+", "-")):
@@ -550,6 +586,7 @@ def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
         paths = _patch_paths(_edit_patch(data, patch))
         if not paths:
             return None
+        _addition_claims(data, state, workspace, patch, capture=True)
         result = detector.capture_before(
             scope, workspace, operation, paths,
             state_namespace=ADAPTER_NAMESPACE, state_root=state,
@@ -564,12 +601,13 @@ def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
         operation = _identity(data, "tool_use_id")
         if operation is None:
             return None
+        additions = _addition_claims(data, state, workspace, _patch(data) or "")
         result = detector.record_after(
             scope,
             workspace,
             operation,
             succeeded=_tool_succeeded(data),
-            **({"verify_edit": _edit_verifier(data)} if "verify_edit" in
+            **({"verify_edit": _edit_verifier(data, additions)} if "verify_edit" in
                (getattr(detector.record_after, "__kwdefaults__", None) or {}) else {}),
             state_namespace=ADAPTER_NAMESPACE,
             state_root=state,
@@ -859,7 +897,7 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
 def dispatch(name: str, state: Path, stream: BinaryIO, *, tool_cwd_override: bool = False) -> dict | None:
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
-    edit = name in {POST_EDIT_TRANSPORT, "mainframe-code-quality", "mainframe-fallow-quality", "mainframe-todo-limits"}
+    edit = name in {POST_EDIT_TRANSPORT, *POST_EDIT_HOOKS, "mainframe-todo-limits"}
     data = _read_payload(stream, MAX_EDIT_INPUT_BYTES if edit else MAX_INPUT_BYTES)
     if data is None:
         return None

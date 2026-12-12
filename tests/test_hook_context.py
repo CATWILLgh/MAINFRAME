@@ -56,6 +56,56 @@ class HookContextTests(unittest.TestCase):
                     self.assertEqual(result.split(), list(adapter.POST_EDIT_HOOKS))
                     self.assertFalse(list(root.glob("*.lock")))
 
+    def test_codex_verified_deletion_preserves_earlier_finding_only_for_its_revision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            path = root / "file.go"
+            path.write_text("package p\nvar remove = 2\nvar keep = 3\n")
+            name = "mainframe-code-quality"
+            def invoke(stage, op, body):
+                command = f"*** Begin Patch\n*** Update File: file.go\n@@\n{body}\n*** End Patch\n"
+                event = dict(tool_name="apply_patch", tool_input={"command": command}, cwd=str(root),
+                             session_id="scope", tool_use_id=op, hook_event_name=stage)
+                return codex_hook.dispatch(name, root / "state", io.BytesIO(json.dumps(event).encode()))
+            with patch.object(codex_hook, "_load_detector", return_value=detector(name)):
+                for op, body, after in (
+                    ("add", " package p\n+// TODO: finish behavior", "var remove = 2\nvar keep = 3\n"),
+                    ("remove", "-var remove = 2", "var keep = 3\n"),
+                    ("raced", "-var keep = 3", "var other = 4\n"),
+                ):
+                    invoke("PreToolUse", op, body)
+                    path.write_text("package p\n// TODO: finish behavior\n" + after)
+                    invoke("PostToolUse", op, body)
+                    result = invoke("Stop", op, body)
+                    self.assertEqual((result or {}).get("decision"), None if op == "raced" else "block", op)
+
+    def test_zcode_empty_edit_creation_and_large_write_keep_pre_and_post_paired(self):
+        name = "mainframe-code-quality"
+        for tool in ("Edit", "Write"):
+            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                path = root / "sample.go"
+                content = "package p\n// TODO: finish behavior\n"
+                inputs = dict(file_path=str(path))
+                if tool == "Edit":
+                    inputs.update(old_string="", new_string=content)
+                    response = dict(filePath=str(path), originalFile="", oldString="", newString=content, replaceAll=False)
+                else:
+                    content += "// " + "x" * zcode_hook.MAX_INPUT_BYTES + "\n"
+                    inputs.update(content=content)
+                    response = dict(filePath=str(path), originalFile=None, content=content, type="create")
+                def invoke(stage):
+                    event = dict(hook_event_name=stage, session_id="a", tool_use_id="op", tool_name=tool,
+                                 cwd=str(root), tool_input=inputs)
+                    if stage == "PostToolUse":
+                        event.update(tool_response=response)
+                    return zcode_hook.dispatch(name, root / "state", io.BytesIO(json.dumps(event).encode()))
+                with patch.object(zcode_hook, "_load_detector", return_value=detector(name)):
+                    invoke("PreToolUse")
+                    path.write_text(content)
+                    self.assertIn("TODO", str(invoke("PostToolUse")))
+                    self.assertEqual(invoke("Stop")["decision"], "block")
+
     def test_codex_add_over_existing_file_cannot_prove_introduction(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()

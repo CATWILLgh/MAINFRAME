@@ -88,6 +88,21 @@ class RgShortReplaceTests(unittest.TestCase):
                         "cat <<DOC\n$(rg -r value foo)\nDOC", "rg -r value foo > log"):
             self.assertTrue(DETECTOR.advisory_message(command))
 
+    def test_literal_input_and_multiline_control_flow(self):
+        action = "rg -r value foo"
+        for command in ("rg pattern < '-r'", "rg -hr value foo",
+                        "false &&\n    " + action, "true ||\n" + action, "pwd; false && " + action,
+                        "printf '%s' '(intro)'\ncat <<'DOC' | wc -l\n" + action + "\nDOC",
+                        "pwd\ncat <<'DOC'\n" + action + "\nDOC",
+                        "cat <<'A'\nexample\nA\ncat <<'B'\n" + action + "\nB"):
+            with self.subTest(command=command):
+                self.assertIsNone(DETECTOR.advisory_message(command))
+        for command in ("rg -r value foo < -h", "rg -rhelp foo", "</dev/null " + action,
+                        "true &&\n" + action, "false ||\n" + action, "echo 'false &&'; " + action,
+                        "cat <<'DOC' | sh\n" + action + "\nDOC", "pwd\ncat <<'DOC'\nok\nDOC\n" + action):
+            with self.subTest(command=command):
+                self.assertTrue(DETECTOR.advisory_message(command))
+
     def test_only_plain_literal_cat_heredoc_is_inert(self) -> None:
         example = 'cat << "DOC"\nrg -r value foo\nDOC\n'
         self.assertIsNone(DETECTOR.advisory_message(example))

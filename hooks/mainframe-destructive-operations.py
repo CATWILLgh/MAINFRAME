@@ -39,30 +39,25 @@ import re
 import shlex
 
 
-# Ignore one skipped simple command. Quoted separators stay inside its arguments.
-_SKIPPED = re.compile(
-    r"""\A\s*(?:false\s*&&|true\s*\|\||exit(?:\s+[0-9]+)?\s*;)"""
-    r"""(?:[^;&|()\n'"\\`]|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)*(?:;|\Z)"""
-)
-# A literal output path is never a command argument. Leave expansions intact.
+# Literal redirects are not command arguments. Keep heredocs and expansions visible.
 _OUTPUT_PATH = r"""(?:[A-Za-z0-9_./-]+|'[^'\n]+'|"[A-Za-z0-9_./ -]+")"""
-_OUTPUT = re.compile(r"(?:2>&1|[12]?>>?[ \t]*" + _OUTPUT_PATH + r")(?=[ \t\n;&|<>]|$)")
+_REDIRECT = re.compile(r"(?:2>&1|(?:[12]?>>?|0?(?<!<)<(?!<))[ \t]*" + _OUTPUT_PATH + r")(?=[ \t\n;&|<>]|$)")
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
 _SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|(&&|\|\||\|&|[;&|()])""")
-# Only a leading cat with no downstream consumer. Unquoted bodies may expand.
+# Only plain cat data, optionally counted by wc. Unquoted bodies may expand.
 _CAT_OUTPUT = r"(?:>>?[ \t]*" + _OUTPUT_PATH + r"[ \t]*)?"
 _LITERAL_CAT = re.compile(
-    r"\A[ \t]*(?:set[ \t]+-[eux]+(?:o[ \t]+pipefail)?[ \t]*\n[ \t]*)?cat[ \t]*" + _CAT_OUTPUT
+    r"[ \t]*cat[ \t]*" + _CAT_OUTPUT
     + r"""<<(?P<tabs>-)?[ \t]*(?P<quote>['"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=quote)[ \t]*"""
-    + _CAT_OUTPUT + r"\n(?P<body>.*?)^(?(tabs)\t*)(?P=tag)(?:\n|\Z)",
+    + _CAT_OUTPUT + r"(?:\|[ \t]*wc(?:[ \t]+-[lwc]+)?[ \t]*)?\n(?P<body>.*?)^(?(tabs)\t*)(?P=tag)(?:\n|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 SHELL_COMMANDS = {"sh", "bash", "zsh", "dash", "ksh"}
 SIMPLE_WRAPPERS = {"command", "builtin", "exec", "nohup", "time"}
 RUNTIME_WRAPPERS = {"sudo", "doas", "env", "timeout", "nice", "stdbuf"}
 DIRECTORY_BUILTINS = {"cd", "pushd", "popd"}
-RM_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[^\s;&|()]*/)?rm(?=\s|$)")
-GIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[^\s;&|()]*/)?git(?=\s|$)")
+RM_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])rm(?=[\s<>]|$)")
+GIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])git(?=[\s<>]|$)")
 GIT_GLOBAL_OPTIONS_WITH_VALUE = {
     "-C",
     "-c",
@@ -92,7 +87,28 @@ MANUAL_GIT_SUFFIX = (
 )
 
 
-def _shell_lines(command: str) -> str:
+def _active_tokens(tokens):
+    """Drop a simple skipped branch. Newlines after && or || continue the list."""
+    part = []
+    for index in range(len(tokens) + 1):
+        if index < len(tokens) and tokens[index] != (";", True):
+            part.append(tokens[index])
+            continue
+        if not part or part[-1] in (("&&", True), ("||", True)):
+            continue
+        if index == len(part) and part[0] == ("exit", False) and (
+            len(part) == 1 or len(part) == 2 and part[1][0].isdigit()
+        ):
+            return
+        skipped = part[:2] in ([("false", False), ("&&", True)], [("true", False), ("||", True)])
+        if not skipped or any(control for _, control in part[2:]):
+            yield from part
+            if index < len(tokens):
+                yield tokens[index]
+        part.clear()
+
+
+def _shell_lines(command: str, *, top_level: bool) -> str:
     """Preserve quoted text and continuations. Only a new word can start a comment."""
     result: list[str] = []
     quote: str | None = None
@@ -100,6 +116,13 @@ def _shell_lines(command: str) -> str:
     index = 0
     while index < len(command):
         character = command[index]
+        if top_level and boundary and (index == 0 or command[index - 1] in ";\n"):
+            doc = _LITERAL_CAT.match(command, index)
+            if doc and (doc["quote"] or not re.search(r"[$`\\]", doc["body"])):
+                index = doc.end()
+                continue
+        if quote is None and (character in "(`" or command.startswith("<<", index)):
+            top_level = False
         if character == "#" and boundary:
             index = command.find("\n", index)
             if index < 0:
@@ -117,8 +140,8 @@ def _shell_lines(command: str) -> str:
                 quote = character
             elif quote == character:
                 quote = None
-        if quote is None and (character == ">" or (boundary and character in "12")):
-            target = _OUTPUT.match(command, index)
+        if quote is None and (character in "<>" or (boundary and character in "012")):
+            target = _REDIRECT.match(command, index)
             if target:
                 index = target.end()
                 result.append(" ")
@@ -152,12 +175,7 @@ def _words(segment: str) -> list[str]:
 def tokenize(command: str, *, depth: int = 0) -> list[tuple[str, bool]] | None:
     """Tokenize shell operators while preserving operators inside quotes."""
     try:
-        if depth == 0:
-            doc = _LITERAL_CAT.match(command)
-            if doc and (doc["quote"] or not re.search(r"[$`\\]", doc["body"])):
-                command = command[doc.end():]
-        text = _shell_lines(command)
-        text = _SKIPPED.sub("", text, count=1)
+        text = _shell_lines(command, top_level=depth == 0)
         tokens: list[tuple[str, bool]] = []
         start = 0
         for match in _SHELL_CONTROL.finditer(text):
@@ -166,7 +184,7 @@ def tokenize(command: str, *, depth: int = 0) -> list[tuple[str, bool]] | None:
                 tokens.append((match.group(1), True))
                 start = match.end()
         tokens.extend((word, False) for word in _words(text[start:]))
-        return tokens
+        return list(_active_tokens(tokens))
     except ValueError:
         return None
 
@@ -215,15 +233,16 @@ def _direct_command_index(tokens: list[str]) -> int | None:
 def _recursive_rm_at(tokens: list[str], index: int) -> bool:
     if index >= len(tokens) or _basename(tokens[index]) != "rm":
         return False
+    recursive = False
     for token in tokens[index + 1 :]:
         if token == "--":
+            break
+        if token in {"--help", "--version"}:
             return False
-        if token == "--recursive":
-            return True
-        if token.startswith("-") and not token.startswith("--"):
-            if "r" in token[1:] or "R" in token[1:]:
-                return True
-    return False
+        if token == "--recursive" or (token.startswith("-") and not token.startswith("--")
+                                      and ("r" in token or "R" in token)):
+            recursive = True
+    return recursive
 
 
 def _wrapped_command_index(tokens: list[str], index: int) -> int | None:

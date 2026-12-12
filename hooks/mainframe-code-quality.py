@@ -2438,10 +2438,9 @@ def _empty_state() -> dict[str, object]:
 
 def _ensure_private_directory(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        path.chmod(0o700)
-    except OSError:
-        pass
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PermissionError("quality state requires a private directory")
 
 
 @contextmanager
@@ -3068,6 +3067,15 @@ def capture_before(
         operation = _require_identity(operation_id, "operation_id")
         namespace = _require_identity(state_namespace, "state_namespace")
         workspace = _workspace(workspace_root)
+        path = _state_path(scope, workspace, namespace, state_root)
+        operation_key = _state_key(operation)
+        _ensure_private_directory(path.parent)
+        # Atomic replacement permits a read-only replay check before expensive scans.
+        if path.is_file():
+            previous, _ = _load(path)
+            _prune_pending(previous)
+            if operation_key in previous["pending"] or "operation:" + operation_key in previous["notices"]:
+                return QualityResult()
         selected, truncated = _normalize_paths(paths, workspace)
         deadline = time.monotonic() + SCAN_BUDGET_SECONDS
         snapshots: dict[str, object] = {}
@@ -3089,19 +3097,14 @@ def capture_before(
                 "revision": scan.revision,
             }
 
-        path = _state_path(scope, workspace, namespace, state_root)
         with _locked(path):
             state, recovered = _load(path)
             _prune_pending(state)
-            claimed = _claim_issues(state, issues)
             pending = state["pending"]
-            assert isinstance(pending, dict)
-            operation_key = _state_key(operation)
-            if "operation:" + operation_key not in state["notices"]:
-                pending.setdefault(operation_key, {
-                    "created": time.time(),
-                    "paths": snapshots,
-                })
+            if operation_key in pending or "operation:" + operation_key in state["notices"]:
+                return QualityResult()
+            claimed = _claim_issues(state, issues)
+            pending[operation_key] = {"created": time.time(), "paths": snapshots}
             _save(path, state)
         _cleanup_stale(path.parent)
         note = _join_notes(
@@ -3151,18 +3154,27 @@ def _bounded_locations(locations: list[str]) -> str:
     return body
 
 
+def _added_occurrences(rows, baseline):
+    if not baseline:
+        return rows
+    # Counts prove an increase, not which identical occurrence is new.
+    return [row._replace(line=None, label=row.label + " (new duplicate, check diff)") for row in rows[baseline:]]
+
+
+def _finding_location(path, row, workspace):
+    location = _display_path(path, workspace)
+    if row.line is not None:
+        location += f":{row.line}"
+    return f"{location} — {row.label}"
+
+
 def _advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
-    locations = [f"{_display_path(path, workspace)}:{row.line} — {row.label}" for path, row in rows]
+    locations = [_finding_location(path, row, workspace) for path, row in rows]
     return "Code quality — fix and verify new findings:\n" + _bounded_locations(locations)
 
 
 def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
-    locations = []
-    for path, row in rows:
-        location = _display_path(path, workspace)
-        if row.line is not None:
-            location += f":{row.line}"
-        locations.append(f"{location} — {row.label}")
+    locations = [_finding_location(path, row, workspace) for path, row in rows]
     body = _bounded_locations(locations)
     if any(row.channel != _SEMGREP_SECURITY_CHANNEL for _, row in rows):
         return (
@@ -3414,7 +3426,7 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
                     before_count = 0
                 if current_count <= before_count or records.get(fingerprint, {}).get("revision") == scan.revision:
                     continue
-                added_rows = rows_by_fingerprint[fingerprint][before_count:current_count]
+                added_rows = _added_occurrences(rows_by_fingerprint[fingerprint], before_count)
                 new_rows.extend((file_path, row) for row in added_rows)
                 if representative.blocking and before_blocking:
                     records[fingerprint] = {
@@ -3493,7 +3505,6 @@ def _current_unresolved(
             )
         records = active.get(raw_path, {})
         revalidation_channels = scan.revalidation_channels
-        counts = Counter(row.fingerprint for row in scan.rows)
         by_fingerprint: dict[str, list[Occurrence]] = {}
         for row in scan.rows:
             by_fingerprint.setdefault(row.fingerprint, []).append(row)
@@ -3516,7 +3527,7 @@ def _current_unresolved(
                 continue
             unresolved.extend(
                 (path, row)
-                for row in by_fingerprint.get(fingerprint, [])[baseline:counts.get(fingerprint, 0)]
+                for row in _added_occurrences(by_fingerprint.get(fingerprint, []), baseline)
             )
     return unresolved, issues
 
@@ -3536,7 +3547,7 @@ def _block(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
         (MAX_COMPLETION_CHARS - len(heading) - len(more)) // max(1, len(shown)) - 5,
     )
     body = "\n".join(
-        "  - " + _bounded_row(f"{_display_path(path, workspace)}:{row.line} — {row.label}", row_limit)
+        "  - " + _bounded_row(_finding_location(path, row, workspace), row_limit)
         for path, row in shown
     )
     return heading + body + more

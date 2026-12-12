@@ -130,7 +130,7 @@ def observe(scope: str, workspace: str, event_id: str, changed_lines: int = 0,
                 return None
             if connection.execute("SELECT count(*) FROM events").fetchone()[0] >= MAX_EVENTS:
                 return None
-            row = connection.execute("SELECT head, edits, lines, warned, expires FROM counters WHERE scope=?", (key,)).fetchone()
+            row = connection.execute("SELECT head, edits, lines, warned, expires, rowid FROM counters WHERE scope=?", (key,)).fetchone()
             if row is None and connection.execute("SELECT count(*) FROM counters").fetchone()[0] >= MAX_SCOPES:
                 return None
             expires = now + TTL_SECONDS
@@ -139,17 +139,20 @@ def observe(scope: str, workspace: str, event_id: str, changed_lines: int = 0,
                     return None  # An older Git observation cannot replace a newer HEAD.
                 expires = max(expires, row[4])
             edits, lines, warned = row[1:4] if row and row[0] == head_key else (0, 0, None)
+            # Reuse the row only within one accumulation. After a clean reset
+            # or HEAD change SQLite assigns the next rowid even for the same scope.
+            generation = row[5] if edits else None
             previous = edits, lines
             edits, lines = min(edits + 1, 1_000_000), min(lines + changed_lines, 1_000_000)
             due = (edits >= EDIT_THRESHOLD or lines >= LINE_THRESHOLD)
             due = due and (warned is None or now - warned >= COOLDOWN_SECONDS)
             connection.execute("INSERT INTO events VALUES (?, ?)", (event_key, now + TTL_SECONDS))
-            connection.execute("INSERT OR REPLACE INTO counters VALUES (?, ?, ?, ?, ?, ?)",
-                               (key, head_key, edits, lines, warned, expires))
+            generation = connection.execute(
+                "INSERT OR REPLACE INTO counters(rowid,scope,head,edits,lines,warned,expires) VALUES (?,?,?,?,?,?,?)",
+                (generation, key, head_key, edits, lines, warned, expires)).lastrowid
             if not due:
                 return None
-            # A slow status must not stall other agents. Claim only this unchanged
-            # crossing. A later edit owns its own check and a new HEAD resets it.
+            # Never keep the writer while Git inspects the worktree.
             connection.commit()
             retained = (0, 0)
             if paths is not None:
@@ -164,10 +167,18 @@ def observe(scope: str, workspace: str, event_id: str, changed_lines: int = 0,
             if changes is None or _git_identity(workspace) != identity:
                 return None
             _begin_write(connection)
-            updated = connection.execute(
-                "UPDATE counters SET edits=?, lines=?, warned=? "
-                "WHERE scope=? AND head=? AND edits=? AND lines=? AND warned IS ?",
-                (*retained, now if changes else warned, key, head_key, edits, lines, warned))
-            return MESSAGE if changes and updated.rowcount else None
+            if changes:
+                # A later clean path cannot steal this verified crossing. Preserve
+                # later work and refuse a different HEAD, reset or competing notice.
+                updated = connection.execute(
+                    "UPDATE counters SET edits=edits-?, lines=lines-?, warned=? "
+                    "WHERE rowid=? AND scope=? AND head=? AND edits>=? AND lines>=? AND warned IS ?",
+                    (edits, lines, now, generation, key, head_key, edits, lines, warned))
+                return MESSAGE if updated.rowcount else None
+            connection.execute(
+                "UPDATE counters SET edits=?, lines=? "
+                "WHERE rowid=? AND scope=? AND head=? AND edits=? AND lines=? AND warned IS ?",
+                (*retained, generation, key, head_key, edits, lines, warned))
+            return None
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError, UnicodeError):
         return None

@@ -170,10 +170,12 @@ reported `0.153.4` and retains its own mapping.
   callback. [Exec handler](https://github.com/openai/codex/blob/rust-v0.167.0-alpha.4.1/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs#L319-L394)
 - The native `apply_patch` route delivers the addressed patch before execution
   and on success. A rejected or failed patch lacks that post event, as does a
-  shell-intercepted patch. Native `Add File` can overwrite. Fallow's pre hook
-  records a short-lived hash only when the addressed TS/JS targets were absent.
-  Post advice verifies the exact postimage. For overwrites it reports unavailable
-  attribution. Remote edit delivery and path attribution remain unverified.
+  shell-intercepted patch. Native `Add File` can overwrite. Quality and Fallow
+  share a 15-minute claim on each absent path. Store only path and operation
+  hashes. Competing claims invalidate creation evidence. The first matching
+  post releases the path and preserves the result for the other detector.
+  This cannot detect an intervening writer outside these callbacks.
+  Remote edit delivery and path attribution remain unverified.
   [Patch handler](https://github.com/openai/codex/blob/rust-v0.167.0-alpha.4.1/codex-rs/core/src/tools/handlers/apply_patch.rs)
 - Role-start advice uses `SubagentStart`. Worker completion uses
   `SubagentStop` and a separate agent identity. An active quality retry emits
@@ -206,8 +208,10 @@ detector failures and emit one bounded context. Concurrent post-edit copies
 yield to one live handler per recipient and operation. Shell replays still
 check denials without gaining extra reminder space. For patch attribution,
 honor named context, the first matching block and end-of-file placement.
-Existing split layouts keep
-their group/handler cardinality and positions, preserving independent native
+For a single deletion without surviving context, quality checks a bounded
+set of possible originals against the pre-edit digest. Unproven locations
+stay unattributed. Existing split layouts keep their group/handler positions
+and counts, preserving independent native
 disable choices. Older mappings retain their supported detector set.
 These source changes require delivery and native trust review before a live
 activation claim. Preserve owned-group positions and unrelated callbacks when
@@ -816,10 +820,10 @@ corroborates child attribution. The exact local schema/probe is stronger evidenc
 for the current build than assuming nearby source is identical.
 
 The maintained reminder reads at most 256 KiB of the current native transcript
-in memory to find unambiguous explicit literal command/workdir hints. Code Mode
-nested call IDs are random and transient exec-begin events are not persisted;
-this is advisory context, not exact call attribution. Omitted workdir, dynamic
-arguments, conflicts and unknown formats do not authorize a cwd guess. No raw
+in memory to find explicit literal command/workdir hints. Prefer a matching
+native call or parent ID. For random nested IDs without a parent, require
+agreement among matching calls. An opaque outer call rules out this fallback.
+Omitted workdir, dynamic arguments and conflicts leave the cwd unknown. No raw
 source is retained. Installed readable skill paths are distinguished from native
 catalog exposure, which is budgeted. See the
 [canonical contract](../../../hooks/README.md#adapt-mainframe-skill-reminder).

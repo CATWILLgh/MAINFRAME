@@ -1481,8 +1481,10 @@ class CodeQualityTests(unittest.TestCase):
         file.write_text("package p\n" + marker * 2)
         self.after("a", "new")
         blocked = self.completion("a").block_reason or ""
-        self.assertIn("sample.go:3", blocked)
-        self.assertNotIn("sample.go:2", blocked)
+        self.assertIn("1 unfinished", blocked)
+        self.assertIn("sample.go — TODO", blocked)
+        self.assertIn("new duplicate", blocked)
+        self.assertNotIn("sample.go:", blocked)
 
     def test_removing_finding_clears_state_and_allows_completion(self) -> None:
         file = self.workspace / "module.py"
@@ -1514,6 +1516,44 @@ class CodeQualityTests(unittest.TestCase):
         file.write_text('test.skip("clearer title", () => {});\n', encoding="utf-8")
         self.assertEqual(self.after("scope", "rename"), QUALITY.QualityResult())
         self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+
+    def test_duplicate_before_old_marker_does_not_blame_its_last_occurrence(self):
+        file = self.workspace / "sample.go"
+        marker = "// TODO: implement real behavior\n"
+        file.write_text("package p\nvar old = 1\n" + marker)
+        self.capture("a", "insert", file)
+        file.write_text("package p\n" + marker + "var old = 1\n" + marker)
+        for message in (self.after("a", "insert").advisory, self.completion("a").block_reason):
+            self.assertIn("sample.go", message)
+            self.assertIn("TODO", message)
+            self.assertNotIn("sample.go:4", message)
+            self.assertNotIn(":None", message)
+
+    def test_state_never_repurposes_an_untrusted_directory(self):
+        file = self.workspace / "sample.go"
+        file.write_text("package p\n")
+        target = self.root / "shared"
+        target.mkdir()
+        target.chmod(0o755)
+        for state in (self.state, target):
+            if state == self.state:
+                state.symlink_to(target, target_is_directory=True)
+            result = QUALITY.capture_before("a", self.workspace, "first", [file], state_root=state)
+            self.assertIsNone(result.block_reason)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(list(target.iterdir()), [])
+
+    def test_replayed_pre_edit_skips_scans_and_cannot_claim_later_warnings(self):
+        file = self.workspace / "sample.go"
+        file.write_text("package p\n")
+        self.capture("a", "first", file)
+        with mock.patch.object(QUALITY, "_read_edit_scans", wraps=QUALITY._read_edit_scans) as scan:
+            self.capture("a", "first", file)
+            scan.assert_not_called()
+        self.after("a", "first")
+        with mock.patch.object(QUALITY, "_read_edit_scans", wraps=QUALITY._read_edit_scans) as scan:
+            self.capture("a", "first", file)
+            scan.assert_not_called()
 
     def test_duplicate_occurrences_clear_one_at_a_time(self) -> None:
         file = self.workspace / "module.py"

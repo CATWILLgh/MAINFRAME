@@ -44,9 +44,11 @@ def small_text(path, limit=65536):
 def literal_calls(source):
     """Read scalar literal exec argument objects, never evaluate JavaScript."""
     results = []
-    quoted = [m.span() for m in re.finditer(r'"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|`[^`]*`|//[^\n]*|/\*.*?\*/', source, re.S)]
-    starts = [m for m in re.finditer(r'\btools\.(?:exec_command|shell_command)\s*\(\s*', source)
-              if not any(start <= m.start() < end for start, end in quoted)]
+    quoted = r'"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|`[^`]*`|//[^\n]*|/\*.*?\*/'
+    code = re.sub(quoted, lambda m: " " * len(m[0]), source, flags=re.S)
+    if re.search(r"\btools\s*\[", code):
+        return []
+    starts = list(re.finditer(r'\btools\.(?:exec_command|shell_command)\s*\(\s*', code))
     if len(starts) > 32 or any(source[m.end():m.end()+1] != '{' for m in starts):
         return []
     for match in starts:
@@ -113,7 +115,8 @@ def workdir_hint(data, home):
     parent = data.get('parent_tool_use_id')
     if parent is not None and not valid_id(parent):
         return None
-    hints = []
+    hints, direct = [], []
+    opaque = False
     for line in lines[-128:]:
         try:
             row = json.loads(line)
@@ -130,22 +133,30 @@ def workdir_hint(data, home):
         if parent and body.get('call_id') != parent:
             continue
         args = body.get('arguments', body.get('input'))
-        if body.get('name') in ('exec', 'functions.exec'):
+        outer = body.get('name') in ('exec', 'functions.exec')
+        if outer:
             # Other outer calls may still be in flight. Never choose by recency.
             calls = literal_calls(args) if isinstance(args, str) else []
-            if not calls and (not isinstance(args, str) or re.search(r'exec_command|shell_command', args)):
+            if not calls:
+                opaque = True
+        elif body.get('call_id') == data.get('tool_use_id'):
+            try:
+                calls = [json.loads(args)]
+            except (TypeError, ValueError):
                 return None
-        elif isinstance(args, str) and body.get('call_id') == data.get('tool_use_id'):
-            try: calls = [json.loads(args)]
-            except ValueError: calls = []
         else:
             continue
         for call in calls:
             if not isinstance(call, dict) or call.get('cmd', call.get('command')) != command:
                 continue
             workdir = call.get('workdir')
-            hints.append(workdir if isinstance(workdir, str) and Path(workdir).is_absolute()
-                         and not any(k in call for k in ('environment', 'environment_id', 'host')) else None)
+            local = isinstance(workdir, str) and Path(workdir).is_absolute() and not any(
+                k in call for k in ('environment', 'environment_id', 'host'))
+            (hints if outer else direct).append(workdir if local else None)
+    if direct:
+        hints = direct
+    elif opaque:
+        return None
     return hints[0] if hints and hints[0] and all(x == hints[0] for x in hints) else None
 
 
