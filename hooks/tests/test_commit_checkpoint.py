@@ -40,6 +40,34 @@ class CheckpointTests(unittest.TestCase):
         self.assertIn('Conventional', self.observe('crossing'))
         self.assertIsNone(self.observe('crossing', HOOK.LINE_THRESHOLD))
 
+    def test_unrelated_dirty_path_does_not_trigger_ignored_edit(self):
+        (self.repo / ".gitignore").write_text("ignored.txt\n")
+        ignored = self.repo / "ignored.txt"
+        ignored.write_text("x\n" * 2500)
+        def edit(path):
+            return HOOK.observe("agent", str(self.repo), path.name, 2500, state_root=self.state, paths=[path])
+        self.assertIsNone(edit(ignored))
+        self.assertIsNone(HOOK.observe("agent", str(self.repo), "tiny", 1, state_root=self.state,
+                                       paths=[self.repo / "work.txt"]))
+        self.assertIn("Commit checkpoint", edit(self.repo / "work.txt"))
+
+    def test_clean_last_path_preserves_earlier_accumulation(self):
+        self.observe("owned", 1999)
+        self.assertIsNone(HOOK.observe("session", str(self.repo), "net-zero", 1, state_root=self.state,
+                                       paths=[self.repo / "missing.txt"]))
+        self.assertIsNotNone(self.observe("more", 1))
+
+    def test_slow_old_identity_cannot_replace_later_counter(self):
+        with patch.object(HOOK, "_git_identity", return_value=(str(self.repo), "new")), patch.object(
+                HOOK.time, "time", return_value=200):
+            self.observe("new", 1999)
+        with patch.object(HOOK, "_git_identity", return_value=(str(self.repo), "old")), patch.object(
+                HOOK.time, "time", return_value=100):
+            self.assertIsNone(self.observe("late", 1))
+        with patch.object(HOOK, "_git_identity", return_value=(str(self.repo), "new")), patch.object(
+                HOOK.time, "time", return_value=201):
+            self.assertIsNotNone(self.observe("after", 1))
+
     def test_large_single_edit_reminds_even_before_first_commit(self):
         self.assertIn('Commit checkpoint', self.observe('large', HOOK.LINE_THRESHOLD))
         self.assertIsNone(self.observe('next', HOOK.LINE_THRESHOLD))
@@ -89,6 +117,19 @@ class CheckpointTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(other), 'init', '-q'], check=True)
         (other / 'work.txt').write_text('dirty\n')
         self.assertIsNotNone(HOOK.observe('session', str(other), 'large', HOOK.LINE_THRESHOLD, state_root=self.state))
+
+    def test_git_status_never_holds_writer_and_stale_result_cannot_reset_another_head(self):
+        database = self.state / 'commit-checkpoint.sqlite3'
+        def changes(root):
+            with closing(sqlite3.connect(database, timeout=0)) as con, con:
+                con.execute('BEGIN IMMEDIATE')
+                con.execute("UPDATE counters SET head='new-head', edits=4")
+            return True
+
+        with patch.object(HOOK, '_has_changes', side_effect=changes):
+            self.assertIsNone(self.observe('large', HOOK.LINE_THRESHOLD))
+        with closing(sqlite3.connect(database)) as con:
+            self.assertEqual(con.execute('SELECT head, edits FROM counters').fetchall(), [('new-head', 4)])
 
     def test_concurrent_duplicate_delivery_counts_once(self):
         self.observe('initialize')

@@ -255,6 +255,24 @@ class DestructiveOperationsTests(unittest.TestCase):
                 self.assertIsNotNone(DETECTOR.context_free_decision_reason(command))
         self.assertIsNone(self.decide("echo 'true &&(git clean -f)'"))
 
+    def test_inert_segments_do_not_deny_real_work(self):
+        for command in ("cat <<'DOC' > fixture.txt\ngit reset --hard\nDOC",
+                        "cat >fixture.txt <<'DOC'\ngit reset --hard\nDOC",
+                        "false && git reset --hard", "true || git reset --hard", "exit 0; git reset --hard",
+                        "rm -rf '$HOME'", r"rm -rf \$HOME", "rm -rf '~'", 'rm -rf "~"',
+                        "rm -rf '$HOME'; printf done", "rm -rf '$HOME' child", "rm -rf '~/'",
+                        "(cd /tmp; printf ok); rm -rf child",
+                        "cat <<'DOC' > 'fixture file.txt'\ngit reset --hard\nDOC",
+                        "(cd /tmp); rm -rf child", "cd /tmp | cat; rm -rf child"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command))
+                self.assertIsNone(DETECTOR.context_free_decision_reason(command))
+        for command in ('rm -rf "$HOME"', "rm -rf ~", "rm -rf '~' /", "cd /tmp; rm -rf child",
+                        "(cd /tmp; rm -rf child)", "false && echo ok; git reset --hard",
+                        "true || echo ok && git reset --hard", "exit 0 | git reset --hard"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.decide(command))
+
     def test_only_plain_literal_cat_heredoc_is_inert(self) -> None:
         example = "cat <<'DOC'\ngit reset --hard\nDOC"
         self.assertIsNone(self.decide(example))

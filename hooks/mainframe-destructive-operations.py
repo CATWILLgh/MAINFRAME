@@ -42,8 +42,10 @@ import shlex
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
 _SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|(&&|\|\||\|&|[;&|()])""")
 # Only a standalone leading cat with a quoted delimiter. Nested output can feed a shell.
+_CAT_OUTPUT = r"""(?:>>?[ \t]*(?:[A-Za-z0-9_./-]+|'[^'\n]+'|"[A-Za-z0-9_./ -]+")[ \t]*)?"""
 _LITERAL_CAT = re.compile(
-    r"""\A[ \t]*cat[ \t]*<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n.*?^\2(?:\n|\Z)""",
+    r"\A[ \t]*cat[ \t]*" + _CAT_OUTPUT + r"""<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*"""
+    + _CAT_OUTPUT + r"\n.*?^\2(?:\n|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 SHELL_COMMANDS = {"sh", "bash", "zsh", "dash", "ksh"}
@@ -112,39 +114,69 @@ def _shell_lines(command: str) -> str:
     return "".join(result)
 
 
+def _words(segment: str) -> list[str]:
+    """Distinguish literal home operands from expansions before quotes disappear."""
+    if "~" not in segment and "$" not in segment:
+        return shlex.split(segment)
+    lexer = shlex.shlex(segment, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words = []
+    start = 0
+    for word in lexer:
+        end = lexer.instream.tell()
+        raw = segment[start:end].strip()
+        if re.fullmatch(r"""(?:'\$HOME'|'\$\{HOME\}'|\\\$HOME|'~/?'|"~/?"|\\~/?)""", raw):
+            word = "./" + word
+        words.append(word)
+        start = end
+    return words
+
+
 def tokenize(command: str, *, depth: int = 0) -> list[tuple[str, bool]] | None:
     """Tokenize shell operators while preserving operators inside quotes."""
     try:
         if depth == 0:
             command = _LITERAL_CAT.sub("", command, count=1)
         text = _shell_lines(command)
+        # Only a single, literal short circuit. A later separator can resume execution.
+        if re.fullmatch(r"\s*(?:false\s*&&|true\s*\|\||exit(?:\s+[0-9]+)?\s*;)[^;&|()\n]*", text):
+            return []
         tokens: list[tuple[str, bool]] = []
         start = 0
         for match in _SHELL_CONTROL.finditer(text):
             if match.group(1) is not None:
-                tokens.extend((word, False) for word in shlex.split(text[start:match.start()]))
+                tokens.extend((word, False) for word in _words(text[start:match.start()]))
                 tokens.append((match.group(1), True))
                 start = match.end()
-        tokens.extend((word, False) for word in shlex.split(text[start:]))
+        tokens.extend((word, False) for word in _words(text[start:]))
         return tokens
     except ValueError:
         return None
 
 
-def split_subcommands(tokens: list[tuple[str, bool]]) -> list[list[str]]:
-    """Return command segments in source order without executing them."""
-    result: list[list[str]] = []
-    current: list[str] = []
+def _scoped_commands(tokens, changed):
+    stack = []
+    current = []
     for token, control in tokens:
-        if control and token in OPERATORS:
-            if current:
-                result.append(current)
-                current = []
-        else:
+        if not control or token not in OPERATORS:
             current.append(token)
+            continue
+        if current:
+            yield current, changed
+            if token not in {"|", "|&", "&"} and _changes_directory(current):
+                changed = True
+            current = []
+        if token == "(":
+            stack.append(changed)
+        elif token == ")" and stack:
+            changed = stack.pop()
     if current:
-        result.append(current)
-    return result
+        yield current, changed
+
+
+def split_subcommands(tokens: list[tuple[str, bool]]) -> list[list[str]]:
+    return [segment for segment, _ in _scoped_commands(tokens, False)]
 
 
 def _basename(token: str) -> str:
@@ -488,8 +520,7 @@ def context_free_decision_reason(
     tokens = tokenize(command, depth=depth)
     if tokens is None:
         return None
-    directory_may_have_changed = _cwd_may_have_changed
-    for segment in split_subcommands(tokens):
+    for segment, directory_may_have_changed in _scoped_commands(tokens, _cwd_may_have_changed):
         nested = _nested_shell_command(segment)
         if nested is not None and (
             RM_HINT_RE.search(nested) or GIT_HINT_RE.search(nested)
@@ -517,8 +548,6 @@ def context_free_decision_reason(
                 reason = _context_free_target_reason(path, home)
                 if reason:
                     return reason
-        if _changes_directory(segment):
-            directory_may_have_changed = True
     return None
 
 
@@ -548,8 +577,7 @@ def decision_reason(
     if tokens is None:
         return None
 
-    directory_may_have_changed = _cwd_may_have_changed
-    for segment in split_subcommands(tokens):
+    for segment, directory_may_have_changed in _scoped_commands(tokens, _cwd_may_have_changed):
         nested = _nested_shell_command(segment)
         if nested is not None and (
             RM_HINT_RE.search(nested) or GIT_HINT_RE.search(nested)
@@ -585,7 +613,5 @@ def decision_reason(
                 if reason:
                     return reason
 
-        if _changes_directory(segment):
-            directory_may_have_changed = True
 
     return None

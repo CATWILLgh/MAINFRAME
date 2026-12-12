@@ -22,8 +22,10 @@ import shlex
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
 _SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|(&&|\|\||\|&|[;&|()])""")
 # Only a standalone leading cat with a quoted delimiter. Nested output can feed a shell.
+_CAT_OUTPUT = r"""(?:>>?[ \t]*(?:[A-Za-z0-9_./-]+|'[^'\n]+'|"[A-Za-z0-9_./ -]+")[ \t]*)?"""
 _LITERAL_CAT = re.compile(
-    r"""\A[ \t]*cat[ \t]*<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*\n.*?^\2(?:\n|\Z)""",
+    r"\A[ \t]*cat[ \t]*" + _CAT_OUTPUT + r"""<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*"""
+    + _CAT_OUTPUT + r"\n.*?^\2(?:\n|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval"}
@@ -109,6 +111,9 @@ def _tokenize(command: str, *, depth: int = 0) -> list[tuple[str, bool]] | None:
         if depth == 0:
             command = _LITERAL_CAT.sub("", command, count=1)
         command = _shell_lines(command)
+        # Only a single, literal short circuit. A later separator can resume execution.
+        if re.fullmatch(r"\s*(?:false\s*&&|true\s*\|\||exit(?:\s+[0-9]+)?\s*;)[^;&|()\n]*", command):
+            return []
         tokens: list[tuple[str, bool]] = []
         start = 0
         for match in _SHELL_CONTROL.finditer(command):
@@ -185,6 +190,8 @@ def _short_replace_options_in_rg(tokens: list[str]) -> list[str]:
         token = tokens[index]
         if token == "--":
             break
+        if token in {"--help", "--version", "-h", "-V"}:
+            return []
         if token.startswith("--"):
             option = token.split("=", 1)[0]
             if option in LONG_VALUE_OPTIONS and "=" not in token:
@@ -221,6 +228,6 @@ def advisory_message(command: str) -> str | None:
     if not short_replace_options(command):
         return None
     return (
-        "ripgrep option check: `-r` replaces matched output and recursion is already the default. "
-        "Use `--replace=...` for replacement or remove `r`. The command was not blocked by this check."
+        "rg: `-r` replaces output. Directory recursion is already the default. "
+        "Use `--replace=...` or drop `r`. The command was not blocked by this check."
     )

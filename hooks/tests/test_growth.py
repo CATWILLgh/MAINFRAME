@@ -119,6 +119,24 @@ class GrowthTests(unittest.TestCase):
         self.assertTrue(any(row.blocking and "TODO" in row.label for row in scan.rows))
         self.assertEqual([issue.key for issue in scan.issues], ["scanner:go-functions"])
 
+    def test_first_mac_parser_launch_can_be_cold_but_never_extends_scan_deadline(self):
+        paths = [self.project / name for name in ("first.go", "next.go")]
+        for path in paths:
+            path.write_text("package p\n")
+        transport = Mock(resolve=Mock(return_value={"go": Path("verified")}), MAX_SOURCE=256 * 1024)
+        def analyze(binary, language, text, *, run):
+            run([binary, "functions-v1", language], timeout=0.6)
+            return []
+        transport.spans.side_effect = analyze
+        with patch("sys.platform", "darwin"), patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
+                patch.object(QUALITY, "_sdk_syntax_findings", return_value=[]), \
+                patch.object(QUALITY.subprocess, "run") as run:
+            QUALITY._read_edit_scans(paths, self.project, QUALITY.time.monotonic() + 5)
+            self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [1.5, 0.6])
+            run.reset_mock()
+            QUALITY._read_edit_scans(paths[:1], self.project, QUALITY.time.monotonic() + 0.4)
+            self.assertLessEqual(run.call_args.kwargs["timeout"], 0.4)
+
     def test_native_timeout_and_ambiguity_are_local_to_each_snapshot(self):
         slow, fast = (self.project / name for name in ("slow.go", "fast.go"))
         for path in (slow, fast):

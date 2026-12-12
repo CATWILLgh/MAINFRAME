@@ -1586,6 +1586,64 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIsNone(result.block_reason)
         self.assertEqual(json.loads(state_file.read_text(encoding="utf-8"))["version"], 1)
 
+    def test_duplicate_posts_share_one_scan_without_locking_other_operations(self):
+        file = self.workspace / "module.py"
+        file.write_text("value = 1\n")
+        self.capture("scope", "edit", file)
+        file.write_text("# TODO: finish behavior\n")
+        scan = QUALITY._read_edit_scans
+        entered, release = threading.Event(), threading.Event()
+
+        def wait(*args):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return scan(*args)
+
+        with mock.patch.object(QUALITY, "_read_edit_scans", side_effect=wait) as scans, ThreadPoolExecutor(12) as pool:
+            first = pool.submit(self.after, "scope", "edit")
+            try:
+                self.assertTrue(entered.wait(2))
+                copies = [pool.submit(self.after, "scope", "edit") for _ in range(49)]
+                for copy in copies:
+                    self.assertEqual(copy.result(2), QUALITY.QualityResult())
+            finally:
+                release.set()
+            self.assertIn("TODO", first.result().advisory or "")
+            self.assertEqual(scans.call_count, 1)
+
+    def test_expiry_sweep_rechecks_replaced_snapshot_and_leaves_unowned_json(self):
+        self.state.mkdir(mode=0o700)
+        path = QUALITY._state_path("scope", self.workspace, "test-adapter", self.state)
+        foreign = self.state / "foreign.json"
+        old = time.time() - QUALITY.STATE_MAX_AGE_SECONDS - 1
+        for item in (path, foreign):
+            item.write_text("old")
+            os.utime(item, (old, old))
+        mkdir = Path.mkdir
+
+        def replace_before_lock(target, *args, **kwargs):
+            if target == Path(f"{path}.lock"):
+                path.write_text("fresh")
+            return mkdir(target, *args, **kwargs)
+
+        with mock.patch.object(Path, "mkdir", replace_before_lock):
+            QUALITY._cleanup_stale(self.state)
+        self.assertEqual(path.read_text(), "fresh")
+        self.assertTrue(foreign.exists())
+
+    def test_retry_after_final_lock_timeout_keeps_the_snapshot(self):
+        file = self.workspace / "module.py"
+        file.write_text("x = 1\n")
+        self.capture("scope", "edit", file)
+        file.write_text("x = 1  # TODO: finish behavior\n")
+        lock = QUALITY._locked
+        with mock.patch.object(QUALITY, "_locked", side_effect=[lock(
+                QUALITY._state_path("scope", self.workspace, "test-adapter", self.state)), TimeoutError()]):
+            self.assertIn("unavailable", self.after("scope", "edit").advisory or "")
+        self.assertIn("TODO", self.after("scope", "edit").advisory or "")
+        self.assertTrue(self.completion("scope").block_reason)
+        self.assertIsNone(self.after("scope", "edit").advisory)
+
     def test_lock_contention_is_advisory_and_never_a_hard_lock(self) -> None:
         file = self.workspace / "module.py"
         file.write_text("value = 1\n", encoding="utf-8")

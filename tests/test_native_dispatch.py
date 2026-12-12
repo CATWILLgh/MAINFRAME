@@ -154,7 +154,9 @@ class NativeDispatchTests(unittest.TestCase):
                     body = f"package p\nfunc ({receiver} *Store[T]) Sync() {{\n" + "\tprintln(1)\n" * (size - 2) + "}\n"
                     data = dict(session_id="test", tool_use_id=str(i), cwd=str(workspace))
                     if product == "codex":
-                        patch_text = "*** Begin Patch\n*** Update File: service.go\n@@\n+\tprintln(1)\n*** End Patch\n"
+                        patch_text = ("*** Begin Patch\n*** Update File: service.go\n@@\n"
+                                      + "".join("-" + line for line in path.read_text().splitlines(True))
+                                      + "".join("+" + line for line in body.splitlines(True)) + "*** End Patch\n")
                         data.update(tool_name="apply_patch", tool_input={"command": patch_text})
                     else:
                         data.update(tool_name="Write", tool_input={"file_path": str(path), "content": body})

@@ -76,7 +76,7 @@ removing a registered executable is not a disable mechanism.
 | `mainframe-commit-checkpoint` | `advisory` | After a successful native edit, remind the responsible agent to checkpoint a coherent verified part when editing has accumulated | Expiring hashes, counters and timestamps only |
 | `mainframe-code-quality` | Post-edit quality, security, and structure advisories plus an attributed-finding completion guard | After a successful edit, report new high-confidence residue, security findings or significant growth. Before completion, revalidate and block only attributed blocking findings. | One private temporary JSON file per adapter namespace, native execution scope, and workspace |
 | `mainframe-fallow-quality` | `advisory` | At a continuation-capable completion event after exact-scope TS/JS edits, report newly introduced structural findings or a decision-relevant unavailable check without blocking | Canonical detector is stateless; adapter may retain only bounded short-lived attribution state |
-| `mainframe-skill-reminder` | `advisory` | At a recognized operation, read or specialized role start, suggest one relevant readable skill without changing task authority | Expiring recipient/workspace hashes and skill identities; bounded suggestion count |
+| `mainframe-skill-reminder` | `advisory` | Group readable methods for a recognized operation, read or specialized role start without changing authority | Expiring recipient/workspace hashes and skill identities; bounded suggestion count |
 | `mainframe-subagent-selection` | `guard` | Before native subagent creation with selectable model and reasoning effort, reject omitted or implicit choices | Stateless |
 
 ## Adapt `mainframe-todo-limits`
@@ -202,7 +202,7 @@ consumer invocation. Its denial never quotes the credential name or value.
 For a direct `set`, a following unquoted shell control operator ends that
 invocation; the next command is not a positional credential value. Quoted or
 escaped operator literals remain arguments, and an actual extra value still
-causes a denial. A protected mode can have one trailing stdout redirection
+causes a denial. A protected mode can have one trailing stdout or stderr redirection
 with one literal destination. This normalization applies only to `set`.
 
 Keep the detector stateless and silent on allowed actions. It is deliberately
@@ -356,13 +356,12 @@ advisory once to the recipient responsible for the edit. Do not call the compone
 unsupported extensions, paths outside the current workspace, or changes not
 made through the bound native event.
 
-Deduplicate native pre/post event redelivery. Preserve the first
-before snapshot for an operation and consume it through its matching success or
-failure event only once; a missing snapshot is unavailable attribution, not
-proof of a clean edit. A completion callback must not discard another in-flight
-operation's snapshot in the same scope. It can report unavailable attribution
-without blocking, while the matching post event or bounded expiry retains
-ownership of that snapshot.
+Preserve the first snapshot. Claim each operation before scanning its post
+event and publish the result once. Interrupted scans can retry. Completion
+must leave in-flight snapshots for the matching event or expiry. Check
+the current file against the captured revision and native edit evidence
+before assigning findings. Missing evidence or overlapping edits that
+prevent attribution permit only non-blocking advice.
 
 From a documented continuation-capable completion event, call
 `check_completion`. Map a returned `block_reason` to native continuation of that
@@ -691,7 +690,9 @@ state is required, keep it outside the receiving repository, key it by a fixed
 adapter namespace plus native session and workspace identities, use atomic
 replacement and locking, expire abandoned state, and never retain source or
 diff text. Reuse the proven state mechanics of `mainframe-code-quality` when practical;
-do not merge the semantic components or inventory rows.
+do not merge the semantic components or inventory rows. The Desktop adapters
+claim a scan for 30 seconds to suppress concurrent replays. They combine
+post-edit advice from quality, Fallow and checkpoint in one event.
 
 The detector runs Fallow with the diff on standard input and reports
 newly introduced findings that intersect the supplied paths. It reports
@@ -745,7 +746,10 @@ untracked file bodies or bulk source diffs to fill gaps in native input.
 The default thresholds are 25 successful edit operations or 2000 estimated
 touched lines since the observed HEAD or previous reminder. Emit a short native
 advisory only after crossing a threshold and confirming uncommitted Git changes
-through bounded metadata-only status. A clean worktree resets accumulation. Reset counters when Git HEAD changes,
+through bounded metadata-only status. Check literal touched paths when
+available. A clean last path alone cannot trigger advice or erase prior work
+in a dirty tree. Run Git outside the write transaction and recheck HEAD and
+counters before claiming the reminder. Reset on a clean tree or HEAD change,
 including the first commit; deduplicate callbacks atomically, isolate scopes and
 repositories, and allow another reminder only after fresh threshold crossing
 and at least 10 minutes. Counters saturate; state has a six-hour TTL and bounded
@@ -789,8 +793,8 @@ pre-tool callback does not prove that the model reconsidered its first submitted
 operation. Reject a known failed read outcome; raw output may leave success unknown.
 Require a session identity and tool-operation identity for tool events, and a
 child identity for role-start events; distinguish child `agent_id` from root. Literal absolute targets remain useful without a workdir. For relative
-reads, a unique explicit literal workdir from bounded recent native transcript
-arguments can supply an advisory hint, not exact operation attribution. Unknown,
+reads, prefer the matching native call. Otherwise require recent matching
+arguments to agree on a literal workdir. This is only an advisory hint. Unknown,
 dynamic, conflicting or nonlocal execution contexts stay silent. Never treat
 session cwd as shell cwd by default. The bounded hint parser reads only the native
 transcript tail in memory, retains no source/commands/output and fails silently
@@ -817,14 +821,15 @@ reads of relevant non-secret source and nearest package metadata. At most eight
 targets are profiled; symlinks, fixtures, generated files and obvious credential
 files stay silent. Do not infer a backend from a language extension alone. Unknown domains remain governed by ordinary proactive selection.
 
-Group independent literal actions from the same shell event in one
-conditional message. Include each method path once and count each suggestion
+Group independent literal actions and unambiguous file matches in one
+conditional message per event. Include each method path once and count each suggestion
 against the shared limit. Never wait for another event or defer a guard.
 Ambiguous source profiles stay silent. On exact role starts name the
 method already required by that role. Deduplicate by session, recipient,
 workspace and skill or operation, with at most three suggestions per scope and
 seven-day expiry. Explicit PostgreSQL or K3s backup commands get one lifecycle
-note. Named Argo CD releases, supported Kubernetes or Helm changes and scaling
+note. A named Argo CD diff suggests the method only.
+Named sync or rollback, supported Kubernetes or Helm changes and scaling
 to zero share one continuity note. Literal pushes to stage, staging, prod or
 production prompt a trigger check. Explicit GitLab or GitHub CLI retries
 prompt a partial-effects check. Neither establishes that a release is running.
@@ -836,6 +841,12 @@ output cannot prove read success; never parse content as a status envelope. Boun
 fixed operation keys, and expiry, never source or raw native IDs. Disable/missing identity/state failures are silent;
 a cached launcher must remain harmless after files are retired. Native receipt
 and useful application require separate observations from a successful callback.
+
+Run `python3 -B -m unittest tests.test_hook_context` locally or in CI for
+message bounds, overlapping edits and concurrent delivery. At 2, 10, 25 and
+50 recipients sharing SQLite storage, each gets an independent budget and
+one receipt per event. Replays stay silent. Lock acquisition is bounded
+before writes. Exhaustion skips advice.
 
 The maintained Codex adapter delivers this advisory. ZCode reports it as
 unsupported because callback payloads lack effective skill policy. The

@@ -131,8 +131,10 @@ transport and cannot opt into acceleration.
 
 Run after existing edit checks, within their deadline. On mixed patches
 process Go, JS/TS, Rust and PHP in that order, then Java and Kotlin at
-equal priority, followed by CSS and Shell. Allow 850 ms per
-phase and 600 ms per child. Limit each snapshot to 256 KiB UTF-8, 1,024
+equal priority, followed by CSS and Shell. Allow 850 ms per phase and
+600 ms per child. On macOS allow 1,750 ms per phase and up to 1,500 ms
+for its first parser launch to accommodate a cold executable. Keep the
+shared five-second scan deadline. Limit each snapshot to 256 KiB UTF-8, 1,024
 functions, 256 bytes per qualified name and 64 KiB of JSON output.
 Exit 0 returns complete `[name, startLine, lineCount]` rows. Exit 2 skips
 incomplete or out-of-bounds inputs. Operational failures get a bounded
@@ -224,7 +226,8 @@ it uses libproc and on Linux it uses procfs. A candidate needs a recognized
 development launch, the same user and worktree, and an owned listening TCP
 socket bound to a loopback or wildcard address. The process identity is checked
 again after reading the socket. Multiple distinct candidate ports on one
-process are ambiguous. A submodule or linked worktree has its own scope.
+process are ambiguous. Node development entry points and Next.js worker
+parents must also belong to the worktree. A submodule or linked worktree has its own scope.
 Unrecognized launch arguments, opaque supervisors, and container port
 forwarders can be absent from the result.
 

@@ -357,7 +357,7 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
             include = True
         if token in {"-o", "--only"}:
             only = True
-        if token == "--dry-run":
+        if token in {"--dry-run", "-h", "--help"}:
             dry_run = True
         if option in value_options:
             if "=" in token:
@@ -511,6 +511,8 @@ def parse_commit_invocations(command: str, cwd: str, *, depth: int = 0) -> list[
         nested = _nested_command(segment)
         if nested is not None:
             invocations.extend(parse_commit_invocations(nested, effective_cwd, depth=depth + 1))
+            continue
+        if command_name == "env" and not any("git" in word for word in segment):
             continue
         candidate = _unwrap_env(segment)
         parsed = _parse_git_segment(candidate if candidate is not None else segment, effective_cwd)
@@ -826,6 +828,8 @@ def check_command(command: str, cwd: str, *, budget_seconds: float | None = None
     """Return a block, an unavailable-check advisory, or a silent result."""
     if not isinstance(command, str) or not isinstance(cwd, str) or not command or not cwd:
         return CheckResult(advisory=_advisory("missing_hook_input"))
+    if "git" not in command or "commit" not in command:
+        return CheckResult()
     if len(command) > MAX_COMMAND_CHARS:
         return CheckResult(advisory=_advisory("command_too_large"))
     if GIT_HINT_RE.search(command) is None or COMMIT_HINT_RE.search(command) is None:
@@ -930,6 +934,8 @@ def check_recorded_command(
     """
     if not isinstance(command, str) or not isinstance(cwd, str) or not command or not cwd:
         return CheckResult(advisory=_advisory("missing_hook_input"))
+    if "git" not in command or "commit" not in command:
+        return CheckResult()
     if len(command) > MAX_COMMAND_CHARS:
         return CheckResult(advisory=_advisory("command_too_large"))
     if GIT_HINT_RE.search(command) is None or COMMIT_HINT_RE.search(command) is None:

@@ -849,6 +849,7 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
             self.assertIn("bounded structural finding", result["hookSpecificOutput"]["additionalContext"])
             self.assertNotIn("permissionDecision", result["hookSpecificOutput"])
             self.assertIsNone(self.invoke("mainframe-fallow-quality", self.payload(patch_text)))
+        self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1], [str(target)])
         self.assertIn("-const oldValue = 1;", calls[0][2])
         self.assertIn("+const newValue = 2;", calls[0][2])
@@ -903,6 +904,19 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
             self.assertIn("unresolved", terminal["systemMessage"])
         self.assertNotEqual(seen[0][0], "shared-parent")
         self.assertEqual(seen[0], seen[1])
+
+    def test_scoped_update_with_repeated_postimage_uses_original_digest(self):
+        nested = self.workspace / "child"
+        nested.mkdir()
+        target = self.workspace / "worker.py"
+        before = "# TODO: finish\nvalue = 1\n"
+        after = "# TODO: finish\n" * 2
+        data = self.payload("*** Begin Patch\n*** Update File: ../worker.py\n@@\n-value = 1\n+# TODO: finish\n*** End Patch\n")
+        data["cwd"] = str(nested)
+        verify = codex_hook._edit_verifier(data)
+        revision = codex_hook.hashlib.sha256(before.encode()).hexdigest()
+        self.assertTrue(verify(target, revision, SimpleNamespace(exists=True, text=after)))
+        self.assertFalse(verify(target, revision, SimpleNamespace(exists=True, text=after + "other = 2\n")))
 
     def test_quality_resolves_native_relative_paths_from_environment_cwd(self):
         subprocess.run(["git", "-C", str(self.workspace), "init", "-q"], check=True)

@@ -113,7 +113,7 @@ def _tokens(command: str, *, backup_output: bool = False) -> list[tuple[str, str
 
 
 def _absolute(path: str, cwd: str | None) -> str | None:
-    if not path or path == "-":
+    if not path or path == "-" or ".." in path.split("/"):
         return None
     if len(path.encode("utf-8")) > MAX_PATH_BYTES:
         raise ValueError("path limit")
@@ -288,6 +288,10 @@ def _commands(tokens: list[tuple[str, str]]) -> list[tuple[list[str], str | None
         raise ValueError("command count limit")
     if any(argv[0] in _SHELL_CONTROL for argv, _ in commands):
         raise ValueError("shell control flow")
+    if any(argv[0] in {"exit", "return", "exec"} or
+           (separator == "&&" and posixpath.basename(argv[0]) == "false")
+           for argv, separator in commands):
+        raise ValueError("unreliable continuation")
     return commands
 
 
@@ -562,7 +566,7 @@ def _operation_advisory(argv: list[str], executable: str, args: list[str]) -> st
     if executable == "k3s" and args[:1] == ["kubectl"]:
         return _kubectl_advisory(args[1:])
     if executable == "argocd" and _argo_release(args):
-        return "argo-release"
+        return "mainframe-argocd" if args[1] == "diff" else "argo-release"
     if executable == "k3s" and args[:2] == ["etcd-snapshot", "save"] and not _HELP_VERSION.intersection(args):
         return "k3s-backup"
     if executable == "openspec" and args[:2] == ["instructions", "apply"]:
@@ -825,6 +829,8 @@ def _operation_sequence(command: str, depth: int, remote: bool, budget: list[int
             tokens.pop()
         if tokens[-2:-1] != [("output", ">")] or tokens[-1][0] != "word" or not tokens[-1][1]:
             raise ValueError("unknown output redirection")
+        if tokens[-1][1] == "/dev/null":
+            return set()
         tokens = tokens[:-2]
         if ("output", ">") in tokens:
             raise ValueError("output redirection outside one pipeline")
@@ -893,6 +899,11 @@ def eligible_read(relative_path: str) -> bool:
     if parts[:2] == [".github", "workflows"]:
         return len(parts) == 3 and name.endswith((".yml", ".yaml"))
     if re.search(r"(?:^|[._-])generated(?:[._-]|$)", name):
+        return False
+    test_path = set(parts[:-1]) & {"test", "tests", "spec", "specs", "__tests__"}
+    if (test_path or name.startswith("test_")) and not name.endswith(
+            (".py", ".go", ".rs", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".mts", ".cjs", ".cts",
+             ".sh", ".bash", ".java", ".kt", ".kts", ".php", ".feature", ".vue", ".svelte")):
         return False
     if {"docs", ".docs"}.intersection(parts[:-1]) and (
         set(parts) & {"test", "tests", "spec", "specs", "__tests__"}

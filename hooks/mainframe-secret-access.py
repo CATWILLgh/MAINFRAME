@@ -52,7 +52,7 @@ def _strip_stdout_redirect(command: str, operator: int) -> str:
     if len(fields) != 1 or not fields[0]:
         return command
     start = operator
-    if operator >= 2 and command[operator - 1] == "1" and command[operator - 2] in " \t":
+    if operator >= 2 and command[operator - 1] in "12" and command[operator - 2] in " \t":
         start -= 1
     return command[:start]
 
@@ -77,6 +77,10 @@ def _first_shell_command(command: str) -> str:
             quote = character
         elif character == "`" or command.startswith("$(", index):
             return command
+        elif (character == "#" and index and command[index - 1] in " \t"
+              and (index < 2 or command[index - 2] != "\\")):
+            command = command[:index]
+            break
         elif character == ">" and stdout_redirect is None:
             stdout_redirect = index
         elif character in ";&|\n":

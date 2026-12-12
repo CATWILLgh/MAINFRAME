@@ -234,6 +234,12 @@ first.listen(0, '127.0.0.1', () => second.listen(0, '127.0.0.1', () =>
 "#,
     )
     .unwrap();
+    // A matching basename and local cwd cannot attribute a launcher from another tree.
+    let other = root.join("other");
+    fs::create_dir_all(other.join(".git")).unwrap();
+    let external = other.join("vite.js");
+    fs::write(&external, server("unrelated")).unwrap();
+    fixture.start(&web, "node", &[external.to_str().unwrap()]);
     fixture.start(&debug, "node", &["vite"]);
     let web_port = fixture.start(&web, "node", &["node_modules/vite/bin/vite.js"]);
     let api_port = fixture.start(&api, "node", &["--watch", "api.cjs"]);

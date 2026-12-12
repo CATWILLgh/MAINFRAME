@@ -2,12 +2,14 @@
 import importlib.util
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
-from installer import codex_hook, zcode_hook
+from installer import codex_hook, codex_skill_reminder, zcode_hook
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,6 +22,133 @@ def detector(name):
 
 
 class HookContextTests(unittest.TestCase):
+    def test_codex_add_over_existing_file_cannot_prove_introduction(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            path = root / "file.go"
+            path.write_text("package demo\n")
+            patch_text = ("*** Begin Patch\n*** Add File: file.go\n"
+                          "+package demo\n+// TODO: finish behavior\n*** End Patch\n")
+            event = dict(tool_name="apply_patch", tool_input={"command": patch_text},
+                         session_id="shared", agent_id="a", tool_use_id="add", cwd=str(root))
+            name = "mainframe-code-quality"
+
+            def invoke(stage):
+                payload = json.dumps(dict(event, hook_event_name=stage)).encode()
+                return codex_hook.dispatch(name, root / "state", io.BytesIO(payload))
+
+            with patch.object(codex_hook, "_load_detector", return_value=detector(name)):
+                invoke("PreToolUse")
+                path.write_text("package demo\n// TODO: finish behavior\n")
+                self.assertNotIn("TODO", str(invoke("PostToolUse")))
+                self.assertIsNone(invoke("SubagentStop"))
+
+    def test_zcode_edit_accepts_workspace_alias_but_not_linked_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            project = root / "project"
+            project.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(project, target_is_directory=True)
+            path = project / "sample.go"
+            path.write_text("after")
+            (project / "link.go").symlink_to(path)
+
+            def images(target):
+                data = dict(tool_input={"file_path": str(target)},
+                            tool_response=dict(filePath=str(target), originalFile="before",
+                                               oldString="before", newString="after", replaceAll=False))
+                return zcode_hook._edit_images(data, str(project), str(project), "Edit")
+
+            self.assertEqual(images(alias / path.name)[:3], (path, "before", "after"))
+            with self.assertRaises(ValueError):
+                images(alias / "link.go")
+
+    def test_parallel_recipients_share_storage_but_never_receipts_or_budgets(self):
+        checkpoint = detector("mainframe-commit-checkpoint")
+        checkpoint._git_identity = lambda path: (path, "head")
+        checkpoint._has_changes = lambda path: True
+        for width in (2, 10, 25, 50):
+            with self.subTest(width=width), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                start = Barrier(width)
+
+                def deliver(index):
+                    who = str(index)
+                    codex = dict(session_id="shared", agent_id=who, tool_use_id="edit")
+                    zcode = dict(session_id=who, tool_use_id="edit")
+                    start.wait(timeout=10)
+                    return (
+                        codex_hook.claim_event(codex, root / "codex", "post"),
+                        zcode_hook.claim_event(zcode, root / "zcode", "post"),
+                        codex_skill_reminder.reserve_many(root / "skills", who, ["a", "b"]),
+                        checkpoint.observe(who, str(root), "edit", 2200, state_root=root / "git"),
+                    )
+
+                with ThreadPoolExecutor(max_workers=width) as pool:
+                    first = list(pool.map(deliver, range(width)))
+                    replay = list(pool.map(deliver, range(width)))
+                self.assertEqual(first, [(True, True, ["a", "b"], checkpoint.MESSAGE)] * width)
+                self.assertEqual(replay, [(False, False, [], None)] * width)
+                for index in range(width):
+                    self.assertEqual(codex_skill_reminder.reserve_many(
+                        root / "skills", str(index), ["a", "b", "c", "d"]), ["c"])
+
+    def test_another_editors_todo_cannot_block_a_clean_edit(self):
+        for adapter in (codex_hook, zcode_hook):
+            with self.subTest(adapter=adapter.__name__), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                work = root / "workspace"
+                work.mkdir()
+                name = "mainframe-code-quality"
+                quality = detector(name)
+                path = work / "file.go"
+                original = "package demo\nvar a = 1\n"
+                clean = original.replace("1", "2")
+                dirty = clean + "// TODO: finish behavior\n"
+                path.write_text(original)
+
+                def invoke(who, event, op="edit"):
+                    data = dict(session_id="shared" if adapter is codex_hook else who,
+                                cwd=str(work), tool_use_id=op, hook_event_name=event)
+                    if adapter is codex_hook:
+                        body = "-var a = 1\n+var a = 2" if who == "a" else " var a = 2\n+// TODO: finish behavior"
+                        command = f"*** Begin Patch\n*** Update File: file.go\n@@\n{body}\n*** End Patch\n"
+                        data.update(tool_name="apply_patch", agent_id=who, tool_input={"command": command})
+                    elif who == "a":
+                        data.update(tool_name="Edit", tool_input={"file_path": str(path),
+                                    "old_string": "1", "new_string": "2"},
+                                    tool_response=dict(originalFile=original, oldString="1", newString="2",
+                                                       replaceAll=False, filePath=str(path)))
+                    else:
+                        data.update(tool_name="Write", tool_input={"file_path": str(path), "content": dirty},
+                                    tool_response={"userModified": who == "user"})
+                    if who == "stale":
+                        data["tool_response"] = {"originalFile": original + "// TODO: finish behavior\n"}
+                    if who == "conflict":
+                        data["tool_response"] = {"filePath": "other.go"}
+                    return adapter.dispatch(name, root / "state", io.BytesIO(json.dumps(data).encode()))
+
+                with patch.object(adapter, "_load_detector", return_value=quality):
+                    invoke("a", "PreToolUse")
+                    path.write_text(clean)
+                    invoke("b", "PreToolUse")
+                    invoke("user", "PreToolUse")
+                    if adapter is zcode_hook:
+                        invoke("stale", "PreToolUse")
+                        invoke("conflict", "PreToolUse")
+                    path.write_text(dirty)
+                    self.assertNotIn("TODO", str(invoke("a", "PostToolUse")))
+                    self.assertIsNone(invoke("a", "SubagentStop" if adapter is codex_hook else "Stop"))
+                    self.assertIn("TODO", str(invoke("b", "PostToolUse")))
+                    self.assertEqual(invoke("b", "Stop")["decision"], "block")
+                    if adapter is zcode_hook:
+                        self.assertIsNone(invoke("user", "PostToolUse"))
+                        self.assertIsNone(invoke("user", "Stop"))
+                        for who in ("stale", "conflict"):
+                            self.assertNotIn("TODO", str(invoke(who, "PostToolUse")))
+                            self.assertIsNone(invoke(who, "Stop"))
+
     def test_module_hint_reaches_both_pre_edit_transports_once(self):
         for adapter in (codex_hook, zcode_hook):
             with self.subTest(adapter=adapter.__name__), tempfile.TemporaryDirectory() as temp:

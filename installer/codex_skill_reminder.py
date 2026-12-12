@@ -3,12 +3,14 @@ from contextlib import closing
 from datetime import datetime
 import ast
 import hashlib
+from itertools import islice
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import time
 import tomllib
 
@@ -108,6 +110,9 @@ def workdir_hint(data, home):
         lines = f.read(MAX_BYTES).splitlines()
     if offset:
         lines = lines[1:]
+    parent = data.get('parent_tool_use_id')
+    if parent is not None and not valid_id(parent):
+        return None
     hints = []
     for line in lines[-128:]:
         try:
@@ -122,14 +127,15 @@ def workdir_hint(data, home):
         body = row.get('payload', {})
         if not isinstance(body, dict) or row.get('type') != 'response_item' or body.get('type') not in ('function_call', 'custom_tool_call'):
             continue
-        args = body.get('arguments', body.get('input'))
-        if not isinstance(args, str):
+        if parent and body.get('call_id') != parent:
             continue
+        args = body.get('arguments', body.get('input'))
         if body.get('name') in ('exec', 'functions.exec'):
-            calls = literal_calls(args)
-            if not calls and re.search(r'\btools\.(?:exec_command|shell_command)\s*\(', args):
-                hints.append(None)
-        elif body.get('call_id') == data.get('tool_use_id'):
+            # Other outer calls may still be in flight. Never choose by recency.
+            calls = literal_calls(args) if isinstance(args, str) else []
+            if not calls and (not isinstance(args, str) or re.search(r'exec_command|shell_command', args)):
+                return None
+        elif isinstance(args, str) and body.get('call_id') == data.get('tool_use_id'):
             try: calls = [json.loads(args)]
             except ValueError: calls = []
         else:
@@ -186,7 +192,13 @@ def catalog(home, project, cwd=None, skill_roots=None):
     for root in (*private_roots, project / '.agents/skills'):
         if root.parent.is_symlink() or root.is_symlink() or not root.is_dir():
             continue
-        for directory in sorted(root.iterdir())[:64]:
+        if root in private_roots:
+            directories = [root / name for name in NAMES]
+        else:
+            directories = list(islice(root.iterdir(), 65))
+            if len(directories) > 64:
+                continue  # Do not infer uniqueness from an incomplete project catalog.
+        for directory in directories:
             if directory.is_symlink() or not directory.is_dir():
                 continue
             path = directory / 'SKILL.md'
@@ -212,12 +224,27 @@ def catalog(home, project, cwd=None, skill_roots=None):
             if root in private_roots and name in NAMES:
                 available[name] = path
             elif root not in private_roots and name.endswith('-engineering') and re.search(
-                    rf'(?<![\w-]){re.escape(name)}(?![\w-])', binding):
+                    rf'(?im)(?:^\s*(?:[-*]\s+)?|[.!?]\s+)use\s+(?:the\s+)?(?:local\s+)?`?{re.escape(name)}(?![\w-])', binding):
                 project_methods.append((name, path))
     return available, project_methods[0] if len(project_methods) == 1 else None
 
 
-def reserve_many(state, scope, keys, seen=(), *, fits=None):
+def _begin_write(connection):
+    # SQLite's long busy backoff can starve the last writers in a synchronized burst.
+    # Retry only lock acquisition, before any effects, within one bounded window.
+    deadline = time.monotonic() + 0.75
+    connection.execute("PRAGMA busy_timeout=10")
+    while True:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            break
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+    connection.execute("PRAGMA busy_timeout=750")
+
+
+def reserve_many(state, scope, keys, seen=(), *, fits=None, event=None):
     """Atomically account for one event. Count suggestions, not envelopes."""
     if not keys and not seen:
         return []
@@ -226,18 +253,26 @@ def reserve_many(state, scope, keys, seen=(), *, fits=None):
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     if state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
         return []
-    db = state / 'skill-reminders.sqlite3'
-    if db.is_symlink():
+    database = state / 'skill-reminders.sqlite3'
+    # Opening and closing an existing DB outside SQLite can drop another thread's POSIX locks.
+    try:
+        os.close(os.open(database, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        pass
+    info = database.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_uid != os.getuid() or info.st_mode & 0o077):
         return []
-    fd = os.open(db, os.O_CREAT | os.O_WRONLY, 0o600); os.close(fd)
-    if db.stat().st_uid != os.getuid() or db.stat().st_mode & 0o077:
-        return []
-    with closing(sqlite3.connect(db, timeout=0.1)) as con, con:
+    with closing(sqlite3.connect(database, timeout=0.75)) as con, con:
+        _begin_write(con)
         con.execute('CREATE TABLE IF NOT EXISTS reminders (scope TEXT, skill TEXT, sent INTEGER, expires REAL, PRIMARY KEY(scope,skill))')
-        con.execute('BEGIN IMMEDIATE')
         now = time.time(); con.execute('DELETE FROM reminders WHERE expires <= ?', (now,))
         remaining = 4096 - con.execute('SELECT count(*) FROM reminders').fetchone()[0]
         used = dict(con.execute('SELECT skill, sent FROM reminders WHERE scope=?', (scope,)))
+        replay = 'partial:' + hashlib.sha256(event.encode()).hexdigest() if event else None
+        if replay in used:
+            return []
+        omitted = False
         budget = 3 - sum(used.values())
         selected = []
         for key in dict.fromkeys((*seen, *keys)):
@@ -249,15 +284,18 @@ def reserve_many(state, scope, keys, seen=(), *, fits=None):
             if send and len(selected) >= budget:
                 break
             if send and fits and not fits([*selected, key]):
+                omitted = True
                 continue
             con.execute('INSERT INTO reminders VALUES (?,?,?,?)', (scope, key, int(send), now+TTL))
             remaining -= 1
             if send:
                 selected.append(key)
+        if omitted and selected and replay and remaining:
+            con.execute('INSERT INTO reminders VALUES (?,?,0,?)', (scope, replay, now+TTL))
         return selected
 
 
-def operation_message(state, scope, operations, detector, methods, budget=1600):
+def operation_message(state, scope, operations, detector, methods, budget=1600, *, event=None):
     """Combine independent literal actions without repeating methods or raw input."""
     hints = {}
     for route, (key, name, note) in detector.OPERATION_ADVISORIES.items():
@@ -281,7 +319,7 @@ def operation_message(state, scope, operations, detector, methods, budget=1600):
         return f"MAINFRAME skill reminder: {' '.join(notes)} See {locations}."
 
     # Keep whole paths inside the native message budget. Never charge for omissions.
-    selected = reserve_many(state, scope, hints, fits=lambda keys: len(render(keys)) <= budget)
+    selected = reserve_many(state, scope, hints, event=event, fits=lambda keys: len(render(keys)) <= budget)
     return render(selected) if selected else None
 
 
@@ -350,12 +388,12 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None, 
     recipient = '\0root' if agent == 'root' else agent or 'root'
     scope = hashlib.sha256('\0'.join((session, recipient, str(project))).encode()).hexdigest()
     methods, project_method = catalog(hooks.parent.parent, project, cwd, skill_roots=skill_roots)
+    event_id = None if role else event + '\0' + operation
     if operations:
-        return operation_message(state, scope, operations, detector, methods, budget)
+        return operation_message(state, scope, operations, detector, methods, budget, event=event_id)
     seen = set()
-    candidates = set()
-    if role:
-        candidates = {role} & methods.keys()
+    candidates = [role] if role in methods else []
+    ambiguous = False
     project_read = False
     frontend_reads = set()
     all_methods = dict(methods)
@@ -389,34 +427,38 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None, 
             continue
         project_read = True
         if detector.candidate_skill(str(rel)) == 'mainframe-testing':
-            candidates.add('mainframe-testing')
+            matches = {'mainframe-testing'}
         elif profile:
             matches = profile.candidates(path, project, source=source)
-            if 'mainframe-frontend' in matches:
+        else:
+            continue
+        if matches & {'mainframe-k3s', 'mainframe-clickhouse', 'mainframe-argocd'}:
+            matches.discard('mainframe-infrastructure')
+        if len(matches) > 1:
+            ambiguous = True
+        elif matches:
+            name, = matches
+            if name == 'mainframe-frontend':
                 frontend_reads.add(path)
-            candidates.update(matches)
-    candidates &= methods.keys()
-    if candidates & {'mainframe-k3s', 'mainframe-clickhouse', 'mainframe-argocd'}:
-        candidates.discard('mainframe-infrastructure')
-    if not candidates and project_read and project_method:
-        candidates.add(project_method[0])
-    if len(candidates) != 1:
-        reserve_many(state, scope, (), seen)
-        return None
-    name, = candidates
-    path = all_methods[name]
-    location = json.dumps(str(path), ensure_ascii=True)
-    note = ('Required by this role. Apply within assigned authority.' if role else
-            'Apply if relevant and still needed, within assigned authority.')
-    if advice := detector.SKILL_ADVISORIES.get(name):
-        note += ' ' + advice
-    if name == 'mainframe-frontend' and len(frontend_reads) == 1:
+            if name in methods and name not in candidates:
+                candidates.append(name)
+    if not candidates and not ambiguous and project_read and project_method:
+        candidates.append(project_method[0])
+    notes = dict(detector.SKILL_ADVISORIES)
+    if 'mainframe-frontend' in candidates and len(frontend_reads) == 1:
         try:
             markers = profile.design_markers(frontend_reads.pop(), project)
         except (OSError, ValueError, RuntimeError):
             markers = []
         if markers:
-            note += ' Possible package-relative sources: ' + ', '.join(markers) + '.'
-    message = f'MAINFRAME skill reminder: `{name}` at {location}. {note}'
-    selected = reserve_many(state, scope, [name] if len(message) <= budget else (), seen)
-    return message if selected else None
+            notes['mainframe-frontend'] += ' Possible package-relative sources: ' + ', '.join(markers) + '.'
+
+    def render(keys):
+        locations = ', '.join(f'`{name}` at {json.dumps(str(all_methods[name]))}' for name in keys)
+        intent = ('Required by this role. Apply within assigned authority.' if role else
+                  'Apply if relevant and still needed, within assigned authority.')
+        advice = dict.fromkeys(notes[name] for name in keys if name in notes)
+        return ' '.join((f'MAINFRAME skill reminder: {locations}.', intent, *advice))
+
+    selected = reserve_many(state, scope, candidates, seen, event=event_id, fits=lambda keys: len(render(keys)) <= budget)
+    return render(selected) if selected else None

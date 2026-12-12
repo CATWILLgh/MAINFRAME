@@ -313,6 +313,18 @@ class ReminderTests(unittest.TestCase):
         self.assertIn("mainframe-curl-requests", reminder.operation_message(
             self.state, "next", {keys[0]}, detector, methods))
 
+    def test_replayed_partial_message_cannot_spend_another_slot(self):
+        self.install_methods("testing", "secrets")
+        self.data.update(hook_event_name="PreToolUse", tool_input={"command":"mainframe-secret run KEY -- pytest"})
+        def limited():
+            return reminder.advisory(self.data, self.state, self.hooks, detector, budget=270)
+        first = limited()
+        self.assertIn("mainframe-secrets", first)
+        self.assertEqual(first.count("SKILL.md"), 1)
+        self.assertIsNone(limited())
+        self.data["tool_use_id"] = "new"
+        self.assertIn("mainframe-testing", limited())
+
     def test_actor_identity_and_literal_workdir_are_unambiguous(self):
         for key in ("agent_id", "session_id", "tool_use_id"):
             for value in (" ", "x\0y", "x\ny"):
@@ -341,6 +353,52 @@ class ReminderTests(unittest.TestCase):
         self.assertEqual(note.count("user route"), 1)
         self.assertIsNone(self.invoke())
 
+    def test_concurrent_outer_calls_need_agreement_or_an_exact_parent(self):
+        first = self.transcript.read_text()
+        current = json.loads(first)
+        current["payload"].update(call_id="other", arguments='tools.exec_command({cmd:"cat server/app.py",workdir:"/other"})')
+        self.transcript.write_text(json.dumps(current) + "\n" + first)
+        self.assertIsNone(self.invoke())
+        self.data["parent_tool_use_id"] = "outer"
+        self.assertIn("mainframe-python-backend", self.invoke())
+
+    def test_latest_opaque_call_cannot_borrow_earlier_workdir(self):
+        first = self.transcript.read_text()
+        current = json.loads(first)
+        current['payload'].update(call_id='current', arguments='const shell = tools.exec_command; await shell(args)')
+        self.transcript.write_text(first + json.dumps(current) + '\n')
+        self.assertIsNone(self.invoke())
+        self.data['parent_tool_use_id'] = 'current'
+        self.assertIsNone(self.invoke())
+        self.data['parent_tool_use_id'] = 'outer'
+        self.assertIn('mainframe-python-backend', self.invoke())
+        self.data.update(parent_tool_use_id='missing', agent_id='other')
+        self.assertIsNone(self.invoke())
+
+    def test_multiple_independent_reads_share_one_message_and_budget(self):
+        self.install_methods("testing", "rust", "secrets")
+        test = self.project / "test_app.py"
+        test.write_text("def test_api(): pass")
+        src = self.project / "server/app.py"
+        rust = self.project / "lib.rs"
+        rust.write_text("fn main() {}")
+        self.data["tool_input"]["command"] = f"cat {src} {test} {rust} {test}"
+        result = self.invoke()
+        self.assertEqual(result.count("SKILL.md"), 3)
+        self.assertEqual(result.count("within assigned authority"), 1)
+        self.assertEqual(result.count("MAINFRAME"), 1)
+        self.assertEqual(result.count("ACID"), 1)
+        self.assertIsNone(self.invoke())
+        self.data.update(agent_id="child")
+        self.data["tool_input"]["command"] += f" {self.skill}"
+        child = self.invoke()
+        self.assertNotIn("mainframe-python-backend", child)
+        self.assertEqual(child.count("SKILL.md"), 2)
+        self.data.update(hook_event_name="PreToolUse", tool_input={"command":"mainframe-secret list"})
+        self.assertIn("mainframe-secrets", self.invoke())
+        self.data.pop("agent_id")
+        self.assertIsNone(self.invoke())
+
     def test_project_skill_needs_exact_binding_and_local_root(self):
         skill = self.project / ".agents/skills/demo-engineering/SKILL.md"
         skill.parent.mkdir(parents=True)
@@ -348,6 +406,9 @@ class ReminderTests(unittest.TestCase):
         rules = self.project / "AGENTS.md"
         rules.write_text("Use other-demo-engineering or demo-engineering-extra.")
         self.assertIsNone(reminder.catalog(self.home, self.project)[1])
+        for text in ("Do not use demo-engineering.", "Archived demo-engineering instructions."):
+            rules.write_text(text)
+            self.assertIsNone(reminder.catalog(self.home, self.project)[1])
         rules.write_text("Use `demo-engineering`.")
         self.assertIsNotNone(reminder.catalog(self.home, self.project)[1])
         root = self.project / ".agents"
@@ -408,6 +469,8 @@ class ReminderTests(unittest.TestCase):
         self.assertIsNone(self.invoke())
 
         self.data['tool_input']['command'] = 'argocd app diff service --revision candidate'
+        self.assertIsNone(self.invoke())
+        self.data['tool_input']['command'] = 'argocd app sync service --revision candidate'
         release = self.invoke()
         self.assertIsNotNone(release)
         self.assertIn('user route', release)

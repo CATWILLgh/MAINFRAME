@@ -74,6 +74,12 @@ class SecretAccessTests(unittest.TestCase):
 
         self.assertIsNone(DETECTOR.decision_reason(None))  # type: ignore[arg-type]
 
+    def test_protected_modes_ignore_real_comments_and_stderr_only(self):
+        for suffix in (" # comment", " 2>/dev/null", " 2>> log # note"):
+            self.assertIsNone(DETECTOR.decision_reason("mainframe-secret set KEY --prompt" + suffix))
+        for suffix in (" '#value'", r" \#value", "#value", " 2>log extra"):
+            self.assertIsNotNone(DETECTOR.decision_reason("mainframe-secret set KEY --prompt" + suffix))
+
     def test_protected_set_ignores_following_shell_commands_but_not_quoted_arguments(self) -> None:
         for command in (
             "mainframe-secret set API_TOKEN --clipboard && echo done",

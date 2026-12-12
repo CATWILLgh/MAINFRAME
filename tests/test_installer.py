@@ -818,7 +818,7 @@ class InstallationTests(unittest.TestCase):
         workspace.mkdir()
         source = workspace / "sample.go"
         source.write_text("package sample\n", encoding="utf-8")
-        patch_text = "*** Begin Patch\n*** Update File: sample.go\n*** End Patch\n"
+        patch_text = "*** Begin Patch\n*** Update File: sample.go\n@@\n package sample\n+// TODO: finish behavior\n*** End Patch\n"
 
         def event(name, operation):
             return {
@@ -847,6 +847,7 @@ class InstallationTests(unittest.TestCase):
         self.assertNotIn("Completion blocked:", unresolved["systemMessage"])
         self.assertIn(blocked["reason"].removeprefix("Completion blocked: "), unresolved["systemMessage"])
 
+        patch_text = patch_text.replace("+// TODO", "-// TODO")
         self.assertEqual(self.invoke_payload("mainframe-code-quality", event("PreToolUse", "repair")).stdout, "")
         source.write_text("package sample\n", encoding="utf-8")
         self.assertEqual(self.invoke_payload("mainframe-code-quality", event("PostToolUse", "repair")).stdout, "")
@@ -1727,7 +1728,7 @@ class InstallationTests(unittest.TestCase):
         self.assertNotIn('permissionDecision',context)
         for command, expected in (
             ('kubectl -n stage exec db-0 -- pg_dump -Fc app > copy.dump', 'cleanup owner'),
-            ('argocd app diff service --revision candidate', 'user route'),
+            ('argocd app diff service --revision candidate', 'mainframe-argocd'),
         ):
             payload['tool_input'] = {'command': command}
             result = self.invoke_payload('mainframe-skill-reminder', payload)

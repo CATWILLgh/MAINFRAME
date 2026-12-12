@@ -699,6 +699,7 @@ else:
         self.assertIn("-const before = 1;", args[2]); self.assertIn("+const after = 2;", args[2])
         self.assertEqual(kwargs["wholly_owned_paths"], [str(self.path)])
         self.assertIsNone(self.invoke())
+        self.assertEqual(len(self.calls), 1)
         edit = deepcopy(self.payload); edit["tool_name"] = "Edit"; edit["tool_use_id"] = "edit"
         edit["tool_input"] = {"file_path": str(self.path), "old_string": "before", "new_string": "after"}
         edit["tool_response"] = {"filePath": str(self.path), "originalFile": "const before = 2;\n", "oldString": "before", "newString": "after", "replaceAll": False, "userModified": False}
@@ -747,6 +748,10 @@ else:
         self.assertEqual(len(self.calls), 3)
 
     def test_non_js_failed_or_unidentified_events_are_neutral(self):
+        for field in ("userModified", "isError", "is_error", "error"):
+            payload = deepcopy(self.payload)
+            payload["tool_response"][field] = True
+            self.assertIsNone(self.invoke(payload))
         for update in ({"hook_event_name": "PostToolUseFailure"}, {"tool_name": "Bash"}, {"session_id": ""}):
             payload = {**self.payload, **update}
             self.assertIsNone(self.invoke(payload))

@@ -52,6 +52,14 @@ class ReadIntentTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(DETECTOR.read_targets(command, "/w"), [])
 
+    def test_known_unreachable_or_ambiguous_intent_stays_silent(self):
+        for prefix in ("false && ", "exit 0; ", "/usr/bin/false && "):
+            self.assertEqual(DETECTOR.read_targets(prefix + "cat /server/app.py; true", "/w"), [])
+            self.assertEqual(DETECTOR.operation_candidates(prefix + "pytest"), set())
+        self.assertEqual(DETECTOR.read_targets("cat alias/../server/app.py", "/w"), [])
+        for path in ("tests/README.md", "spec/openapi.yaml", "test_results.json", "tests/logo.png"):
+            self.assertIsNone(DETECTOR.candidate_skill(path))
+
     def test_sequential_reads_and_read_only_pipelines(self) -> None:
         self.assertEqual(
             DETECTOR.read_targets("cat a.py | head -n 2; rg -n needle b.go | tail -n 3\ncat c.py", "/w"),
@@ -187,6 +195,7 @@ class OperationSkillTests(unittest.TestCase):
         for command in (
             "rg pg_dump runbook.md", "echo 'pg_dump app > backup.dump'", "pg_dump --help",
             "pg_dump --schema-only --file=/dev/null app", "pg_dump -f /dev/null app",
+            "pg_dump app > /dev/null", "pg_dump app | gzip > /dev/null",
             "pg_dump -h", "pg_dump app > \"$TARGET\"", "pg_dump app >> backup.dump",
             "pg_dump app > backup.dump; pytest", "pg_dump app > backup.dump 2> error.log",
             "kubectl exec db-0 -- echo pg_dump", "kubectl exec db-0 pg_dump",
@@ -197,7 +206,7 @@ class OperationSkillTests(unittest.TestCase):
 
     def test_rollout_advice_matches_named_argo_operations_and_scaling_to_zero(self) -> None:
         for command, route in (
-            ("argocd app diff service --revision candidate", "argo-release"),
+            ("argocd app diff service --revision candidate", "mainframe-argocd"),
             ("argocd app sync service --async", "argo-release"),
             ("argocd app sync service --strategy hook --revision candidate", "argo-release"),
             ("argocd app rollback service 42", "argo-release"),

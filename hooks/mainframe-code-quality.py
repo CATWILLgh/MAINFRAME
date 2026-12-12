@@ -37,6 +37,8 @@ from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
+from itertools import islice
+import fcntl
 import hashlib
 import io
 import json
@@ -46,6 +48,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import tokenize
@@ -1309,7 +1312,17 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
                   and not any(row.channel == _SYNTAX_CHANNEL for row in scan.rows)}
     if not candidates or time.monotonic() >= deadline:
         return
-    limit = min(deadline, time.monotonic() + 0.85)
+    # A newly installed macOS executable can spend >600 ms starting once.
+    # Share one cold launch allowance across the phase, within the edit deadline.
+    cold = sys.platform == "darwin"
+    limit = min(deadline, time.monotonic() + (1.75 if cold else 0.85))
+
+    def run_parser(command, **options):
+        nonlocal cold
+        if cold:
+            cold = False
+            options["timeout"] = 1.5
+        return _run_scanner(command, **options)
 
     def unavailable(path):
         lang = candidates[path]
@@ -1351,7 +1364,7 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
                 source = _read_source(path, workspace, max_bytes=max_bytes)
                 if source is None or source.revision != scan.revision:
                     continue
-                rows = analyze(binaries[lang], lang, source.text, run=_run_scanner)
+                rows = analyze(binaries[lang], lang, source.text, run=run_parser)
                 if rows is None:
                     continue
                 functions = {}
@@ -2432,31 +2445,54 @@ def _ensure_private_directory(path: Path) -> None:
 
 
 @contextmanager
-def _locked(path: Path):
-    root = path.parent
-    _ensure_private_directory(root)
-    lock = Path(f"{path}.lock")
-    for _ in range(LOCK_RETRIES):
-        try:
-            lock.mkdir(mode=0o700)
-            break
-        except FileExistsError:
-            try:
-                if time.time() - lock.stat().st_mtime > LOCK_MAX_AGE_SECONDS:
-                    lock.rmdir()
-                    continue
-            except FileNotFoundError:
-                continue
-            time.sleep(LOCK_RETRY_SECONDS)
-    else:
-        raise TimeoutError("temporary state lock is unavailable")
+def _try_claim(lock: Path):
+    """Keep the original mkdir protocol. Only reclaim a stale, unlocked inode."""
+    stale = None
     try:
-        yield
-    finally:
+        lock.mkdir(mode=0o700)
+    except FileExistsError:
         try:
-            lock.rmdir()
+            stale = lock.lstat()
+            if time.time() - stale.st_mtime <= LOCK_MAX_AGE_SECONDS:
+                yield False
+                return
         except FileNotFoundError:
-            pass
+            yield False
+            return
+    try:
+        fd = os.open(lock, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        yield False
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            current = os.fstat(fd)
+            if (not os.path.samestat(current, lock.lstat())
+                    or stale and not os.path.samestat(current, stale)):
+                yield False
+                return
+        except (BlockingIOError, FileNotFoundError):
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            lock.rmdir()
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _locked(path: Path):
+    _ensure_private_directory(path.parent)
+    for _ in range(LOCK_RETRIES):
+        with _try_claim(Path(f"{path}.lock")) as acquired:
+            if acquired:
+                yield
+                return
+        time.sleep(LOCK_RETRY_SECONDS)
+    raise TimeoutError("temporary state lock is unavailable")
 
 
 def _load(path: Path) -> tuple[dict[str, object], bool]:
@@ -2507,19 +2543,22 @@ def _save(path: Path, state: dict[str, object]) -> None:
 
 def _cleanup_stale(root: Path) -> None:
     try:
-        entries = list(root.iterdir())[:512]
+        entries = list(islice(root.iterdir(), 512))
     except FileNotFoundError:
         return
     now = time.time()
     for entry in entries:
         try:
-            age = now - entry.stat().st_mtime
-            if entry.is_dir() and entry.name.endswith(".lock") and age > LOCK_MAX_AGE_SECONDS:
-                entry.rmdir()
-            elif entry.is_file() and entry.suffix == ".json" and age > STATE_MAX_AGE_SECONDS:
-                if Path(f"{entry}.lock").exists():
-                    continue
-                entry.unlink()
+            age = now - entry.lstat().st_mtime
+            if age > LOCK_MAX_AGE_SECONDS and re.fullmatch(r"[a-f0-9]{32}\.json(?:\.[a-f0-9]{24})?\.lock", entry.name):
+                with _try_claim(entry):
+                    pass
+            elif (age > STATE_MAX_AGE_SECONDS and re.fullmatch(r"[a-f0-9]{32}\.json", entry.name)
+                  and entry.is_file() and not entry.is_symlink()):
+                # A sibling may have replaced this snapshot since directory enumeration.
+                with _try_claim(Path(f"{entry}.lock")) as acquired:
+                    if acquired and now - entry.stat().st_mtime > STATE_MAX_AGE_SECONDS:
+                        entry.unlink()
         except (FileNotFoundError, OSError):
             continue
 
@@ -3047,7 +3086,7 @@ def capture_before(
                 "channels": sorted(scan.channels),
                 "counts": _serialize_counts(scan.rows),
                 "growth": _serialize_growth(scan.growth),
-                "revision": scan.revision if scan.growth else None,
+                "revision": scan.revision,
             }
 
         path = _state_path(scope, workspace, namespace, state_root)
@@ -3216,6 +3255,7 @@ def record_after(
     operation_id: str,
     *,
     succeeded: bool = True,
+    verify_edit: Callable[[Path, str, SourceSnapshot], bool] | None = None,
     state_namespace: str = "mainframe",
     state_root: str | os.PathLike[str] | None = None,
 ) -> QualityResult:
@@ -3227,156 +3267,181 @@ def record_after(
         workspace = _workspace(workspace_root)
         path = _state_path(scope, workspace, namespace, state_root)
 
-        with _locked(path):
-            state, recovered_before = _load(path)
-            expired_before = _prune_pending(state)
-            pending = state["pending"]
-            assert isinstance(pending, dict)
-            operation_key = _state_key(operation)
-            notice_key = "operation:" + operation_key
-            if notice_key in state["notices"]:
+        _ensure_private_directory(path.parent)
+        operation_key = _state_key(operation)
+        with _try_claim(Path(f"{path}.{operation_key}.lock")) as acquired:
+            if not acquired:
                 return QualityResult()
-            _claim_issues(state, [ScanIssue(notice_key, "")])
-            snapshot = pending.pop(operation_key, None)
-            if not succeeded:
-                _save(path, state)
-                if recovered_before or expired_before:
-                    return _unavailable("after-edit verification")
-                return QualityResult()
-            if not isinstance(snapshot, dict) or not isinstance(snapshot.get("paths"), dict):
-                claimed = _claim_issues(state, [ScanIssue(
-                    "boundary:missing-snapshot",
-                    "An edit could not be paired with its before snapshot.",
-                )])
-                _save(path, state)
-                return QualityResult(advisory=_issue_advisory(claimed))
-            _save(path, state)
-
-        before_records: dict[Path, dict[str, object]] = {}
-        issues: list[ScanIssue] = []
-        deadline = time.monotonic() + SCAN_BUDGET_SECONDS
-        for raw_path, before_record in snapshot["paths"].items():
-            if not isinstance(raw_path, str) or not isinstance(before_record, dict):
-                issues.append(
-                    ScanIssue(
-                        "boundary:snapshot",
-                        "At least one before-edit snapshot had an invalid shape.",
-                    )
-                )
-                continue
-            file_path = Path(raw_path)
-            if not _inside_workspace(file_path, workspace):
-                issues.append(
-                    ScanIssue(
-                        "boundary:workspace",
-                        "At least one changed path was outside the active workspace.",
-                    )
-                )
-                continue
-            before_records[file_path] = before_record
-        scanned = _read_edit_scans(before_records, workspace, deadline)
-        issues.extend(issue for scan in scanned.values() for issue in scan.issues)
-
-        new_rows: list[tuple[Path, Occurrence]] = []
-        growth_rows: list[GrowthFinding] = []
-        unavailable = False
-        with _locked(path):
-            state, recovered_after = _load(path)
-            expired_after = _prune_pending(state)
-            active = _active_records(state)
-            growth = _growth_history(state)
-            for file_path, scan in scanned.items():
-                before_record = before_records[file_path]
-                if scan.revision is None or not _revision_matches(
-                    file_path, workspace, scan.revision
-                ):
-                    issues.append(
-                        ScanIssue(
-                            "boundary:file-revision",
-                            "A changed file moved again before its scan result could be attributed.",
-                        )
-                    )
-                    unavailable = True
-                    continue
-
-                growth_rows.extend(_growth_findings(file_path, before_record, scan, growth, snapshot["created"]))
-                unavailable = _revalidate_path(active, file_path, scan) or unavailable
-                raw_channels = before_record.get("channels", ["markers"])
-                if not isinstance(raw_channels, list) or any(
-                    not isinstance(channel, str) for channel in raw_channels
-                ):
-                    issues.append(
-                        ScanIssue(
-                            "boundary:snapshot-channels",
-                            "At least one before-edit snapshot had invalid scanner metadata.",
-                        )
-                    )
-                    unavailable = True
-                    continue
-                before_channels = set(raw_channels)
-                common_channels = before_channels.intersection(scan.channels)
-                if before_record.get("available") is not True:
-                    common_channels.clear()
-
-                before = _deserialize_counts(before_record.get("counts", {}))
-                current_rows = [
-                    row for row in scan.rows if row.channel in common_channels
-                ]
-                after_counts = Counter(row.fingerprint for row in current_rows)
-                rows_by_fingerprint: dict[str, list[Occurrence]] = {}
-                for row in current_rows:
-                    rows_by_fingerprint.setdefault(row.fingerprint, []).append(row)
-                records = active.setdefault(str(file_path), {})
-                for fingerprint, current_count in after_counts.items():
-                    representative = rows_by_fingerprint[fingerprint][0]
-                    before_data = before.get(
-                        fingerprint,
-                        (
-                            representative.label,
-                            0,
-                            representative.channel,
-                            representative.blocking,
-                        ),
-                    )
-                    label, before_count, before_channel, before_blocking = before_data
-                    if before_channel != representative.channel:
-                        before_count = 0
-                    if current_count <= before_count or fingerprint in records:
-                        continue
-                    added_rows = rows_by_fingerprint[fingerprint][before_count:current_count]
-                    new_rows.extend((file_path, row) for row in added_rows)
-                    if representative.blocking and before_blocking:
-                        records[fingerprint] = {
-                            "label": label,
-                            "baseline": before_count,
-                            "channel": representative.channel,
-                        }
-                if not records:
-                    active.pop(str(file_path), None)
-
-            if growth:
-                newest = sorted(growth.items(), key=lambda item: item[1]["updated"])
-                state["growth"] = dict(newest[-MAX_GROWTH_PATHS:])
-            else:
-                state.pop("growth", None)
-            claimed = _claim_issues(state, issues)
-            _save(path, state)
-
-        _cleanup_stale(path.parent)
-        blocking_rows = [item for item in new_rows if item[1].blocking]
-        review_rows = [item for item in new_rows if not item[1].blocking]
-        inspect = scanned[growth_rows[0].path].inspect if growth_rows else None
-        note = _join_notes(
-            _advisory(blocking_rows, workspace) if blocking_rows else None,
-            _review_advisory(review_rows, workspace) if review_rows else None,
-            _growth_advisory(growth_rows, workspace, inspect() if inspect else "") if growth_rows else None,
-            _issue_advisory(claimed),
-            _unavailable("after-edit verification").advisory
-            if recovered_before or recovered_after or expired_before or expired_after or unavailable else None,
-        )
-        return QualityResult(advisory=note)
+            return _finish_edit(path, workspace, operation_key, succeeded, verify_edit)
     except Exception:
         return _unavailable("after-edit verification")
+
+
+def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
+    with _locked(path):
+        state, recovered_before = _load(path)
+        expired_before = _prune_pending(state)
+        pending = state["pending"]
+        assert isinstance(pending, dict)
+        notice_key = "operation:" + operation_key
+        if notice_key in state["notices"]:
+            return QualityResult()
+        snapshot = pending.get(operation_key)
+        if not succeeded or not isinstance(snapshot, dict) or not isinstance(snapshot.get("paths"), dict):
+            _claim_issues(state, [ScanIssue(notice_key, "")])
+            pending.pop(operation_key, None)
+        if not succeeded:
+            _save(path, state)
+            if recovered_before or expired_before:
+                return _unavailable("after-edit verification")
+            return QualityResult()
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("paths"), dict):
+            claimed = _claim_issues(state, [ScanIssue(
+                "boundary:missing-snapshot",
+                "An edit could not be paired with its before snapshot.",
+            )])
+            _save(path, state)
+            return QualityResult(advisory=_issue_advisory(claimed))
+
+    before_records: dict[Path, dict[str, object]] = {}
+    issues: list[ScanIssue] = []
+    deadline = time.monotonic() + SCAN_BUDGET_SECONDS
+    for raw_path, before_record in snapshot["paths"].items():
+        if not isinstance(raw_path, str) or not isinstance(before_record, dict):
+            issues.append(
+                ScanIssue(
+                    "boundary:snapshot",
+                    "At least one before-edit snapshot had an invalid shape.",
+                )
+            )
+            continue
+        file_path = Path(raw_path)
+        if not _inside_workspace(file_path, workspace):
+            issues.append(
+                ScanIssue(
+                    "boundary:workspace",
+                    "At least one changed path was outside the active workspace.",
+                )
+            )
+            continue
+        if verify_edit is not None:
+            source = _read_source(file_path, workspace)
+            try:
+                verified = source and verify_edit(file_path, before_record.get("revision"), source)
+            except (OSError, ValueError, TypeError, UnicodeError):
+                verified = False
+            if not verified:
+                issues.append(ScanIssue("boundary:edit-attribution",
+                                        "Cannot isolate this edit. Review the affected diff directly."))
+                continue
+            before_record = {**before_record, "verified": source.revision}
+        before_records[file_path] = before_record
+    scanned = _read_edit_scans(before_records, workspace, deadline)
+    issues.extend(issue for scan in scanned.values() for issue in scan.issues)
+
+    new_rows: list[tuple[Path, Occurrence]] = []
+    growth_rows: list[GrowthFinding] = []
+    unavailable = False
+    with _locked(path):
+        state, recovered_after = _load(path)
+        expired_after = _prune_pending(state)
+        # Finish only the snapshot we scanned. A timeout before this save leaves
+        # it retryable. Concurrent duplicate deliveries cannot publish twice.
+        if notice_key in state["notices"] or state["pending"].get(operation_key) != snapshot:
+            return QualityResult()
+        state["pending"].pop(operation_key)
+        _claim_issues(state, [ScanIssue(notice_key, "")])
+        active = _active_records(state)
+        growth = _growth_history(state)
+        for file_path, scan in scanned.items():
+            before_record = before_records[file_path]
+            if (scan.revision is None or before_record.get("verified", scan.revision) != scan.revision
+                    or not _revision_matches(file_path, workspace, scan.revision)):
+                issues.append(
+                    ScanIssue(
+                        "boundary:file-revision",
+                        "A changed file moved again before its scan result could be attributed.",
+                    )
+                )
+                unavailable = True
+                continue
+
+            growth_rows.extend(_growth_findings(file_path, before_record, scan, growth, snapshot["created"]))
+            unavailable = _revalidate_path(active, file_path, scan) or unavailable
+            raw_channels = before_record.get("channels", ["markers"])
+            if not isinstance(raw_channels, list) or any(
+                not isinstance(channel, str) for channel in raw_channels
+            ):
+                issues.append(
+                    ScanIssue(
+                        "boundary:snapshot-channels",
+                        "At least one before-edit snapshot had invalid scanner metadata.",
+                    )
+                )
+                unavailable = True
+                continue
+            before_channels = set(raw_channels)
+            common_channels = before_channels.intersection(scan.channels)
+            if before_record.get("available") is not True:
+                common_channels.clear()
+
+            before = _deserialize_counts(before_record.get("counts", {}))
+            current_rows = [
+                row for row in scan.rows if row.channel in common_channels
+            ]
+            after_counts = Counter(row.fingerprint for row in current_rows)
+            rows_by_fingerprint: dict[str, list[Occurrence]] = {}
+            for row in current_rows:
+                rows_by_fingerprint.setdefault(row.fingerprint, []).append(row)
+            records = active.setdefault(str(file_path), {})
+            for fingerprint, current_count in after_counts.items():
+                representative = rows_by_fingerprint[fingerprint][0]
+                before_data = before.get(
+                    fingerprint,
+                    (
+                        representative.label,
+                        0,
+                        representative.channel,
+                        representative.blocking,
+                    ),
+                )
+                label, before_count, before_channel, before_blocking = before_data
+                if before_channel != representative.channel:
+                    before_count = 0
+                if current_count <= before_count or fingerprint in records:
+                    continue
+                added_rows = rows_by_fingerprint[fingerprint][before_count:current_count]
+                new_rows.extend((file_path, row) for row in added_rows)
+                if representative.blocking and before_blocking:
+                    records[fingerprint] = {
+                        "label": label,
+                        "baseline": before_count,
+                        "channel": representative.channel,
+                    }
+            if not records:
+                active.pop(str(file_path), None)
+
+        if growth:
+            newest = sorted(growth.items(), key=lambda item: item[1]["updated"])
+            state["growth"] = dict(newest[-MAX_GROWTH_PATHS:])
+        else:
+            state.pop("growth", None)
+        claimed = _claim_issues(state, issues)
+        _save(path, state)
+
+    _cleanup_stale(path.parent)
+    blocking_rows = [item for item in new_rows if item[1].blocking]
+    review_rows = [item for item in new_rows if not item[1].blocking]
+    inspect = scanned[growth_rows[0].path].inspect if growth_rows else None
+    note = _join_notes(
+        _advisory(blocking_rows, workspace) if blocking_rows else None,
+        _review_advisory(review_rows, workspace) if review_rows else None,
+        _growth_advisory(growth_rows, workspace, inspect() if inspect else "") if growth_rows else None,
+        _issue_advisory(claimed),
+        _unavailable("after-edit verification").advisory
+        if recovered_before or recovered_after or expired_before or expired_after or unavailable else None,
+    )
+    return QualityResult(advisory=note)
 
 
 def _current_unresolved(

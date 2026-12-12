@@ -289,6 +289,9 @@ fn launch(id: &Identity, pid: i32, exe: &str, cwd: &Path, root: &Path) -> Option
         argv_fields(&bytes)?
     };
     if let Some(kind) = kind(exe, &args) {
+        if matches!(exe, "node" | "nodejs") && !local_entry(root, cwd, args.get(1)?) {
+            return None;
+        }
         if kind == "Django runserver"
             && !args
                 .iter()
@@ -320,12 +323,16 @@ fn launch(id: &Identity, pid: i32, exe: &str, cwd: &Path, root: &Path) -> Option
     let next_worker = args
         .first()
         .is_some_and(|a| a.starts_with("next-server (v"))
-        || args
-            .get(1)
-            .is_some_and(|s| s.ends_with("/next/dist/server/lib/start-server.js"));
+        || args.get(1).is_some_and(|s| {
+            s.ends_with("/next/dist/server/lib/start-server.js") && local_entry(root, cwd, s)
+        });
     let label = if is_go && local_go(&parent_args, root, cwd) {
         "Go run"
-    } else if node && next_worker && kind(parent_exe, &parent_args) == Some("Next.js dev server") {
+    } else if node
+        && next_worker
+        && kind(parent_exe, &parent_args) == Some("Next.js dev server")
+        && local_entry(root, cwd, parent_args.get(1)?)
+    {
         "Next.js dev server"
     } else if node
         && watch_script(parent_exe, &parent_args)

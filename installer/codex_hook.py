@@ -49,6 +49,21 @@ FALLOW_PRE_TTL = 15 * 60
 FALLOW_ATTRIBUTION_UNAVAILABLE = "Fallow unavailable (non-blocking). Ambiguous TS/JS patch. Review the changed structure manually."
 
 
+def _begin_write(connection):
+    # SQLite's long busy backoff can starve the last writers in a synchronized burst.
+    # Retry only lock acquisition, before any effects, within one bounded window.
+    deadline = time.monotonic() + 0.75
+    connection.execute("PRAGMA busy_timeout=10")
+    while True:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            break
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+    connection.execute("PRAGMA busy_timeout=750")
+
+
 def _event_key(data: dict, kind: str) -> str | None:
     scope, operation = _scope(data), _identity(data, "tool_use_id")
     if scope and operation and isinstance(kind, str) and kind:
@@ -66,12 +81,19 @@ def _event_database(state: Path, *, create: bool) -> Path | None:
     if state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
         return None
     database = state / "events.sqlite3"
-    if database.is_symlink():
-        return None
     if create:
-        fd = os.open(database, os.O_CREAT | os.O_WRONLY, 0o600)
-        os.close(fd)
-    return database if database.is_file() else None
+        # Opening and closing an existing DB outside SQLite can drop another thread's POSIX locks.
+        try:
+            os.close(os.open(database, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            pass
+    elif not database.is_file():
+        return None
+    info = database.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_uid != os.getuid() or info.st_mode & 0o077):
+        return None
+    return database
 
 
 def claim_event(data: dict, state: Path, kind: str = "advisory", *, ttl: int = EVENT_TTL) -> bool:
@@ -80,11 +102,11 @@ def claim_event(data: dict, state: Path, kind: str = "advisory", *, ttl: int = E
     database = _event_database(state, create=True) if key else None
     if database is None:
         return False
-    with closing(sqlite3.connect(database, timeout=0.1)) as connection, connection:
+    with closing(sqlite3.connect(database, timeout=0.75)) as connection, connection:
+        _begin_write(connection)
         connection.execute(
             "CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, expires REAL)"
         )
-        connection.execute("BEGIN IMMEDIATE")
         now = time.time()
         connection.execute("DELETE FROM events WHERE expires <= ?", (now,))
         if connection.execute(
@@ -246,7 +268,7 @@ def _workspace(data: dict, *, timeout: float = 2) -> str | None:
 
 def _identity(data: dict, key: str) -> str | None:
     value = data.get(key)
-    return value if isinstance(value, str) and 0 < len(value) <= 512 else None
+    return value if isinstance(value, str) and 0 < len(value) <= 512 and value.isprintable() and value.strip() else None
 
 
 def _tool_succeeded(data: dict) -> bool:
@@ -279,7 +301,7 @@ def _patch_blocks(patch: str):
         yield match[1], match[2], body
 
 
-def _reverse_update(after: list[str], body: list[str]) -> list[str]:
+def _reverse_update(after: list[str], body: list[str], *, matches_before=None) -> list[str]:
     hunks = []
     for line in body:
         if line == "@@" or line.startswith("@@ "):
@@ -290,8 +312,8 @@ def _reverse_update(after: list[str], body: list[str]) -> list[str]:
             hunks[-1].append(line)
         else:
             raise ValueError("unsupported update hunk")
-    if not hunks:
-        raise ValueError("missing update hunk")
+    if not hunks or len(hunks) * len(after) > 16_000_000:
+        raise ValueError("missing or oversized update hunks")
     replacements = []
     previous_end = 0
     postimage = "\n" + "\n".join(after) + "\n"
@@ -302,8 +324,21 @@ def _reverse_update(after: list[str], body: list[str]) -> list[str]:
             raise ValueError("unanchored deletion")
         anchor = "\n" + "\n".join(new) + "\n"
         position = postimage.find(anchor)
-        if position < 0 or postimage.find(anchor, position + 1) >= 0:
-            raise ValueError("ambiguous or missing update")
+        if position < 0:
+            raise ValueError("missing update")
+        if postimage.find(anchor, position + 1) >= 0:
+            # One repeated anchor can still be attributed by an exact preimage hash.
+            # Fallow has no such proof. Never enumerate combinations of hunks.
+            if matches_before and len(hunks) == 1:
+                for _ in range(8):
+                    start = postimage.count("\n", 0, position)
+                    candidate = after[:start] + old + after[start + len(new):]
+                    if matches_before(candidate):
+                        return candidate
+                    position = postimage.find(anchor, position + 1)
+                    if position < 0:
+                        break
+            raise ValueError("ambiguous update")
         start = postimage.count("\n", 0, position)
         if start < previous_end:
             raise ValueError("ambiguous or overlapping update")
@@ -415,6 +450,8 @@ def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
         affected, created, diff = _fallow_diff(data, workspace, patch, additions_verified=additions_verified)
         if not affected or not diff:
             return None
+        if not claim_event(data, state, "mainframe-fallow-quality:scan", ttl=30):
+            return None
         result = detector.analyze(workspace, affected, diff, wholly_owned_paths=created, timeout_seconds=7)
         message = result.advisory or result.unavailable
         unavailable = "scanner" if result.unavailable else None
@@ -426,6 +463,48 @@ def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
     if message and claim_event(data, state, "mainframe-fallow-quality:post"):
         return _context(event, message)
     return None
+
+
+def _edit_verifier(data: dict):
+    """Match the actual update against its own preimage, even on a shared path."""
+    edits = {}
+    try:
+        for action, raw, body in _patch_blocks(_edit_patch(data, _patch(data) or "")):
+            path = Path(raw).resolve()
+            edits[path] = None if path in edits else (action, body)
+    except (OSError, RuntimeError, ValueError):
+        edits.clear()
+
+    def matches(path, revision, source):
+        entry = edits.get(path)
+        if not entry or not revision:
+            return False
+        action, body = entry
+        if action == "Delete":
+            return not source.exists
+        if not source.exists:
+            return False
+        after = source.text.splitlines()
+        if action == "Add":
+            return (revision == "missing" and all(line.startswith("+") for line in body)
+                    and after == [line[1:] for line in body])
+        # Context-free patches can omit the initial @@.
+        if body and body[0].startswith((" ", "+", "-")):
+            body = ["@@", *body]
+        def matches_before(lines):
+            for separator in ("\n", "\r\n"):
+                text = separator.join(lines)
+                if any(hashlib.sha256(candidate.encode()).hexdigest() == revision
+                       for candidate in (text, text + separator)):
+                    return True
+            return False
+
+        try:
+            return matches_before(_reverse_update(after, body, matches_before=matches_before))
+        except ValueError:
+            return False
+
+    return matches
 
 
 def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
@@ -469,6 +548,8 @@ def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
             workspace,
             operation,
             succeeded=_tool_succeeded(data),
+            **({"verify_edit": _edit_verifier(data)} if "verify_edit" in
+               (getattr(detector.record_after, "__kwdefaults__", None) or {}) else {}),
             state_namespace=ADAPTER_NAMESPACE,
             state_root=state,
         )
@@ -574,9 +655,12 @@ def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
     try:
         root = Path(workspace)
         cwd = Path(data["cwd"])
+        paths = []
         for raw in _patch_paths(patch):
             path = Path(raw)
-            (path if path.is_absolute() else cwd / path).resolve().relative_to(root)
+            absolute = (path if path.is_absolute() else cwd / path).resolve()
+            absolute.relative_to(root)
+            paths.append(absolute)
     except (OSError, RuntimeError, ValueError):
         return None
     detector = _load_detector("mainframe-commit-checkpoint")
@@ -584,7 +668,8 @@ def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
         return None
     size = min(100_000, sum(line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
                             for line in patch.splitlines()))
-    message = detector.observe(scope, workspace, operation, size, state_root=state)
+    options = {"paths": paths} if "paths" in (getattr(detector.observe, "__kwdefaults__", None) or {}) else {}
+    message = detector.observe(scope, workspace, operation, size, state_root=state, **options)
     return _context(event, message) if message else None
 
 

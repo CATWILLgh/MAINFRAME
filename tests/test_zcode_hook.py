@@ -278,6 +278,18 @@ class ZCodeHookFixture(unittest.TestCase):
             self.assertEqual(result.stdout, "")
             self.assertEqual(result.stderr, "")
 
+    def test_note_deletion_accounts_for_native_line_break(self):
+        root = self.root.resolve()
+        path = root / ".docs/todos/idea.md"
+        path.parent.mkdir(parents=True)
+        note = "# Idea\n## Суть\nA\n## Ожидаемый результат\nB\n## Ограничения\nC\n"
+        data = dict(self.payload(), tool_name="Edit", cwd=str(root),
+                    tool_input=dict(file_path=str(path), old_string="remove", new_string=""))
+        for size in (5000, 5001):
+            path.write_text(note.ljust(size, "x") + "remove\n")
+            result = self.invoke("mainframe-todo-limits", data)
+            self.assertEqual("5000" in result.stdout, size > 5000)
+
     def test_emoji_output_obeys_full_wire_byte_budget(self):
         (self.detectors / "mainframe-rg-short-replace.py").write_text(
             "def advisory_message(command): return '😀' * 100000\n"
@@ -296,7 +308,8 @@ class ZCodeHookFixture(unittest.TestCase):
             return {
                 "hook_event_name": name,
                 "tool_name": "Write",
-                "tool_input": {"file_path": str(source)},
+                "tool_input": {"file_path": str(source), "content": "package sample\n" +
+                               ("// TODO: finish behavior\n" if operation == "introduce" else "")},
                 "session_id": "quality-session",
                 "tool_use_id": operation,
                 "cwd": str(project),
@@ -336,7 +349,7 @@ class ZCodeHookFixture(unittest.TestCase):
                 event = {
                     "hook_event_name": "PreToolUse",
                     "tool_name": "Write",
-                    "tool_input": {"file_path": str(path)},
+                    "tool_input": {"file_path": str(path), "content": source},
                     "session_id": "quality-first-write",
                     "tool_use_id": filename,
                     "cwd": str(project),

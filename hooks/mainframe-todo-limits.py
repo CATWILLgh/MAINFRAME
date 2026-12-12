@@ -142,7 +142,7 @@ def check_write(workspace, path, content):
     return _check(root, p, relative, before, content, {})
 
 
-def check_edit(workspace, path, old, new, replace_all=False, *, blank_characters=None):
+def check_edit(workspace, path, old, new, replace_all=False, *, blank_characters=None, deletion_match=None):
     target = _target(workspace, path)
     if (target is None or not isinstance(old, str) or not isinstance(new, str)
             or (not old and blank_characters is None)):
@@ -155,6 +155,9 @@ def check_edit(workspace, path, old, new, replace_all=False, *, blank_characters
         count = before.count(old)
         if not count or (not replace_all and count != 1):
             return None
+        if not new and deletion_match:
+            old = deletion_match(before, old)
+            count = before.count(old)
         count = count if replace_all else 1
         if str(relative) == '.docs/todo':
             size = len(before.encode('utf-8')) + count * (len(new.encode('utf-8')) - len(old.encode('utf-8')))

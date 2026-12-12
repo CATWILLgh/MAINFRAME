@@ -24,9 +24,8 @@ MAX_EVENTS = 4096
 MAX_SCOPES = 128
 
 MESSAGE = (
-    "Commit checkpoint. If permitted, verify the next coherent result and make a local "
-    "Conventional Commit of only your completed changes. Preserve unrelated work. "
-    "Do not push for this reminder."
+    "Commit checkpoint. If permitted, verify and locally commit only your completed changes "
+    "as a Conventional Commit. Preserve unrelated work. This reminder never authorizes a push."
 )
 
 
@@ -62,16 +61,32 @@ def _git_identity(workspace: str) -> tuple[str, str] | None:
     return str(Path(root).resolve()), head
 
 
-def _has_changes(workspace: str) -> bool | None:
+def _has_changes(workspace: str, paths=()) -> bool | None:
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
-    result = subprocess.run(["git", "-C", workspace, "status", "--porcelain", "--untracked-files=normal"],
+    result = subprocess.run(["git", "-C", workspace, "--literal-pathspecs", "status", "--porcelain",
+                             "--untracked-files=normal", "--", *paths],
                             env=env, capture_output=True, timeout=1, check=False)
     return bool(result.stdout) if result.returncode == 0 else None
 
 
+def _begin_write(connection):
+    # SQLite's long busy backoff can starve the last writers in a synchronized burst.
+    # Retry only lock acquisition, before any effects, within one bounded window.
+    deadline = time.monotonic() + 0.75
+    connection.execute("PRAGMA busy_timeout=10")
+    while True:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            break
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+    connection.execute("PRAGMA busy_timeout=750")
+
+
 def observe(scope: str, workspace: str, event_id: str, changed_lines: int = 0,
-            *, state_root: Path) -> str | None:
+            *, state_root: Path, paths=None) -> str | None:
     """Observe one successful native edit. Failure is neutral and creates no advice."""
     if (not all(isinstance(value, str) and 0 < len(value) <= 4096
                 for value in (scope, workspace, event_id))
@@ -80,6 +95,7 @@ def observe(scope: str, workspace: str, event_id: str, changed_lines: int = 0,
             or not 0 <= changed_lines <= 100_000):
         return None
     try:
+        now = time.time()
         identity = _git_identity(workspace)
         if identity is None:
             return None
@@ -91,45 +107,67 @@ def observe(scope: str, workspace: str, event_id: str, changed_lines: int = 0,
         if state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
             return None
         database = state / "commit-checkpoint.sqlite3"
-        if database.is_symlink():
+        # Opening and closing an existing DB outside SQLite can drop another thread's POSIX locks.
+        try:
+            os.close(os.open(database, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            pass
+        info = database.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.getuid() or info.st_mode & 0o077):
             return None
-        fd = os.open(database, os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(fd, "wb") as stream:
-            metadata = os.fstat(stream.fileno())
-            if (metadata.st_uid != os.getuid() or metadata.st_mode & 0o077
-                    or not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1):
-                return None
         key = hashlib.sha256((scope + "\0" + root).encode()).hexdigest()
         event_key = hashlib.sha256((key + "\0" + event_id).encode()).hexdigest()
         head_key = hashlib.sha256(head.encode()).hexdigest()
-        now = time.time()
-        with closing(sqlite3.connect(database, timeout=0.2)) as connection, connection:
+        with closing(sqlite3.connect(database, timeout=0.75)) as connection, connection:
+            _begin_write(connection)
             connection.execute("CREATE TABLE IF NOT EXISTS counters "
                                "(scope TEXT PRIMARY KEY, head TEXT, edits INTEGER, lines INTEGER, warned REAL, expires REAL)")
             connection.execute("CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, expires REAL)")
-            connection.execute("BEGIN IMMEDIATE")
             connection.execute("DELETE FROM events WHERE expires <= ?", (now,))
             connection.execute("DELETE FROM counters WHERE expires <= ?", (now,))
             if connection.execute("SELECT 1 FROM events WHERE id=?", (event_key,)).fetchone():
                 return None
             if connection.execute("SELECT count(*) FROM events").fetchone()[0] >= MAX_EVENTS:
                 return None
-            row = connection.execute("SELECT head, edits, lines, warned FROM counters WHERE scope=?", (key,)).fetchone()
+            row = connection.execute("SELECT head, edits, lines, warned, expires FROM counters WHERE scope=?", (key,)).fetchone()
             if row is None and connection.execute("SELECT count(*) FROM counters").fetchone()[0] >= MAX_SCOPES:
                 return None
-            edits, lines, warned = row[1:] if row and row[0] == head_key else (0, 0, None)
+            expires = now + TTL_SECONDS
+            if row:
+                if row[0] != head_key and row[4] > expires:
+                    return None  # An older Git observation cannot replace a newer HEAD.
+                expires = max(expires, row[4])
+            edits, lines, warned = row[1:4] if row and row[0] == head_key else (0, 0, None)
+            previous = edits, lines
             edits, lines = min(edits + 1, 1_000_000), min(lines + changed_lines, 1_000_000)
             due = (edits >= EDIT_THRESHOLD or lines >= LINE_THRESHOLD)
             due = due and (warned is None or now - warned >= COOLDOWN_SECONDS)
-            clean = False
-            if due:
-                changes = _has_changes(root)
-                clean = changes is False
-                due = changes is True
             connection.execute("INSERT INTO events VALUES (?, ?)", (event_key, now + TTL_SECONDS))
             connection.execute("INSERT OR REPLACE INTO counters VALUES (?, ?, ?, ?, ?, ?)",
-                               (key, head_key, 0 if due or clean else edits, 0 if due or clean else lines,
-                                now if due else warned, now + TTL_SECONDS))
-            return MESSAGE if due else None
-    except (OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError, UnicodeError):
+                               (key, head_key, edits, lines, warned, expires))
+            if not due:
+                return None
+            # A slow status must not stall other agents. Claim only this unchanged
+            # crossing. A later edit owns its own check and a new HEAD resets it.
+            connection.commit()
+            retained = (0, 0)
+            if paths is not None:
+                if not 0 < len(paths) <= 64:
+                    return None
+                relative = [str(Path(path).resolve().relative_to(root)) for path in paths]
+                changes = _has_changes(root, relative)
+                if changes is False and _has_changes(root) is not False:
+                    retained = previous  # A clean last path cannot erase earlier work.
+            else:
+                changes = _has_changes(root)
+            if changes is None or _git_identity(workspace) != identity:
+                return None
+            _begin_write(connection)
+            updated = connection.execute(
+                "UPDATE counters SET edits=?, lines=?, warned=? "
+                "WHERE scope=? AND head=? AND edits=? AND lines=? AND warned IS ?",
+                (*retained, now if changes else warned, key, head_key, edits, lines, warned))
+            return MESSAGE if changes and updated.rowcount else None
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError, UnicodeError):
         return None

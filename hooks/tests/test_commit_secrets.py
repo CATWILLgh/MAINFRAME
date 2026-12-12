@@ -124,6 +124,17 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
         subprocess.run([sys.executable, "-c", script, str(SOURCE), str(self.root), str(fifo)],
                        check=True, timeout=3)
 
+    def test_help_and_unrelated_oversized_input_need_no_commit_inspection(self):
+        (self.root / "fixture").write_text(_token())
+        self.git("add", "fixture")
+        for command in ("git commit -h", "git commit --help", "printf " + "x" * 100001,
+                        "env -i true; printf '%s' 'git commit example '"):
+            with self.subTest(command=command[:25]):
+                self.assertEqual(self.check(command), DETECTOR.CheckResult())
+        self.assertIsNone(DETECTOR.check_context_free_metadata("git commit -h -m " + _token()).block_reason)
+        self.assertIsNotNone(self.check("git commit -m -h").block_reason)
+        self.assertIsNotNone(self.check("git commit -m " + _token() + " -- -h").block_reason)
+
     def test_staged_secret_blocks_without_exposing_value(self) -> None:
         token = _token()
         (self.root / ".env").write_text(f"TOKEN={token}\n", encoding="utf-8")

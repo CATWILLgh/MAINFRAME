@@ -65,6 +65,14 @@ class RgShortReplaceTests(unittest.TestCase):
         self.assertEqual(DETECTOR.short_replace_options("true &&(rg -r value foo)"), ["-r"])
         self.assertIsNone(DETECTOR.advisory_message("echo 'true &&(rg -r value foo)'"))
 
+    def test_help_and_inert_examples_never_spend_a_notice(self):
+        for command in ("rg --help -r nonsense", "rg --version -r data", "false && rg -r x",
+                        "true || rg -r x", "exit 0; rg -r x",
+                        "cat <<'DOC' > example.txt\nrg -r value foo\nDOC"):
+            self.assertIsNone(DETECTOR.advisory_message(command))
+        self.assertTrue(DETECTOR.advisory_message("rg -e --help -r value ."))
+        self.assertTrue(DETECTOR.advisory_message("false && echo ok; rg -r value ."))
+
     def test_only_plain_literal_cat_heredoc_is_inert(self) -> None:
         example = 'cat << "DOC"\nrg -r value foo\nDOC\n'
         self.assertIsNone(DETECTOR.advisory_message(example))
