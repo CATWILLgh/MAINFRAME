@@ -1,8 +1,8 @@
 # Function growth measurement
 
 Keep the [growth policy](../../hooks/README.md#adapt-mainframe-code-quality)
-in the shared hook. The native boundary supplies named spans. Ship one
-grammar at a time with its identity rules, failure cases and cost.
+in the shared hook. The native boundary supplies named spans. Evaluate each
+added dialect for identity rules, failure cases and cost.
 
 ## Choice for Go
 
@@ -15,7 +15,7 @@ grammar at a time with its identity rules, failure cases and cost.
   adds a second executable, build and verification path for one language.
 - The [published rust-code-analysis language list](https://docs.rs/rust-code-analysis/latest/rust_code_analysis/enum.LANG.html)
   omits Go. [Fallow](https://github.com/fallow-rs/fallow) already handles
-  JS/TS analysis. Keep that coverage and check overlap before adding grammars.
+  JS/TS analysis. See the [JS/TS comparison](#javascript-and-typescript).
 - [ast-grep](https://ast-grep.github.io/guide/introduction.html) uses Tree-sitter.
   Its [built-in languages](https://ast-grep.github.io/reference/languages.html)
   include Go but omit Dart, Vue and Svelte. A general search tool still needs
@@ -65,3 +65,51 @@ these results do not establish a precise end-to-end overhead.
 Repeat the [behavior checks](../../CONTRIBUTING.md#validate-the-change) on
 parser upgrades. Reassess the tradeoff if a grammar adds material launch cost,
 misses real declarations or requires new packaging.
+
+## JavaScript and TypeScript
+
+[Fallow](https://github.com/fallow-rs/fallow) 2.92.1 analyzed two straight-line
+functions over 100 lines without a complexity finding. Oxlint 1.67.0's
+[line rule](https://oxc.rs/docs/guide/usage/linter/rules/eslint/max-lines-per-function.html)
+gave a span but no stable component binding for a `memo` callback. Keep
+both existing checks. Use [JS/JSX](https://github.com/tree-sitter/tree-sitter-javascript)
+and [separate TS and TSX grammars](https://github.com/tree-sitter/tree-sitter-typescript)
+for function identity. [React memo](https://react.dev/reference/react/memo),
+[forwardRef](https://react.dev/reference/react/forwardRef) and
+[useCallback](https://react.dev/reference/react/useCallback) take the relevant
+function first. See the [limits of syntactic matching](../../hooks/README.md#adapt-mainframe-code-quality).
+
+On macOS ARM64, the release binary grew from 1,318,768 bytes at `45d5114` to
+4,625,808 bytes with two added crates. A separate [Oxc](https://docs.rs/oxc_parser/)
+0.162.0 parser-only trial produced a 1,731,904-byte executable with 80 locked
+dependencies, including the visitor library. That trial excluded the hook,
+identity logic and output protocol. Reuse the current parser and release path.
+
+Compare qualified names, physical starts and inclusive lengths against
+[TypeScript](https://github.com/microsoft/TypeScript/wiki/Using-the-Compiler-API)
+6.0.3 `createSourceFile` with the same binding policy. The sample comprised
+80 tracked JS-family files in MAINFRAME and the direct TS/TSX sources of
+[TanStack](https://github.com/TanStack/query) query-core and react-query
+5.108.7. All 1,028 selected spans matched across 142 files, including eight
+spans in five TSX files. This is a sample of the supported forms.
+
+For the optional scan alone, two warmed snapshots including digest checks
+took median 13–15 ms at 100 lines and 14–20 ms at 800 across JS, TS and TSX
+(20 pairs per case). In both registered Desktop fixtures a 100 → 101 edit
+with 30 branches delivered one size review and one Fallow cyclomatic finding.
+With nine warmed pairs per cell including Fallow, the candidate medians
+were 817–858 ms at 100 lines and 818–1,068 ms at 800. The two controls
+varied by up to 90 ms. Avoid inferring precise overhead from these totals.
+
+To isolate the cost on existing paths, interleave two `45d5114` controls
+and the larger binary in fresh profiles without prior edits. Time a silent
+registered Bash pre-hook and two direct Go transport calls (digest checks
+and identical 100-line spans). Medians over 15 warmed samples in ms show
+about 1–1.5 ms extra per shell call and 3 ms per Go pair on this machine.
+
+| Case | Control A | Control B | With JS/TS |
+| --- | ---: | ---: | ---: |
+| Codex shell | 8.41 | 8.39 | 9.86 |
+| ZCode shell | 9.29 | 9.08 | 10.39 |
+| Codex Go pair | 7.21 | 7.27 | 10.20 |
+| ZCode Go pair | 7.66 | 7.63 | 10.75 |

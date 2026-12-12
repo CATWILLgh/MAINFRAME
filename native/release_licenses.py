@@ -27,6 +27,11 @@ def main(destination: Path, musl_notice: Path):
             directory = Path(package["manifest_path"]).parent
             notices = sorted(path for path in directory.iterdir() if path.is_file()
                              and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "UNLICENSE")))
+            # 0.23.2 omits the MIT notice from the published crate.
+            if not notices and (package["name"], package["version"]) == ("tree-sitter-typescript", "0.23.2"):
+                archive.write(root / "LICENSES/TreeSitterTypeScript-MIT.txt",
+                              "crates/tree-sitter-typescript-0.23.2/LICENSE")
+                continue
             if not notices:
                 raise ValueError(f"No license file in locked package {package['name']}")
             # Some crates bundle separately licensed sources (e.g. Unicode tables).

@@ -1031,7 +1031,13 @@ def _occurrence(
 
 FILE_LENGTH_THRESHOLD = 400
 NATIVE_FUNCTIONS = None  # Optional transport factory supplied by the adapter.
-FUNCTION_LIMITS = {"Python function": 60, "Go function": 100}
+_NATIVE_DIALECT = {
+    **dict.fromkeys(_NODE_EXTENSIONS - _TS_EXTENSIONS, "js"),
+    **dict.fromkeys(_TS_EXTENSIONS, "ts"), ".tsx": "tsx", ".go": "go",
+}
+_FUNCTION_KIND = {"js": "JavaScript function", "ts": "TypeScript function",
+                  "tsx": "TypeScript function", "go": "Go function"}
+FUNCTION_LIMITS = {"Python function": 60, **dict.fromkeys(_FUNCTION_KIND.values(), 100)}
 FILE_GROWTH_STEP = 200
 FUNCTION_GROWTH_STEP = 40
 MAX_GROWTH_PATHS = 64
@@ -1286,38 +1292,47 @@ class _FunctionMetricVisitor(ast.NodeVisitor):
 def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline: float) -> None:
     if NATIVE_FUNCTIONS is None:
         return
-    candidates = [p for p, scan in scans.items() if p.suffix.lower() == ".go" and scan.growth
-                  and not any(row.channel == _SYNTAX_CHANNEL for row in scan.rows)]
+    candidates = {p: _NATIVE_DIALECT[p.suffix.lower()] for p, scan in scans.items()
+                  if p.suffix.lower() in _NATIVE_DIALECT and scan.growth
+                  and not any(row.channel == _SYNTAX_CHANNEL for row in scan.rows)}
     if not candidates or time.monotonic() >= deadline:
         return
     limit = min(deadline, time.monotonic() + 0.85)
-    issue = ScanIssue("scanner:go-functions", "Go function growth review was unavailable.")
+
+    def unavailable(path):
+        lang = candidates[path]
+        issue = ScanIssue(f"scanner:{lang}-functions", f"{_FUNCTION_KIND[lang]} growth review was unavailable.")
+        scan = scans[path]
+        scans[path] = scan._replace(issues=scan.issues + (issue,))
+
     try:
         transport = NATIVE_FUNCTIONS()
         if transport is None:
             return
-        binary = transport.resolve()
-        if binary is None:
+        binaries = transport.resolve(set(candidates.values()))
+        if not binaries:
             return
-        max_bytes, analyze = transport.MAX_SOURCE, transport.go
+        max_bytes, analyze = transport.MAX_SOURCE, transport.spans
         if type(max_bytes) is not int or not 0 < max_bytes <= MAX_FILE_BYTES or not callable(analyze):
             raise ValueError("invalid function transport")
     except Exception:  # Optional adapter loading must never invalidate completed scans.
-        first = scans[candidates[0]]
-        scans[candidates[0]] = first._replace(issues=first.issues + (issue,))
+        unavailable(next(iter(candidates)))
         return
     token = _SCAN_DEADLINE.set(limit)
     try:
-        for path in candidates:
-            scan = scans[path]
-            if time.monotonic() >= limit:
-                scans[path] = scan._replace(issues=scan.issues + (issue,))
-                break
+        # JS/TS work must not consume the existing Go pass's remaining budget.
+        for path, lang in sorted(candidates.items(), key=lambda item: item[1] != "go"):
             try:
+                if lang not in binaries:
+                    continue
+                if time.monotonic() >= limit:
+                    unavailable(path)
+                    break
+                scan = scans[path]
                 source = _read_source(path, workspace, max_bytes=max_bytes)
                 if source is None or source.revision != scan.revision:
                     continue
-                rows = analyze(binary, source.text, run=_run_scanner)
+                rows = analyze(binaries[lang], lang, source.text, run=_run_scanner)
                 if rows is None:
                     continue
                 functions = {}
@@ -1326,7 +1341,7 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
                     functions[key] = None if key in functions else FunctionMetric(name, line, lines)
                 scans[path] = scan._replace(growth=scan.growth._replace(functions=functions))
             except Exception:  # Keep transport failures local to this path.
-                scans[path] = scan._replace(issues=scan.issues + (issue,))
+                unavailable(path)
     finally:
         _SCAN_DEADLINE.reset(token)
 
@@ -1390,7 +1405,7 @@ def _growth_findings(
     findings = []
     remaining = {}
 
-    kind = "Go function" if path.suffix.lower() == ".go" else "Python function"
+    kind = _FUNCTION_KIND.get(_NATIVE_DIALECT.get(path.suffix.lower()), "Python function")
 
     def measure(key, old, size, limit, step, function=None):
         if type(old) is not int or old < 0 or size <= limit:
@@ -3027,7 +3042,16 @@ def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> st
 
 def _growth_advisory(rows: list[GrowthFinding], workspace: Path) -> str:
     locations: list[str] = []
-    for row in rows:
+    for i, row in enumerate(rows):
+        # The context compactor may retain only one row. Put related deltas
+        # on opposite sides of the path so middle elision preserves both.
+        if row.kind == "file" and i + 1 < len(rows) and rows[i + 1].path == row.path:
+            continue
+        if row.name and i and rows[i - 1].kind == "file" and rows[i - 1].path == row.path:
+            file = rows[i - 1]
+            locations.append(f"file {file.before} -> {file.after} · {_display_path(row.path, workspace)}:"
+                             f"{row.line} · `{row.name}` {row.before} -> {row.after}")
+            continue
         path = _display_path(row.path, workspace)
         limit = FILE_LENGTH_THRESHOLD if row.kind == "file" else FUNCTION_LIMITS[row.kind]
         if row.name:

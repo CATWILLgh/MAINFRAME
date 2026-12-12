@@ -5,21 +5,41 @@ import re
 import subprocess
 import tempfile
 
+from .function_metrics import PINS
 from .core import Conflict, digest, observed, regular_bytes
+
+
+def _probe_metrics(probe, checksum):
+    samples = {
+        "go": (b"package p\nfunc F() {}\n", 2),
+        "js": (b"const F = () => <div/>;", 1),
+        "ts": (b"const F = (v: unknown) => <string>v;", 1),
+        "tsx": (b"const F = React.memo((p: Props) => <div/>);", 1),
+    }
+    pins = {}
+    for language, (source, line) in samples.items():
+        try:
+            result = subprocess.run([probe, "functions-v1", language], input=source,
+                                    capture_output=True, timeout=1)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if (result.returncode, result.stdout, result.stderr) == (0, f'[["F",{line},1]]'.encode(), b""):
+            pins[PINS[language]] = checksum
+    return pins
 
 
 def prepare(adapter, product, previous, artifacts, build, python_hooks):
     """Probe only explicitly supplied binaries, never run a profile file in plan."""
     prior = previous.get("dispatch_sha256")
     if python_hooks or (build is None and prior is None):
-        return None, False
+        return None, {}
     if build is not None:
         source, checksum = build
         if not source.is_absolute() or not os.access(source, os.X_OK):
             raise Conflict("Supply the absolute path to an executable native hook build.")
     else:
         checksum = prior
-        metrics = previous.get("function_metrics_sha256") == checksum
+        metrics = {pin: checksum for pin in PINS.values() if previous.get(pin) == checksum}
     if not isinstance(checksum, str) or not re.fullmatch("[0-9a-f]{64}", checksum):
         raise Conflict("Expected a complete native hook SHA-256.")
     path = adapter.hooks / ("mainframe-hooks-" + checksum)
@@ -50,13 +70,7 @@ def prepare(adapter, product, previous, artifacts, build, python_hooks):
                                     capture_output=True, timeout=5)
             if (result.returncode, result.stdout, result.stderr) != (0, b"dispatch-v1\n", b""):
                 raise Conflict("Rebuild mainframe-hooks against the current bridge and detectors.")
-            # Older dispatch builds remain usable without syntax metrics.
-            try:
-                sample = subprocess.run([probe, "functions-v1", "go"], input=b"package p\nfunc F() {}\n",
-                                        capture_output=True, timeout=5)
-                metrics = (sample.returncode, sample.stdout, sample.stderr) == (0, b'[["F",2,1]]', b"")
-            except (OSError, subprocess.TimeoutExpired):
-                metrics = False
+            metrics = _probe_metrics(probe, checksum)
     if not os.access("/usr/bin/openssl", os.X_OK):
         raise Conflict("Native callback verification requires /usr/bin/openssl.")
     artifacts[path] = (data, 0o700, "hook transport native", False)

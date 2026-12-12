@@ -51,10 +51,11 @@ python3 -B install.py zcode plan --surface desktop \
 
 The checksum binds the chosen bytes. Establish trust in the build first.
 Even `plan` and `verify` run the supplied executable's `--check-dispatch` in
-a temporary layout with planned Python sources and probe `functions-v1 go`
-with a synthetic function. They download nothing. Only a successful span
-probe pins `function_metrics_sha256` to the selected dispatch digest.
-Dispatch-only builds keep file advice. Rollback removes the pin.
+a temporary layout with planned Python sources. They also probe `functions-v1`
+using synthetic Go, JS, TS and TSX inputs. They download nothing.
+[Each dialect](../../installer/function_metrics.py) requires its own successful
+probe bound to the dispatch digest. Retained Go-only builds keep their original
+pin. Dispatch-only builds keep file advice. Rollback removes the pins.
 Review the plan scope before an authorized `apply`. Repeat with `verify`
 using the same options. For rollback, replace both build options with
 `--python-hooks` throughout. This returns the selected callbacks to Python.
@@ -90,22 +91,24 @@ after a policy change to restore matching shortcuts. ZCode Bash with an
 existing session database goes directly to Python to refresh the root TTL.
 Python retains checkpoint, quality decisions and completion checks.
 
-For Go edits the [transport](../../installer/function_metrics.py) checks the
+For Go and JS/TS edits the [transport](../../installer/function_metrics.py) checks the
 installation receipt, ownership, mode and SHA-256 before invoking the optional
 [parser](../../native/mainframe-hooks/src/functions.rs) on stdin. The
-[Go grammar](https://github.com/tree-sitter/tree-sitter-go) and
-[Tree-sitter](https://tree-sitter.github.io/tree-sitter/) compile into the
-binary. No parser install, project build or SDK is needed for spans.
-The independent syntax check still uses `gofmt`.
+[Go](https://github.com/tree-sitter/tree-sitter-go),
+[JS/JSX](https://github.com/tree-sitter/tree-sitter-javascript) and
+[TS and TSX](https://github.com/tree-sitter/tree-sitter-typescript) grammars
+compile into the binary. No parser install, project build or SDK is needed
+for spans. Syntax checks still use `gofmt` and Oxlint.
 
-Run after existing edit checks, within their deadline. Allow 850 ms per
+Run after existing edit checks, within their deadline, with Go first on
+mixed patches. Allow 850 ms per
 phase and 600 ms per child. Limit each snapshot to 256 KiB UTF-8, 1,024
 functions, 256 bytes per qualified name and 64 KiB of JSON output.
 Exit 0 returns complete `[name, startLine, lineCount]` rows. Exit 2 skips
 incomplete or out-of-bounds inputs. Operational failures get a bounded
 advisory once per scope. Preserve [file growth and blockers](../../hooks/README.md#adapt-mainframe-code-quality)
-independently. After activation verify a Go method growing from 100 to 101
-lines produces one post-edit review and no completion block.
+independently. After activation verify a Go method and a TSX component each
+produce one post-edit review at 100 → 101 lines and no completion block.
 
 Measure local launch cost with `python3 -B native/mainframe-hooks/tests/benchmark.py "$binary"`.
 The fixture interleaves two Python controls with the accelerated registration

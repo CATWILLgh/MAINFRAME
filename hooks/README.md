@@ -422,7 +422,7 @@ named functions and methods with usable measurements on both sides.
 | --- | --- | --- |
 | `CODE_EXTENSIONS` except SQL | Cross from ≤400 to >400 lines | 200 more lines |
 | Python via AST | Cross from ≤60 to >60 lines | 40 more lines |
-| Go with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
+| Go, JS/JSX and TS/TSX with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
 
 For Go, count from `func` through the closing brace. Match methods by
 [receiver base type](https://go.dev/ref/spec#Method_declarations) and name,
@@ -430,6 +430,18 @@ independent of parameter names, pointer syntax and type arguments. Skip
 anonymous functions, blank names, declarations without bodies, ambiguous
 names such as repeated `init`, partial parses and reported syntax errors.
 This measures structure without resolving types or building the package.
+
+For JS/JSX (`.js`, `.jsx`, `.mjs`, `.cjs`) and TypeScript (`.ts`, `.mts`,
+`.cts`, `.tsx`), count the callable from its syntax start through its body,
+including expression-bodied arrows. Use the lexical owner and binding name
+for declarations, variables, class members and object properties. Ignore
+bodyless overloads, dynamic keys and unbound callbacks. Use `default` for
+anonymous default exports. Follow the first argument of `memo`, `forwardRef`
+and `useCallback`, including nested calls and the `React.` prefix. These are
+spelling conventions, without import resolution. Aliases may be missed and
+same-named helpers may match. Do not infer framework identity.
+Keep [Fallow](#adapt-mainframe-fallow-quality) complexity and clone advice
+independent. A simple, long function can warrant a size review alone.
 
 For already large code, measure net growth from the first observed size or
 the last threshold reached. Subtract reductions and restart from a new low.

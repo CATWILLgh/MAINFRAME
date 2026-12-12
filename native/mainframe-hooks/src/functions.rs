@@ -1,10 +1,14 @@
 //! One bounded source snapshot per invocation. Never open project files.
+mod javascript;
+
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use tree_sitter::{Node, Parser};
 
 const MAX_SOURCE: usize = 256 * 1024;
 const MAX_OUTPUT: usize = 64 * 1024;
+const MAX_FUNCTIONS: usize = 1024;
+const MAX_NAME_BYTES: usize = 256;
 type Function = (String, usize, usize);
 
 fn only_child(node: Node<'_>) -> Option<Node<'_>> {
@@ -29,14 +33,29 @@ fn receiver(method: Node<'_>) -> Option<Node<'_>> {
     }
 }
 
-fn go(source: &[u8]) -> Option<Vec<Function>> {
+fn parse(language: &str, source: &[u8]) -> Option<Vec<Function>> {
+    let grammar = match language {
+        "go" => tree_sitter_go::LANGUAGE,
+        "js" => tree_sitter_javascript::LANGUAGE,
+        "ts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        "tsx" => tree_sitter_typescript::LANGUAGE_TSX,
+        _ => return None,
+    };
     let mut parser = Parser::new();
-    parser.set_language(&tree_sitter_go::LANGUAGE.into()).ok()?;
+    parser.set_language(&grammar.into()).ok()?;
     let tree = parser.parse(source, None)?;
     let root = tree.root_node();
     if root.has_error() {
         return None;
     }
+    if language == "go" {
+        go(root, source)
+    } else {
+        javascript::collect(root, source)
+    }
+}
+
+fn go(root: Node<'_>, source: &[u8]) -> Option<Vec<Function>> {
     // The grammar also accepts documentation snippets with top-level statements.
     // Require file structure except for the empty snapshot of a new path.
     if source.is_empty() {
@@ -74,7 +93,7 @@ fn go(source: &[u8]) -> Option<Vec<Function>> {
         };
         let first = node.start_position().row;
         let lines = body.end_position().row - first + 1;
-        if functions.len() == 1024 || qualified.len() > 256 {
+        if functions.len() == MAX_FUNCTIONS || qualified.len() > MAX_NAME_BYTES {
             return None;
         }
         functions.push((qualified, first + 1, lines));
@@ -82,7 +101,7 @@ fn go(source: &[u8]) -> Option<Vec<Function>> {
     Some(functions)
 }
 
-pub(super) fn run() -> io::Result<ExitCode> {
+pub(super) fn run(language: &str) -> io::Result<ExitCode> {
     let mut input = Vec::new();
     io::stdin()
         .lock()
@@ -91,7 +110,7 @@ pub(super) fn run() -> io::Result<ExitCode> {
     if input.len() > MAX_SOURCE || std::str::from_utf8(&input).is_err() || input.contains(&0) {
         return Ok(ExitCode::from(2));
     }
-    let Some(functions) = go(&input) else {
+    let Some(functions) = parse(language, &input) else {
         return Ok(ExitCode::from(2));
     };
     let output = serde_json::to_vec(&functions)?;
@@ -122,7 +141,7 @@ func External()
 func _() {}
 "#;
         assert_eq!(
-            go(source.as_bytes()).unwrap(),
+            parse("go", source.as_bytes()).unwrap(),
             [
                 ("Load".to_string(), 3, 5),
                 ("Store.Sync".to_string(), 8, 1),
@@ -140,15 +159,15 @@ func _() {}
             "package p\nfunc F() {}\nprintln(1)\n",
             "package p\nfunc F() {}\nimport \"x\"",
         ] {
-            assert!(go(text.as_bytes()).is_none(), "{text}");
+            assert!(parse("go", text.as_bytes()).is_none(), "{text}");
         }
     }
 
     #[test]
     fn never_use_partial_results() {
-        assert_eq!(go(b"").unwrap(), []);
-        assert!(go(b"package p\nfunc Valid() {}\nfunc Incomplete() {").is_none());
+        assert_eq!(parse("go", b"").unwrap(), []);
+        assert!(parse("go", b"package p\nfunc Valid() {}\nfunc Incomplete() {").is_none());
         let many = format!("package p\n{}", "func init() {}\n".repeat(1025));
-        assert!(go(many.as_bytes()).is_none());
+        assert!(parse("go", many.as_bytes()).is_none());
     }
 }

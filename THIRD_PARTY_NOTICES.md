@@ -1,12 +1,18 @@
 # Third-party material
 
-## Native selection executable
+## Native hook executable
 
 The native hook release includes `native-hooks-licenses.zip` beside its four
 executables. It contains the MAINFRAME license, upstream notices from the exact
 locked Cargo packages, Rust standard library notices, and the Linux musl notice.
 Keep that archive with the binaries when redistributing them.
 [Release and verification guide](docs/installation/native-hook-releases.md)
+
+The published `tree-sitter-typescript` 0.23.2 crate omits its MIT notice.
+The [release packer](native/release_licenses.py) includes the
+[local copy](LICENSES/TreeSitterTypeScript-MIT.txt) from the
+[crate's source revision](https://github.com/tree-sitter/tree-sitter-typescript/blob/f975a621f4e7f532fe322e13c4f79495e0a7b2e7/LICENSE).
+Recheck the notice when updating the grammar.
 
 ## Frontend design references
 

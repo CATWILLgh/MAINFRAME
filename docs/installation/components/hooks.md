@@ -197,7 +197,7 @@ probes use temporary log/settings paths without the user's application token.
 The Go, Dart, and Rust syntax checks use existing SDK executables. Rust also
 discovers local rustup toolchains when `rustfmt` is absent from `PATH`. A
 missing SDK produces one advisory per execution scope when a file of that
-language is edited. For Go function spans, install the shared
+language is edited. For Go and JS/TS function spans, install the shared
 [Desktop transport](../../../installer/function_metrics.py) beside the quality
 detector. Only a [verified local build](../native-hook-releases.md#local-desktop-acceleration)
 activates this optional pass. Keep SDK syntax evidence independent.

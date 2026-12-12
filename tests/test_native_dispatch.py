@@ -63,7 +63,7 @@ class NativeDispatchTests(unittest.TestCase):
             with self.subTest(product=product):
                 adapter = self.adapter(product)
                 self.apply(adapter)
-                self.assertNotIn("function_metrics_sha256", adapter.receipt())
+                self.assertFalse(any(k.endswith("function_metrics_sha256") for k in adapter.receipt()))
                 build = (self.binary, self.checksum)
                 report = self.apply(adapter, dispatch_build=build)
                 if product == "codex":
@@ -71,7 +71,9 @@ class NativeDispatchTests(unittest.TestCase):
                 self.assertEqual(adapter.plan()[1]["changes"], [])
                 receipt = adapter.receipt()
                 self.assertEqual(receipt["dispatch_sha256"], self.checksum)
-                self.assertEqual(receipt.get("function_metrics_sha256"), self.checksum if BINARY else None)
+                for pin in ("function_metrics_sha256", "js_function_metrics_sha256",
+                            "ts_function_metrics_sha256", "tsx_function_metrics_sha256"):
+                    self.assertEqual(receipt.get(pin), self.checksum if BINARY else None)
                 binary = adapter.hooks / ("mainframe-hooks-" + self.checksum)
                 self.assertEqual(binary.read_bytes(), self.binary.read_bytes())
                 self.assertEqual(binary.stat().st_mode & 0o777, 0o700)
@@ -86,7 +88,7 @@ class NativeDispatchTests(unittest.TestCase):
                     self.assertIn("mainframe-todo-limits", str(report["dispatch_activation"]))
                 self.assertFalse(binary.exists())
                 self.assertNotIn("dispatch_sha256", adapter.receipt())
-                self.assertNotIn("function_metrics_sha256", adapter.receipt())
+                self.assertFalse(any(k.endswith("function_metrics_sha256") for k in adapter.receipt()))
                 if product == "zcode":
                     self.assertFalse(adapter.receipt()["hook_groups"]["PreToolUse"][0]["hooks"][0]["enabled"])
                 self.assertIn(b"deny", run(guard, danger))
@@ -124,21 +126,26 @@ class NativeDispatchTests(unittest.TestCase):
         binary.write_bytes(self.binary.read_bytes())
         return guard, danger
 
+    def quality_commands(self, adapter, product):
+        groups = adapter.receipt()["hook_groups"]
+
+        def command(event):
+            hook = next(h for group in groups[event] for h in group["hooks"]
+                        if any(key in str(h) for key in ("mainframe-code-quality", "mainframe-post-edit")))
+            return shlex.split(hook["command"]) if product == "codex" else [hook["command"], *hook["args"]]
+
+        return command
+
     @unittest.skipUnless(BINARY, "requires the compiled hook CLI")
     def test_go_growth_in_registered_edit_callbacks(self):
         for product in ("codex", "zcode"):
             with self.subTest(product=product):
                 adapter = self.adapter(product)
                 self.apply(adapter, dispatch_build=(self.binary, self.checksum))
-                groups = adapter.receipt()["hook_groups"]
+                command = self.quality_commands(adapter, product)
                 workspace = self.home / "project"
                 workspace.mkdir(exist_ok=True)
                 path = workspace / "service.go"
-
-                def command(event):
-                    hook = next(h for group in groups[event] for h in group["hooks"]
-                                if any(key in str(h) for key in ("mainframe-code-quality", "mainframe-post-edit")))
-                    return shlex.split(hook["command"]) if product == "codex" else [hook["command"], *hook["args"]]
 
                 def edit(i, size, receiver="s"):
                     body = f"package p\nfunc ({receiver} *Store[T]) Sync() {{\n" + "\tprintln(1)\n" * (size - 2) + "}\n"
@@ -174,6 +181,71 @@ class NativeDispatchTests(unittest.TestCase):
                 self.assertFalse(edit(5, 181))
                 self.assertIn(b"400", edit(6, 401))
 
+    @unittest.skipUnless(BINARY, "requires the compiled hook CLI")
+    def test_react_growth_in_registered_edit_callbacks(self):
+        for product in ("codex", "zcode"):
+            with self.subTest(product=product):
+                adapter = self.adapter(product)
+                self.apply(adapter, dispatch_build=(self.binary, self.checksum))
+                command = self.quality_commands(adapter, product)
+                workspace = self.home / product
+                workspace.mkdir()
+                path = workspace / "View.tsx"
+
+                def body(size):
+                    return ("export const Panel = React.memo((p: Props) => {\n"
+                            + "    paint();\n" * (size - 3) + "    return <div/>;\n});\n")
+
+                def edit(i, size):
+                    before, after = path.read_text(), body(size)
+                    data = dict(session_id="tsx", tool_use_id=str(i), cwd=str(workspace))
+                    if product == "codex":
+                        patch_text = ("*** Begin Patch\n*** Update File: View.tsx\n@@\n"
+                                      + "+    paint();\n" * (size - before.count("\n"))
+                                      + "     return <div/>;\n*** End Patch\n")
+                        data.update(tool_name="apply_patch", tool_input={"command": patch_text})
+                    else:
+                        data.update(tool_name="Write", tool_input={"file_path": str(path), "content": after})
+                    pre = run(command("PreToolUse"), dict(data, hook_event_name="PreToolUse"), cwd=workspace)
+                    self.assertNotIn(b"function growth review was unavailable", pre)
+                    path.write_text(after)
+                    response = ({"ok": True} if product == "codex" else
+                                dict(type="update", filePath=str(path), originalFile=before, content=after))
+                    post = run(command("PostToolUse"), dict(data, hook_event_name="PostToolUse",
+                                                           tool_response=response), cwd=workspace)
+                    self.assertNotIn(b"permissionDecision", post)
+                    self.assertNotIn(b"function growth review was unavailable", post)
+                    return post
+
+                path.write_text(body(100))
+                first = edit(1, 101)
+                self.assertIn(b"Panel", first)
+                self.assertEqual(first.count(b"100 -> 101"), 1)
+                self.assertNotIn(b"Code structure review", edit(2, 140))
+                self.assertIn(b"101 -> 141", edit(3, 141))
+                stop = dict(session_id="tsx", cwd=str(workspace), hook_event_name="Stop")
+                self.assertFalse(run(command("Stop"), stop, cwd=workspace))
+                for state in adapter.event_state.rglob("*.json"):
+                    self.assertNotIn(b"Panel", state.read_bytes())
+
+    def test_retained_go_only_build_does_not_run_on_typescript(self):
+        adapter = self.adapter("codex")
+        self.binary.write_text(
+            '#!/bin/sh\ncase "$1 $2" in\n'
+            '"--check-dispatch codex") echo dispatch-v1;;\n'
+            '"functions-v1 go") printf \'[["F",2,1]]\';;\n'
+            '*) exit 1;;\nesac\n')
+        checksum = digest(self.binary.read_bytes())
+        self.apply(adapter, dispatch_build=(self.binary, checksum))
+        self.assertEqual(adapter.plan()[1]["changes"], [])
+        self.assertEqual(adapter.receipt()["function_metrics_sha256"], checksum)
+        companion = adapter.hooks / "detectors/function_metrics.py"
+        spec = importlib.util.spec_from_file_location("metrics", companion)
+        transport = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(transport)
+        self.assertEqual(transport.resolve({"js", "ts", "tsx"}), {})
+        self.assertEqual(set(transport.resolve({"ts", "go"})), {"go"})
+
     def test_optional_probe_timeout_keeps_dispatch(self):
         adapter = self.adapter("codex")
         original = subprocess.run
@@ -186,7 +258,7 @@ class NativeDispatchTests(unittest.TestCase):
         with patch("installer.native_dispatch.subprocess.run", side_effect=probe):
             self.apply(adapter, dispatch_build=(self.binary, self.checksum))
         self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
-        self.assertNotIn("function_metrics_sha256", adapter.receipt())
+        self.assertFalse(any(k.endswith("function_metrics_sha256") for k in adapter.receipt()))
 
     def test_reject_unverified_build(self):
         adapter = self.adapter("codex")
@@ -300,21 +372,25 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertEqual((adapter.hooks / "detectors" / detector.name).read_bytes(), detector.read_bytes())
         self.assertTrue(invoke("verify", *flags)["scoped_update_matches"])
         self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
-        self.assertEqual(adapter.receipt().get("function_metrics_sha256"), self.checksum if BINARY else None)
+        for pin in ("function_metrics_sha256", "js_function_metrics_sha256",
+                    "ts_function_metrics_sha256", "tsx_function_metrics_sha256"):
+            self.assertEqual(adapter.receipt().get(pin), self.checksum if BINARY else None)
         self.assertFalse(adapter.receipt()["hook_groups"]["PreToolUse"][0]["hooks"][0]["enabled"])
         self.assertEqual(role.read_text(), "custom role")
         role.write_bytes(original)
         self.apply(adapter)
         self.assertFalse(adapter.plan()[0])
         self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
-        self.assertEqual(adapter.receipt().get("function_metrics_sha256"), self.checksum if BINARY else None)
+        for pin in ("function_metrics_sha256", "js_function_metrics_sha256",
+                    "ts_function_metrics_sha256", "tsx_function_metrics_sha256"):
+            self.assertEqual(adapter.receipt().get(pin), self.checksum if BINARY else None)
         role.write_text("custom role")
         adapter.index.rename(adapter.index.with_suffix(".saved"))
         invoke("apply", "--python-hooks")
         self.assertTrue(invoke("verify", "--python-hooks")["scoped_update_matches"])
         self.assertFalse(adapter.index.exists())
         self.assertNotIn("dispatch_sha256", adapter.receipt())
-        self.assertNotIn("function_metrics_sha256", adapter.receipt())
+        self.assertFalse(any(k.endswith("function_metrics_sha256") for k in adapter.receipt()))
         self.assertEqual(json.loads(adapter.config.read_bytes()), doc)
         self.assertEqual(role.read_text(), "custom role")
         events["PreToolUse"].append(events["PreToolUse"][0])

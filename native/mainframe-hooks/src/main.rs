@@ -157,7 +157,9 @@ fn main() -> io::Result<ExitCode> {
             println!("mainframe-hooks {}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
-        [mode, language] if mode == "functions-v1" && language == "go" => functions::run(),
+        [mode, language] if mode == "functions-v1" => {
+            functions::run(language.to_str().unwrap_or_default())
+        }
         [mode, python, bridge, state] if mode == "codex-selection" => {
             dispatch::run("codex", python, Path::new(bridge), HOOK, state, false)
         }

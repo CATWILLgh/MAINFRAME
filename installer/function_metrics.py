@@ -7,23 +7,30 @@ import re
 import stat
 
 MAX_SOURCE = 256 * 1024
+PINS = {
+    "go": "function_metrics_sha256",  # Retain Go-only installations.
+    "js": "js_function_metrics_sha256",
+    "ts": "ts_function_metrics_sha256",
+    "tsx": "tsx_function_metrics_sha256",
+}
 
 
-def resolve() -> Path | None:
+def resolve(languages: set[str]) -> dict[str, Path]:
     """Only the adapter's private installation can select a local build."""
     root = Path(__file__).resolve().parents[1]
     receipt = root.parent / "installation.json"
     if not receipt.exists():
-        return None
+        return {}
     info = receipt.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
             or info.st_mode & 0o022 or info.st_size > 4_000_000):
-        return None
+        return {}
     data = json.loads(receipt.read_bytes())
-    checksum = data.get("function_metrics_sha256")
-    if not checksum:
-        return None
-    if checksum != data.get("dispatch_sha256") or not re.fullmatch("[0-9a-f]{64}", checksum):
+    checksum = data.get("dispatch_sha256")
+    enabled = {lang for lang in languages if checksum and data.get(PINS[lang]) == checksum}
+    if not enabled:
+        return {}
+    if not re.fullmatch("[0-9a-f]{64}", checksum):
         raise ValueError("invalid function analyzer pin")
     binary = root / ("mainframe-hooks-" + checksum)
     record = data["files"][str(binary)]
@@ -36,14 +43,14 @@ def resolve() -> Path | None:
     with binary.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != checksum:
             raise ValueError("function analyzer changed")
-    return binary
+    return {lang: binary for lang in enabled}
 
 
-def go(binary: Path, text: str, *, run) -> list | None:
+def spans(binary: Path, language: str, text: str, *, run) -> list | None:
     source = text.encode("utf-8")
     if len(source) > MAX_SOURCE or "\ufffd" in text:
         return None
-    result = run([binary, "functions-v1", "go"], input=source, capture_output=True, timeout=0.6)
+    result = run([binary, "functions-v1", language], input=source, capture_output=True, timeout=0.6)
     if result.returncode == 2 and not result.stdout and not result.stderr:
         return None  # Incomplete source or a parser limit.
     if result.returncode or result.stderr or len(result.stdout) > 65536:

@@ -836,8 +836,7 @@ class ZCode:
                            "adopted_legacy": previous.get("adopted_legacy", False)}
             if dispatch_sha256:
                 new_receipt["dispatch_sha256"] = dispatch_sha256
-                if metrics:
-                    new_receipt["function_metrics_sha256"] = dispatch_sha256
+                new_receipt.update(metrics)
             if keep_dev_servers and "dev_servers_created_events" in previous:
                 new_receipt["dev_servers_created_events"] = previous["dev_servers_created_events"]
             directories = set(previous.get("directories", []))
@@ -980,10 +979,9 @@ class ZCode:
         for path in selected.keys() - records.keys():
             del files[path]
         files.update(records)
-        if metrics:
-            receipt["function_metrics_sha256"] = checksum
-        else:
-            receipt.pop("function_metrics_sha256", None)
+        for pin in native_dispatch.PINS.values():
+            receipt.pop(pin, None)
+        receipt.update(metrics)
         return changes, checksum
 
     def _dispatch_config(self, receipt, checksum):

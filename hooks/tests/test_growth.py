@@ -33,6 +33,50 @@ class GrowthTests(unittest.TestCase):
         self.assertEqual(QUALITY.record_after(*args, state_root=self.state), QUALITY.QualityResult())
         return result.advisory or ""
 
+    def test_file_and_component_growth_survive_other_findings(self):
+        path = self.project / ("parent/" * 24 + "Feature.tsx")
+        findings = [QUALITY.GrowthFinding(path, "file", None, None, 400, 401),
+                    QUALITY.GrowthFinding(path, "TypeScript function", "Feature", 17, 100, 101)]
+        growth = QUALITY._growth_advisory(findings, self.project)
+        note = QUALITY._join_notes("Code quality\n  - TODO", "Code review\n  - Review this change",
+                                   growth, "Unavailable\n  - scanner")
+        self.assertLessEqual(len(note), QUALITY.MAX_ADVISORY_CHARS)
+        for word in ("TODO", "no forced split", "400 -> 401", "`Feature`", "100 -> 101", "scanner"):
+            self.assertIn(word, note)
+
+    def test_javascript_dialects_are_routed_only_on_reliable_edit_snapshots(self):
+        dialects = {"js": "js", "jsx": "js", "mjs": "js", "cjs": "js",
+                    "ts": "ts", "cts": "ts", "mts": "ts", "tsx": "tsx"}
+        self.assertEqual({"." + ext for ext in dialects}, QUALITY._NODE_EXTENSIONS)
+        for ext, dialect in dialects.items():
+            with self.subTest(ext=ext):
+                self.file = self.project / ("service." + ext)
+                self.file.write_text("function Service() {\n" + "    paint();\n" * 98 + "}\n")
+                transport = Mock(MAX_SOURCE=256 * 1024)
+                transport.resolve.return_value = {dialect: Path("verified")}
+                transport.spans.side_effect = [[["Service", 1, 100]], [["Service", 1, 101]]]
+                with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
+                        patch.object(QUALITY, "_node_findings", return_value=[]):
+                    note = self.edit(self.file.read_text().replace("}", "    paint();\n}"))
+                    self.assertIn("Service", note)
+                    self.assertIn("100 -> 101", note)
+                    self.assertEqual(QUALITY.check_completion("scope", self.project, state_root=self.state),
+                                     QUALITY.QualityResult())
+                self.assertEqual([call.args[1] for call in transport.spans.call_args_list], [dialect] * 2)
+
+    def test_existing_go_review_gets_first_use_of_the_shared_budget(self):
+        files = [self.project / name for name in ("View.tsx", "worker.go", "helper.js")]
+        for path in files:
+            path.write_text("")
+        transport = Mock(MAX_SOURCE=256 * 1024)
+        transport.resolve.return_value = dict.fromkeys(("go", "tsx", "js"), Path("verified"))
+        transport.spans.return_value = []
+        with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
+                patch.object(QUALITY, "_node_findings", return_value=[]), \
+                patch.object(QUALITY, "_sdk_syntax_findings", return_value=[]):
+            QUALITY._read_edit_scans(files, self.project, QUALITY.time.monotonic() + 5)
+        self.assertEqual([call.args[1] for call in transport.spans.call_args_list], ["go", "tsx", "js"])
+
     def test_incomplete_transport_does_not_drop_core_scans(self):
         path = self.project / "service.go"
         path.write_text("package p\n// TODO: keep this finding\n")
@@ -48,8 +92,8 @@ class GrowthTests(unittest.TestCase):
         slow, fast = (self.project / name for name in ("slow.go", "fast.go"))
         for path in (slow, fast):
             path.write_text("package p\nfunc F() {}\n")
-        transport = Mock(MAX_SOURCE=256 * 1024)
-        transport.go.side_effect = [subprocess.TimeoutExpired("go", 0.6),
+        transport = Mock(resolve=Mock(return_value={"go": Path("verified")}), MAX_SOURCE=256 * 1024)
+        transport.spans.side_effect = [subprocess.TimeoutExpired("go", 0.6),
                                     [["init", 1, 1], ["init", 2, 1], ["F", 2, 1]]]
         with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
                 patch.object(QUALITY, "_sdk_syntax_findings", return_value=[]):
@@ -63,20 +107,20 @@ class GrowthTests(unittest.TestCase):
     def test_go_without_two_reliable_snapshots_keeps_file_and_blocker(self):
         self.file = self.project / "service.go"
         self.file.write_text("package p\n")
-        transport = Mock(MAX_SOURCE=256 * 1024)
-        transport.go.side_effect = [None, [["F", 2, 401]]]
+        transport = Mock(resolve=Mock(return_value={"go": Path("verified")}), MAX_SOURCE=256 * 1024)
+        transport.spans.side_effect = [None, [["F", 2, 401]]]
         with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
                 patch.object(QUALITY, "_sdk_syntax_findings", return_value=[]):
             note = self.edit("package p\nfunc F() {\n" + "\tprintln(1)\n" * 399 + "}\n// TODO: finish\n")
             self.assertIn("crossed 400", note)
             self.assertNotIn("Go function", note)
             self.assertIn("TODO", QUALITY.check_completion("scope", self.project, state_root=self.state).block_reason)
-            self.assertEqual(transport.go.call_count, 2)
+            self.assertEqual(transport.spans.call_count, 2)
 
     def test_native_pass_skips_gofmt_errors_and_oversize_sources(self):
         path = self.project / "broken.go"
         path.write_text("package p\nprintln(1)\n")
-        transport = Mock(MAX_SOURCE=128)
+        transport = Mock(resolve=Mock(return_value={"go": Path("verified")}), MAX_SOURCE=128)
         issue = QUALITY._syntax_finding("Go", 2, "expected declaration", path.read_text())
         with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
                 patch.object(QUALITY, "_sdk_syntax_findings", side_effect=[[issue], []]):
@@ -84,7 +128,7 @@ class GrowthTests(unittest.TestCase):
             path.write_text("package p\n" + "// pad\n" * 100)
             scans = QUALITY._read_edit_scans([path], self.project, QUALITY.time.monotonic() + 5)
         self.assertEqual(scans[path].growth.lines, 101)
-        transport.go.assert_not_called()
+        transport.spans.assert_not_called()
 
     def test_many_small_edits_report_only_net_growth_and_restart_after_notice(self):
         for size in (845, 945, 905, 1004):

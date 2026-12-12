@@ -73,7 +73,11 @@ class HookContextTests(unittest.TestCase):
             ]}}
             note = fallow.build_advisory(report, root, [path])
             self.assertIsNotNone(note)
-            messages = ("Code quality\n" + "q" * 450, note,
+            quality = detector("mainframe-code-quality")
+            growth = quality._growth_advisory([
+                quality.GrowthFinding(root / path, "TypeScript function", "handler", 15, 100, 101),
+            ], root)
+            messages = (growth.ljust(470), note,
                         detector("mainframe-commit-checkpoint").MESSAGE)
             data = {"hook_event_name": "PostToolUse", "tool_name": "apply_patch"}
             with (
@@ -89,7 +93,7 @@ class HookContextTests(unittest.TestCase):
             for output in (output, native):
                 context = output["hookSpecificOutput"]["additionalContext"]
                 for required in ("non-blocking", "Verify findings before acting", "in-scope", "configured issue route",
-                                 "worker.ts:15", "handler", "cyclomatic 32", "Commit checkpoint"):
+                                 "worker.ts:15", "handler", "100 -> 101", "cyclomatic 32", "Commit checkpoint"):
                     self.assertIn(required, context)
                 self.assertLessEqual(len(context), 1600)
                 self.assertLessEqual(len(json.dumps(output, ensure_ascii=True, separators=(",", ":")).encode()) + 1, 8192)

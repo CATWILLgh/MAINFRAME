@@ -955,8 +955,7 @@ class Codex:
                 receipt["native_selection_sha256"] = native_sha256
                 if dispatch_sha256:
                     receipt["dispatch_sha256"] = report["dispatch_sha256"] = dispatch_sha256
-                    if metrics:
-                        receipt["function_metrics_sha256"] = dispatch_sha256
+                    receipt.update(metrics)
                 else:
                     receipt["native_selection_version"] = native_pin[0]
                 old_group, _ = self._recorded_selection(previous)
