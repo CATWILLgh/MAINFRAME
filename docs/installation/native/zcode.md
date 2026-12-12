@@ -1,9 +1,10 @@
 # ZCode Desktop adaptation
 
-The current full Desktop delivery mapping is **4.1.2.11125**. Its
-[shipped runtime checks](zcode-evidence.md#desktop-41211125-public-contract)
+The current full Desktop delivery mapping is **4.2.0.11320**. Its
+[shipped runtime checks](zcode-evidence.md#desktop-42011320-hook-transport)
 cover hook dispatch, resource discovery and subagent settings. The earlier
-full mappings include [3.18.2.10443](zcode-evidence.md#desktop-318210443-hook-contract),
+full mappings include [4.1.2.11125](zcode-evidence.md#desktop-41211125-public-contract),
+[3.18.2.10443](zcode-evidence.md#desktop-318210443-hook-contract),
 3.18.0.10300 and [3.17.1.9553](zcode-evidence.md#desktop-31719553-full-delivery).
 Installed build **3.17.2.9661** has
 [selected-skill reader evidence](zcode-evidence.md#desktop-31729661-private-skill-reader)
@@ -35,10 +36,8 @@ not require launching a CLI agent.
 
 The application's bundled `zcode-configuration-guide` and diagnostic skills
 confirm these roots and precedence. Read the corresponding bundled guide only
-for an unresolved schema detail; do not load the whole guide plugin. Its table
-allows workspace hooks, but the current official hook page says workspace hooks
-are ignored. Use the documented global route and keep the discrepancy explicit;
-neither source proves live dispatch in this installed build.
+for an unresolved schema detail. The [hook guide](https://zcode.z.ai/en/docs/hooks)
+also describes reviewed workspace hooks. This adapter writes only user hooks.
 
 ## Skills and explicit commands
 
@@ -56,8 +55,9 @@ and body; do not introduce model/tool overrides without a specific need.
 Scheduled-task instructions are sent directly to the Agent and do not pass
 through the interactive input box that expands native slash commands. The
 read-only `mainframe-tickets-find` workflow therefore also has a narrow skill
-projection with the same name. It loads only when the user or automation text
-explicitly requests `/mainframe-tickets-find` or `$mainframe-tickets-find`.
+projection with the same name. Its instructions require an explicit
+`/mainframe-tickets-find` or `$mainframe-tickets-find` request. Native skill
+matching can still select it implicitly.
 Keep the native command for interactive use. Do not mirror the mutating or
 session-ownership commands into automatically selectable skills without a
 separate demonstrated noninteractive need.
@@ -95,6 +95,10 @@ skill as an actual method, not merely a role label. If narrowing tools, verify
 the exact skill-invocation tool remains available. Native agent definitions need
 a new session; do not repeatedly poll for hot reload.
 
+Read-only roles disable direct Edit and Write. Parent-authorized Bash and
+MCP tools may remain available. The read-only instruction still applies,
+and the native tool filter alone cannot guarantee isolation.
+
 ZCode Settings rewrites agent files when the user selects a model, thought
 level, color, or AGENTS.md injection policy. Treat those four supported fields
 as per-installation native settings: preserve compatible edits and reconcile
@@ -131,7 +135,7 @@ separate registrations because they consume different events and state.
 | `mainframe-destructive-operations` | Capture initialized root at `SessionStart` startup, clear, resume, or fork. Combine it with the actual pre-Bash cwd. Without a root, retain context-free denials. |
 | `mainframe-commit-secrets` | Native pre-Bash cwd is the execution cwd; pass it to canonical staged-content inspection. |
 | `mainframe-code-quality` | Retain `PreToolUse` capture and matching `PostToolUse` or `PostToolUseFailure` attribution for native `Write|Edit`; use `Stop` only for a positive revalidating block. The full contract remains unsupported because advisory-only Stop output is discarded unless it requests another model turn. |
-| `mainframe-fallow-quality` | On 3.17.1.9553, 3.18.0.10300, 3.18.2.10443 and 4.1.2.11125, retain immediate PostToolUse advice for native Write/Edit TS/JS responses. Build an exact addressed diff in memory and verify the postimage. Full completion timing remains unsupported. |
+| `mainframe-fallow-quality` | On reviewed 3.17.1, 3.18, 4.1.2 and 4.2 builds, retain immediate PostToolUse advice for native Write/Edit TS/JS responses. Build an exact addressed diff in memory and verify the postimage. Full completion timing remains unsupported. |
 | `mainframe-subagent-selection` | Current Agent input has no per-call model or effort. Report unsupported without a strict runtime denial. Preserve native role model/thoughtLevel presets as configuration, without claiming preventive selection enforcement. |
 | `mainframe-todo-limits` | PreToolUse Write/Edit projects addressed content or replacements through the detector. An empty old string can create or fill a blank note. Fuzzy edits and shell writes are outside the preventive binding. |
 | `mainframe-commit-checkpoint` | PostToolUse Write/Edit provides bounded non-blocking advice. |

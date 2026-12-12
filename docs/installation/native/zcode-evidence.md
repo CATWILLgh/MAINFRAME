@@ -26,10 +26,21 @@ cap. Advice alone at Stop still produces no continuation. The observed Agent
 schemas omit per-call model and effort, and the ordinary child runtime
 constructor omits the primary hook runner.
 
-This pass covers the existing primary-runtime hook transport in
-`~/.zcode/cli/config.json`. Full discovery, custom role loading and
-selection, goal verification, and live Desktop activation require separate
-evidence. The 4.2 role loader delegates to a new document and state parser.
+The [lifecycle fixture](../../../tests/probes/zcode_420_lifecycle.cjs) checks
+startup root capture, disabled callbacks, Bash denial and advice, the Stop
+flag and failure routing. User hooks still use
+[`~/.zcode/cli/config.json`](https://zcode.z.ai/en/docs/hooks).
+
+The same command exercises the [discovery fixture](../../../tests/probes/zcode_420_discovery.cjs)
+with synthetic global and project rules, a [skill](https://zcode.z.ai/en/docs/skill)
+and a [command](https://zcode.z.ai/en/docs/commands). It checks body loading,
+path disables, command precedence and expansion. The
+[role fixture](../../../tests/probes/zcode_420_roles.cjs) exercises the new
+document and state readers, disabled profiles, tool filters, model selection
+and fallback. Project roles discard `permissionMode`. The maintained
+[subagents](https://zcode.z.ai/en/docs/subagents) use user-scope Markdown.
+These checks support full Desktop delivery. Goal verification, live activation
+and model-visible outcomes remain separate.
 
 ## Desktop 4.1.2.11125 public contract
 
@@ -378,8 +389,8 @@ The current source retains user `AGENTS.md` lookup in `mPs`, private command
 roots in `jpo`/`kSn`, role scanning under `storageRoot/agents` and the `SKILL.md`
 entrypoint. The [official hooks](https://zcode.z.ai/en/docs/hooks) and
 [subagent definition](https://zcode.z.ai/en/docs/subagents) references corroborate
-the user-level configuration and role presets. The hook page still says project
-hooks are ignored, while this bundle contains workspace trust machinery; this
+the user-level configuration and role presets. At the time of this review the
+hook page described project hooks as ignored. The bundle contains workspace trust machinery. This
 route writes only user configuration and does not claim workspace-hook support.
 
 Disposable current-build tests cover all 50 inventory rows, convergence, exact

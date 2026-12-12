@@ -194,8 +194,14 @@ if (build === '4.0.0.10870' || build === '4.1.2.11125' || build === '3.18.2.1044
     process.exitCode = 1;
   });
 } else if (build === '4.2.0.11320') {
-  const verify = require('./zcode_420_hooks.cjs');
-  verify({ source, region, fn, includes }).then(reportSuccess, error => {
+  async function verify42() {
+    const ports = { source, region, fn, includes };
+    await require('./zcode_420_hooks.cjs')(ports);
+    await require('./zcode_420_lifecycle.cjs')(ports);
+    await require('./zcode_420_discovery.cjs')(ports);
+    await require('./zcode_420_roles.cjs')(ports);
+  }
+  verify42().then(reportSuccess, error => {
     console.error(error);
     process.exitCode = 1;
   });
@@ -277,7 +283,7 @@ if (build === '4.0.0.10870' || build === '4.1.2.11125' || build === '3.18.2.1044
 
 function reportSuccess() {
   const check = build === '4.2.0.11320'
-    ? 'hook transport, exact edit response, Stop cap, and Agent schema/child boundary'
+    ? 'hook transport, lifecycle, discovery, roles and child boundary'
     : 'hook, exact edit response, Stop cap, selection and child-boundary';
   console.log(`ZCode ${build} source-only ${check} probes passed.`);
   process.exitCode = 0;

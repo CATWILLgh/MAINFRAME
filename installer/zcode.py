@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 from . import native_dispatch
-from .dev_servers import (NAME as DEV_SERVERS, VERSIONS as DEV_SERVER_VERSIONS, controlled_hooks,
+from .dev_servers import (NAME as DEV_SERVERS, supported as supports_dev_servers, controlled_hooks,
                           dev_servers_handoff, retain_dev_servers, retained_registration,
                           retirement_report, retire_marker, retire_registration)
 from .core import (Change, Conflict, digest, encode_json, json_change, migrate_disabled_markers,
@@ -25,9 +25,10 @@ from .shared import (inventory, _instruction, plan_skill_delivery, render_skill_
 from .state import reconcile_state, set_component
 
 KNOWN_RUNTIME = "3.11.2.6792"
-CURRENT_DESKTOP_RUNTIME = "4.1.2.11125"
-DISPATCH_ONLY_RUNTIME = "4.2.0.11320"
-EXTENDED_HOOK_RUNTIMES = {"3.17.1.9553", "3.18.0.10300", "3.18.2.10443", CURRENT_DESKTOP_RUNTIME}
+CURRENT_DESKTOP_RUNTIME = "4.2.0.11320"
+# Explicit acceleration and rollback on 4.2 retain their original hooks-only scope.
+SCOPED_DISPATCH_RUNTIME = "4.2.0.11320"
+EXTENDED_HOOK_RUNTIMES = {"3.17.1.9553", "3.18.0.10300", "3.18.2.10443", "4.1.2.11125", CURRENT_DESKTOP_RUNTIME}
 FULL_MAPPING_RUNTIMES = {KNOWN_RUNTIME, "3.14.4.7912"} | EXTENDED_HOOK_RUNTIMES
 CONTENT_UPDATE_RUNTIMES = {"3.14.3.7762"}
 SKILL_DELIVERY_RUNTIMES = {"3.14.5.7961"}
@@ -78,7 +79,7 @@ REFRESH_SKILLS_ACTION = "In ZCode Settings, refresh Skills once, then open a new
 
 
 def runtime_tools(version: str | None, surface: str | None) -> tuple[str, ...]:
-    extended = version in EXTENDED_HOOK_RUNTIMES or version == DISPATCH_ONLY_RUNTIME
+    extended = version in EXTENDED_HOOK_RUNTIMES
     return CODE_QUALITY_TOOLS + FALLOW_TOOLS if extended and surface == "desktop" else RUNTIME_TOOLS
 
 
@@ -112,6 +113,41 @@ def hook_registration(base: Path, name: str, state: Path, timeout_ms: int = 5000
     return {"type": "process", "command": "/bin/sh", "args": ["-c", script, "mainframe-hook",
             str(base), str(Path(sys.executable).resolve()), str(analyzer_bin or ""), name, str(state)],
             "enabled": True, "timeoutMs": timeout_ms}
+
+
+def _refresh_owned_groups(events, prior_groups, desired_groups):
+    """Keep each validated transport in place across interpreter and wrapper changes."""
+    def transport(hook):
+        args = hook.get("args")
+        if isinstance(args, list) and len(args) == 2 and isinstance(args[1], str):
+            return args[1]  # Adopted Python bridge: [script, detector].
+        if not isinstance(args, list) or len(args) < 2 or not isinstance(args[-2], str):
+            raise Conflict("Unrecognized owned ZCode callback.")
+        return args[-2]
+
+    def transports(group):
+        return [transport(hook) for hook in group["hooks"]]
+
+    for event, groups in prior_groups.items():
+        if not groups:
+            continue
+        current = events[event]
+        desired = desired_groups.get(event, [])
+        toggles = {transport(hook): hook["enabled"] for group in groups for hook in group["hooks"]}
+        if len(toggles) != sum(len(group["hooks"]) for group in groups):
+            raise Conflict("Duplicate owned ZCode transport.")
+        for group in desired:
+            for hook in group["hooks"]:
+                hook["enabled"] = toggles.get(transport(hook), hook["enabled"])
+        for old in groups:
+            matches = [group for group in desired if transports(group) == transports(old)]
+            if not matches:
+                continue  # Split and combined transports have separate migration rules.
+            if len(matches) != 1:
+                raise Conflict("Ambiguous ZCode callback migration.")
+            replacement = matches[0]
+            current[current.index(old)] = deepcopy(replacement)
+            old.update(replacement)
 
 
 def _scoped_binding(groups, name):
@@ -412,7 +448,7 @@ class ZCode:
         detectors = {self.hooks / "detectors" / (name + ".py"): (
             (self.root / "hooks" / (name + ".py")).read_bytes(), 0o600, "hooks." + name, False)
             for name in HOOK_NAMES if name != "mainframe-fallow-quality"
-            or self.version in EXTENDED_HOOK_RUNTIMES or self.version == DISPATCH_ONLY_RUNTIME}
+            or self.version in EXTENDED_HOOK_RUNTIMES}
         detectors[self.hooks / "bridge.py"] = (
             Path(__file__).with_name("zcode_hook.py").read_bytes(), 0o600, "hook transport", False)
         return detectors
@@ -527,7 +563,6 @@ class ZCode:
             prior_groups = deepcopy(previous["hook_groups"])
         else:
             prior_groups = retire_registration(events, previous, "zcode", self.hooks)
-        native_toggles = {}
         def callback_key(callback):
             return json.dumps({key: value for key, value in callback.items() if key != "enabled"}, sort_keys=True)
         def group_key(group):
@@ -540,8 +575,6 @@ class ZCode:
                     if len(matches) != 1 or any(not isinstance(hook.get("enabled"), bool) for hook in matches[0]["hooks"]):
                         raise Conflict("An owned ZCode hook registration was edited or duplicated; preserve it for review.")
                     groups[index] = deepcopy(matches[0])
-                    native_toggles.update(((event, callback_key(hook)), hook["enabled"])
-                                          for hook in matches[0]["hooks"])
         owned = {}
         desired_groups = {}
         if not remove:
@@ -600,26 +633,7 @@ class ZCode:
                             post["enabled"] = hook["enabled"]
                 desired_groups["PostToolUse"].insert(0, {"matcher": "Write|Edit", "hooks": [post]})
             if self.version in EXTENDED_HOOK_RUNTIMES:
-                for event, groups in desired_groups.items():
-                    for group in groups:
-                        for hook in group["hooks"]:
-                            key = (event, callback_key(hook))
-                            if key in native_toggles:
-                                hook["enabled"] = native_toggles[key]
-                # The wrapper changes callback identity. Carry each validated switch
-                # and position across an upgrade or rollback of the same transport.
-                for old in prior_groups.get("PreToolUse", []):
-                    if len(old["hooks"]) != 1:
-                        continue
-                    name = old["hooks"][0].get("args", [])[-2:-1]
-                    if name not in ([PRE_EVENT_TRANSPORT], [TODO_HOOK]):
-                        continue
-                    replacement, = [g for g in desired_groups["PreToolUse"]
-                                    if g["hooks"][0]["args"][-2:-1] == name]
-                    replacement["hooks"][0]["enabled"] = old["hooks"][0]["enabled"]
-                    current = events["PreToolUse"]
-                    current[current.index(old)] = deepcopy(replacement)
-                    old.update(replacement)
+                _refresh_owned_groups(events, prior_groups, desired_groups)
         for event, groups in prior_groups.items():
             current = events.get(event, [])
             for group in groups:
@@ -691,8 +705,6 @@ class ZCode:
         return config, owned, enabled_added, overrides, dev_servers_enabled
 
     def plan(self, instructions_reviewed=False, remove=False, *, dispatch_build=None, python_hooks=False):
-        if self.version == DISPATCH_ONLY_RUNTIME and not remove:
-            raise Conflict("Only scoped hook updates are reviewed on this ZCode build.")
         if regular_bytes(self.journal) is not None:
             raise Conflict("Recover the interrupted ZCode transaction first.")
         source = {} if remove else inventory(self.root, "zcode")
@@ -851,7 +863,7 @@ class ZCode:
                 **{("hooks", n): why for n, why in limitations.items()},
             } if not remove else {}
             pending = {} if self.version in EXTENDED_HOOK_RUNTIMES else {("hooks", "mainframe-subagent-selection"): "Native subagent-selection binding is pending adapter validation; currently delivered only to Codex."}
-            if not remove and not keep_dev_servers and self.version == DEV_SERVER_VERSIONS["zcode"]:
+            if not remove and not keep_dev_servers and supports_dev_servers("zcode", self.version):
                 pending[("hooks", DEV_SERVERS)] = "Use --dev-servers with a trusted build to install the scoped advisory."
             delivered = [(cat, n) for cat, group in state_source["components"].items() for n in group
                          if not remove and (cat != "hooks" or n in HOOK_NAMES)
@@ -986,7 +998,7 @@ class ZCode:
 
     def plan_dispatch(self, *, dispatch_build=None, python_hooks=False):
         """Upgrade the owned hook stack without generating roles, skills or unrelated settings."""
-        if (self.version != DISPATCH_ONLY_RUNTIME or self.surface != "desktop"
+        if (self.version != SCOPED_DISPATCH_RUNTIME or self.surface != "desktop"
                 or bool(dispatch_build) == python_hooks or regular_bytes(self.journal) is not None):
             raise Conflict("Scoped hook delivery requires a reviewed Desktop build and no interrupted update.")
         snapshot = observed(self.receipt_path)
@@ -1004,7 +1016,9 @@ class ZCode:
             receipt["dispatch_sha256"] = checksum
         else:
             receipt.pop("dispatch_sha256", None)
-        handoff = "Reload ZCode, preserve disabled callbacks and verify Bash and TODO guards in the primary session."
+        handoff = ("Reload ZCode and preserve disabled callbacks. In the primary session, check Bash and TODO "
+                   "guards, Write/Edit attribution and Fallow advice, failed edits, Stop blocking and repair, "
+                   "and the commit checkpoint.")
         if any(change.needed for change in changes):
             for name in HOOK_NAMES:
                 row = state.get("components", {}).get("hooks", {}).get(name)

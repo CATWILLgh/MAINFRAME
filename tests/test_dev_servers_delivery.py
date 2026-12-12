@@ -15,7 +15,7 @@ import unittest
 from installer.core import digest, encode_json
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSIONS = {"codex": "0.173.0-alpha.4.1", "zcode": "4.1.2.11125"}
+VERSIONS = {"codex": "0.177.1", "zcode": "4.2.0.11320"}
 COMPONENT = "mainframe-dev-servers"
 
 
@@ -207,11 +207,12 @@ class DevServersDeliveryTests(unittest.TestCase):
                 self.assertNotIn(COMPONENT, self.config.read_text())
                 self.assertFalse(self.receipt.exists())
 
-    def test_same_build_full_plan_preserves_scoped_binary_and_rejects_missing_bytes(self):
+    def test_full_upgrade_preserves_prior_scoped_binary_and_rejects_missing_bytes(self):
+        previous = {"codex": "0.173.0-alpha.4.1", "zcode": "4.1.2.11125"}
         for product, version in VERSIONS.items():
             with self.subTest(product=product):
                 self.seed(product)
-                self.invoke(product, "apply", *self.flags())
+                self.invoke(product, "apply", *self.flags(), version=previous[product])
                 executable = next(self.hooks.glob(COMPONENT + "-*"))
                 command = [sys.executable, "-B", "install.py", product, "plan", "--details",
                            "--surface", "desktop", "--runtime-version", version, "--home", str(self.home)]

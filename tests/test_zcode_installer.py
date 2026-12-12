@@ -469,6 +469,7 @@ class ZCodeInstallationTests(unittest.TestCase):
 
     def test_legacy_hook_adoption_keeps_cached_entrypoint_inert(self):
         from installer import zcode
+        self.adapter.version = zcode.CURRENT_DESKTOP_RUNTIME
         legacy = self.adapter.legacy
         (legacy / 'detectors').mkdir(parents=True)
         bridge = legacy / 'zcode_hook.py'
@@ -476,7 +477,8 @@ class ZCodeInstallationTests(unittest.TestCase):
         for name in zcode.LEGACY_HOOKS:
             shutil.copyfile(self.source / 'hooks' / (name + '.py'), legacy / 'detectors' / (name + '.py'))
         callback = {'type': 'process', 'command': '/usr/local/bin/python3', 'args': [str(bridge), 'mainframe-secret-access'], 'enabled': True, 'timeoutMs': 10000}
-        cfg = {'plugins': {'unrelated': True}, 'hooks': {'enabled': True, 'events': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [callback]}]}}}
+        second = {**callback, 'args': [str(bridge), 'mainframe-rg-short-replace']}
+        cfg = {'plugins': {'unrelated': True}, 'hooks': {'enabled': True, 'events': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [callback, second]}]}}}
         self.adapter.config.parent.mkdir(parents=True)
         self.adapter.config.write_text(json.dumps(cfg))
         self.adapter.state_path.write_text(json.dumps({'target': {'product_id': 'zcode'}}))

@@ -347,7 +347,7 @@ def scoped_delivery(args, adapter, *, hook_tools=()):
 
 def zcode_main(args, root, parser):
     from installer.zcode import (ZCode,
-        DISPATCH_ONLY_RUNTIME,
+        SCOPED_DISPATCH_RUNTIME,
         FULL_MAPPING_RUNTIMES as ZCODE_FULL_MAPPING_RUNTIMES,
         CONTENT_UPDATE_RUNTIMES as ZCODE_CONTENT_UPDATE_RUNTIMES,
         SKILL_DELIVERY_RUNTIMES as ZCODE_SKILL_DELIVERY_RUNTIMES,
@@ -379,15 +379,14 @@ def zcode_main(args, root, parser):
                      ZCODE_FULL_MAPPING_RUNTIMES | ZCODE_CONTENT_UPDATE_RUNTIMES | ZCODE_SKILL_DELIVERY_RUNTIMES)
         supported = (zcode_supports_single_skill(version, args.skill)
                      if args.skill is not None else version in permitted)
-        if not args.dev_servers and not args.rebind_credential_index and not supported and not (
-                args.dispatch and version == DISPATCH_ONLY_RUNTIME):
+        if not args.dev_servers and not args.rebind_credential_index and not supported:
             raise Conflict(f"Revalidate the maintained ZCode mapping for this operation on build {version}. "
                            "Check the version-specific scoped routes in the ZCode installation guide.")
     from installer.zcode import HOOK_NAMES as ZCODE_HOOK_NAMES
     disabling_legacy_reminder = args.action == "disable" and args.hook == ZCODE_RETIRED_SKILL_REMINDER
     if args.hook and args.hook not in (*ZCODE_HOOK_NAMES, DEV_SERVERS) and not disabling_legacy_reminder:
         parser.error("Unknown maintained ZCode hook")
-    scoped_dispatch = args.dispatch and version == DISPATCH_ONLY_RUNTIME
+    scoped_dispatch = args.dispatch and version == SCOPED_DISPATCH_RUNTIME
     adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing,
                     require_credential_index=not (scoped_dispatch or args.rebind_credential_index or args.dev_servers
                                                   or args.hook == DEV_SERVERS or args.action == "recover"))

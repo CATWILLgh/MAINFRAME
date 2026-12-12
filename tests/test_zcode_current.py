@@ -22,9 +22,9 @@ from installer.zcode import ZCode, FULL_MAPPING_RUNTIMES, hook_registration
 from installer.runtime import runtime_bin
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT = "4.1.2.11125"
+CURRENT = "4.2.0.11320"
 ZCODE_400 = "4.0.0.10870"
-ZCODE_412 = CURRENT
+ZCODE_412 = "4.1.2.11125"
 PROJECT_HARNESS = "mainframe-project-harness"
 FALLOW = "mainframe-fallow-quality"
 
@@ -48,6 +48,7 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
 
     def test_current_full_delivery_maps_every_component_and_converges(self):
         self.assertIn(CURRENT, FULL_MAPPING_RUNTIMES)
+        self.assertIn(ZCODE_412, FULL_MAPPING_RUNTIMES)
         self.assertIn("3.18.2.10443", FULL_MAPPING_RUNTIMES)
         self.assertIn("3.18.0.10300", FULL_MAPPING_RUNTIMES)
         from installer.zcode import runtime_tools
@@ -382,6 +383,30 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
                 else:
                     self.assertEqual([hook["enabled"] for hook in actual], list(toggles))
                 self.assertEqual(self.adapter.plan()[0], [])
+
+    def test_python_relocation_preserves_each_native_switch_and_callback_order(self):
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        cfg = json.loads(self.adapter.config.read_bytes())
+        receipt = self.adapter.receipt()
+        events = cfg["hooks"]["events"]
+        for groups in receipt["hook_groups"].values():
+            for group in groups:
+                for hook in group["hooks"]:
+                    hook["args"][4] = "/previous/python3"
+        cfg["hooks"]["events"] = deepcopy(receipt["hook_groups"])
+        for groups in events.values():
+            groups[0]["hooks"][0]["enabled"] = False
+            groups.append({"hooks": [{"type": "process", "command": "custom", "enabled": True}]})
+        for event, groups in cfg["hooks"]["events"].items():
+            groups[0]["hooks"][0]["enabled"] = False
+            groups.append(events[event][-1])
+        self.adapter.config.write_bytes(encode_json(cfg))
+        self.adapter.receipt_path.write_bytes(encode_json(receipt))
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.assertEqual(json.loads(self.adapter.config.read_bytes())["hooks"]["events"], events)
+        self.assertEqual(self.adapter.plan()[0], [])
 
     def test_combined_post_native_disable_survives_update(self):
         changes, _ = self.adapter.plan()
@@ -767,7 +792,7 @@ class CurrentZCodeBundleTests(unittest.TestCase):
         result = subprocess.run([node, str(probe), str(bundle), build],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
-        contract = ("hook transport, exact edit response, Stop cap, and Agent schema/child boundary"
+        contract = ("hook transport, lifecycle, discovery, roles and child boundary"
                     if build == "4.2.0.11320" else "hook, exact edit response, Stop cap, selection and child-boundary")
         self.assertIn(f"ZCode {build} source-only {contract} probes passed.", result.stdout.splitlines())
 

@@ -140,7 +140,8 @@ class NativeDispatchTests(unittest.TestCase):
     def test_installer_entrypoint(self):
         cli = self.installer()
         flags = ["--native-hooks-binary", str(self.binary), "--native-hooks-sha256", self.checksum]
-        for product, version in (("codex", CODEX), ("zcode", ZCODE)):
+        # On 4.2 these flags intentionally require an existing installation.
+        for product, version in (("codex", CODEX), ("zcode", "4.1.2.11125")):
             options = ["--home", str(self.home), "--surface", "desktop", "--runtime-version", version]
 
             def invoke(action, *extra):
@@ -180,7 +181,7 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertFalse(callback["enabled"])
         self.assertNotIn('PATH="$3:$PATH"', callback["args"][1])
 
-    def test_zcode_420_scoped_update_only(self):
+    def test_zcode_420_explicit_dispatch_stays_scoped_across_full_updates(self):
         from installer.runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS
         cli = self.installer()
         adapter = self.adapter("zcode")
@@ -204,22 +205,34 @@ class NativeDispatchTests(unittest.TestCase):
                 return json.loads(out.getvalue())
 
         invoke("plan", *flags, fails=True)
+        adapter.version = "4.1.2.11125"
         self.apply(adapter)
-        invoke("plan", fails=True)
+        adapter.version = "4.2.0.11320"
+        self.apply(adapter)
         doc = json.loads(adapter.config.read_bytes())
         events = doc["hooks"]["events"]
         events["PreToolUse"][0]["hooks"][0]["enabled"] = False
         events["SessionStart"].append({"matcher": "resume", "hooks": [{"command": "custom"}]})
         adapter.config.write_text(json.dumps(doc))
         role = next(adapter.agents.glob("*.md"))
+        original = role.read_bytes()
         role.write_text("custom role")
+        invoke("plan", fails=True)
         detector = self.root / "hooks/mainframe-code-quality.py"
         detector.write_bytes(detector.read_bytes() + b"\n")
-        invoke("apply", *flags)
+        handoff = invoke("apply", *flags)["native_acceptance"]
+        for event in ("Bash", "TODO", "Stop", "Edit", "Fallow"):
+            self.assertIn(event, handoff)
         self.assertEqual((adapter.hooks / "detectors" / detector.name).read_bytes(), detector.read_bytes())
         self.assertTrue(invoke("verify", *flags)["scoped_update_matches"])
         self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
         self.assertFalse(adapter.receipt()["hook_groups"]["PreToolUse"][0]["hooks"][0]["enabled"])
+        self.assertEqual(role.read_text(), "custom role")
+        role.write_bytes(original)
+        self.apply(adapter)
+        self.assertFalse(adapter.plan()[0])
+        self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
+        role.write_text("custom role")
         adapter.index.rename(adapter.index.with_suffix(".saved"))
         invoke("apply", "--python-hooks")
         self.assertTrue(invoke("verify", "--python-hooks")["scoped_update_matches"])

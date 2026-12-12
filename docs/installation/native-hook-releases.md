@@ -57,7 +57,7 @@ using the same options. For rollback, replace both build options with
 `--python-hooks` throughout. This returns the selected callbacks to Python.
 The [dev-server advisory](#dev-server-advisory) remains independently configured.
 
-- On extended full Desktop mappings, these options run a full update.
+- On extended full Desktop mappings except ZCode 4.2.0.11320, these options run a full update.
   Later full updates retain the local digest. Codex uses the same binary for
   selection. Switch back to Python before selecting a pinned release with
   `--native-selection`.
@@ -68,12 +68,15 @@ The [dev-server advisory](#dev-server-advisory) remains independently configured
   those two callbacks and their bookkeeping. It leaves the credential index
   alone. Since all detectors are updated, apply can provision shared
   [runtime dependencies](components/hooks.md#runtime-support), even on rollback.
-  Keep the options on verification.
+  Keep the options on scoped verification. Run the full installation without
+  these flags first. Later full updates preserve acceleration.
 
 After applying, reload Desktop and review changed commands, including each
 Codex callback in `dispatch_activation`. Preserve disabled entries. Confirm
 ordinary operations and synthetic Bash and TODO denials in the intended
-profile. A recorded digest alone cannot establish trust or execution.
+profile. For changed detectors also check Write/Edit attribution, failed edits,
+Fallow advice, Stop blocking and repair, and the commit checkpoint through the
+[native verification route](verification.md). Use the primary session in ZCode.
 
 The registered wrapper checks the binary digest with `/usr/bin/openssl`.
 Missing or mismatched bytes leave stdin for Python. Rust skips Python only
@@ -145,8 +148,8 @@ disable settings, and verify an allowed and a denied selection there.
 
 ## Dev-server advisory
 
-Codex Desktop engines `0.177.1` and `0.173.0-alpha.4.1` and ZCode Desktop build
-`4.1.2.11125` support a scoped update to an existing installation from this
+Codex Desktop engines `0.177.1` and `0.173.0-alpha.4.1` and ZCode Desktop builds
+`4.2.0.11320` and `4.1.2.11125` support a scoped update to an existing installation from this
 checkout. A single synchronous `SessionStart` registration matches `compact`
 and `resume`. Ordinary prompts, shell commands and new chats incur no callback.
 The [canonical hook](../../hooks/mainframe-dev-servers.rs) observes current
@@ -173,7 +176,7 @@ For SSH or container work, verify the service inside that target. ZCode runs
 the hook through its runtime execution port. These bindings address the
 primary chat. Each genuine compaction can restore the hint to the new context.
 [Codex continuation test](https://github.com/openai/codex/blob/rust-v0.173.0-alpha.4.1/codex-rs/core/tests/suite/hooks.rs#L2431-L2462)
-· [ZCode bundled runtime checks](native/zcode-evidence.md#desktop-41211125-public-contract)
+· [ZCode bundled runtime checks](native/zcode-evidence.md#desktop-42011320-hook-transport)
 
 ### Prepare and apply the scoped update
 
