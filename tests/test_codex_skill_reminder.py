@@ -161,6 +161,8 @@ class ReminderTests(unittest.TestCase):
         (self.project / "package.json").write_text('{"dependencies":{"react":"19","react-dom":"19"}}')
         (self.project / "src").mkdir()
         (self.project / "src/components/ui").mkdir(parents=True)
+        (self.project / ".docs").mkdir()
+        (self.project / ".docs/DESIGN.md").write_text("private-marker")
         (self.project / "DESIGN.md").write_text("private-marker")
         (self.project / "src/theme.ts").symlink_to(self.project / "DESIGN.md")
         (self.project / "src/main.tsx").write_text('import {createRoot} from "react-dom/client";\ncreateRoot(el).render(<App/>);')
@@ -175,7 +177,7 @@ class ReminderTests(unittest.TestCase):
             self.assertIn("mainframe-frontend", message)
             self.assertIn("recon.mjs", message)
             if recipient == "parent":
-                self.assertIn("DESIGN.md", message)
+                self.assertIn(".docs/DESIGN.md, DESIGN.md", message)
                 self.assertIn("src/components/ui", message)
             else:
                 self.assertNotIn("DESIGN.md", message)

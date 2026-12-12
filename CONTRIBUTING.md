@@ -28,6 +28,16 @@ content, actual product payload, and historical disclosure separately.
 - Do not add telemetry, permission-audit storage, committed generated exports, bundled
   product copies, transcripts, or permanent execution logs.
 
+## Project document locations
+
+Default new MAINFRAME-managed documents in a receiving worktree to `.docs/`.
+Group related files by topic, as in [TODO notes](commands/todo.md) and
+[OpenSpec](skills/mainframe-openspec/SKILL.md). Use `.docs/DESIGN.md` for
+new shared design guidance. Reuse an existing owner before creating a document.
+Preserve established paths such as [project tickets](commands/mainframe-tickets-init.md),
+native skill locations and ordinary project documentation. Keep discovery,
+writing and checks consistent. A new default does not authorize migration.
+
 ## Agent-facing content
 
 Keep always-loaded instructions small and limited to rules that affect most

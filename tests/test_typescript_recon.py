@@ -233,6 +233,43 @@ class ReconReadBoundaryTests(unittest.TestCase):
         )
         path.write_text(manifest, encoding="utf-8")
 
+    def test_frontend_design_locations_agree_across_recon_and_reminders(self):
+        from installer.skill_profiles import design_markers
+
+        self.write_manifest("frontend", self.root / "package.json")
+        (self.project / ".git").mkdir()
+        page = self.root / "Page.tsx"
+        page.touch()
+
+        def check(paths, boundary):
+            output = self.run_recon("frontend")
+            self.assertEqual(output.returncode, 0, output.stderr)
+            self.assertNotIn(MARKER, output.stdout)
+            self.assertEqual(json.loads(output.stdout)["design_candidates"]["guidance"], paths)
+            self.assertEqual(design_markers(page, boundary), paths)
+
+        check([], self.project)
+        self.assertFalse((self.root / ".docs").exists())
+        self.assertFalse((self.project / ".docs").exists())
+        for base in (self.root, self.project):
+            (base / ".docs").mkdir()
+            (base / ".docs/DESIGN.md").write_text(MARKER)
+            (base / "DESIGN.md").write_text(MARKER)
+        check([".docs/DESIGN.md", "DESIGN.md", "../.docs/DESIGN.md", "../DESIGN.md"], self.project)
+        (self.root / ".git").mkdir()
+        check([".docs/DESIGN.md", "DESIGN.md"], self.root)
+        self.assertEqual(design_markers(page, self.project), [".docs/DESIGN.md", "DESIGN.md"])
+        (self.root / ".git").rmdir()
+        (self.project / ".git").rmdir()
+        check([".docs/DESIGN.md", "DESIGN.md"], self.project)
+        (self.project / ".git").mkdir()
+        (self.root / ".docs/DESIGN.md").unlink()
+        (self.root / ".docs").rmdir()
+        (self.root / ".docs").symlink_to(self.project / ".docs", target_is_directory=True)
+        (self.project / ".docs/DESIGN.md").unlink()
+        (self.project / ".docs/DESIGN.md").symlink_to(self.project / "DESIGN.md")
+        check(["DESIGN.md", "../DESIGN.md"], self.project)
+
     def test_frontend_design_hints_are_local_bounded_and_content_free(self):
         self.write_manifest("frontend", self.root / "package.json")
         (self.project / ".git").mkdir()

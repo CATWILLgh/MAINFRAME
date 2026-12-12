@@ -18,8 +18,11 @@ finding with the smallest correction and the visible difference to check.
 
 ## Give the design a reason to look that way
 
-Read applicable design guidance (including `DESIGN.md` when present)
-against a representative sibling screen. Infer the rules behind its choices.
+Check `.docs/DESIGN.md` and existing `DESIGN.md` at the package and
+worktree roots. Apply guidance within its scope alongside a representative
+sibling screen. When asked to document the design, update its existing
+owner or use `.docs/DESIGN.md` for new shared guidance. Avoid duplicate copies.
+Infer the rules behind the product's choices.
 Which text carries the decision? Where does accent color mean action or
 state? What separates groups, sets density and signals depth? Map those roles
 to actual components and tokens. Resolve inconsistencies against the current

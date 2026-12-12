@@ -217,8 +217,10 @@ function localMarker(base, name) {
 }
 const controlName = /^(button|input|textarea|checkbox|select|combobox|switch|dialog|modal|popover|menu|tabs|table|badge|card|toolbar|tooltip|toast|pagination|formfield|data-table|dropdown-menu)$/i;
 for (const base of new Set([packageRoot, repositoryBoundary])) {
-  if (localMarker(base, "DESIGN.md")?.isFile()) {
-    designCandidates.guidance.push(path.relative(packageRoot, path.join(base, "DESIGN.md")));
+  for (const name of [".docs/DESIGN.md", "DESIGN.md"]) {
+    if (localMarker(base, name)?.isFile()) {
+      designCandidates.guidance.push(path.relative(packageRoot, path.join(base, name)));
+    }
   }
 }
 for (const dir of ["", "src/", "styles/", "src/styles/", "app/", "src/app/"]) {

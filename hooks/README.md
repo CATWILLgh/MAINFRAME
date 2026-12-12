@@ -712,8 +712,9 @@ Testing routes to the implementation method, not automatically to test audit.
 React candidates need package and application-entry evidence. Standalone
 component libraries and React Native stay silent. A frontend suggestion
 points to sibling components and visual verification. For one confirmed
-React read, mention up to four fixed package-relative design markers without
-reading their contents. Role starts have no source attribution.
+React read, mention up to four package-relative markers without reading
+their contents. Check `.docs/DESIGN.md` and `DESIGN.md` in the package and
+its worktree before component and theme markers. Role starts have no source attribution.
 Source profiles use bounded
 reads of relevant non-secret source and nearest package metadata. At most eight
 targets are profiled; symlinks, fixtures, generated files and obvious credential

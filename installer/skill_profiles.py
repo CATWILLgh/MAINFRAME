@@ -5,6 +5,7 @@ nearest package metadata are capped; missing/ambiguous evidence stays silent.
 """
 import ast
 import json
+import os
 from pathlib import Path
 import re
 import tomllib
@@ -153,7 +154,20 @@ def design_markers(path: Path, project: Path) -> list[str]:
         return []
     root = manifest[0]
     markers = []
-    for name in ('DESIGN.md', 'src/components/ui', 'components/ui', 'src/shared/ui', 'src/ui',
+    bases = [root]
+    for parent in (root, *root.parents):
+        if not parent.is_relative_to(project):
+            break
+        if (parent / '.git').exists():
+            if parent != root:
+                bases.append(parent)
+            break
+    for base in bases:
+        for name in ('.docs/DESIGN.md', 'DESIGN.md'):
+            candidate = base / name
+            if _safe(candidate, project) and candidate.is_file():
+                markers.append(os.path.relpath(candidate, root))
+    for name in ('src/components/ui', 'components/ui', 'src/shared/ui', 'src/ui',
                  'src/tokens.css', 'src/styles/tokens.css', 'src/theme.ts', 'components.json'):
         candidate = root / name
         if _safe(candidate, project) and (candidate.is_file() if candidate.suffix else candidate.is_dir()):

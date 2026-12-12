@@ -6,7 +6,8 @@ current results or inspect the relevant files directly if unavailable.
 
 The helper checks `package.json`, conventional configuration markers, framework
 directories and the nearest lockfile up to the repository boundary.
-`design_candidates` reports package and repository DESIGN.md markers,
+`design_candidates` reports `.docs/DESIGN.md` then `DESIGN.md` at the
+package root and again at the Git root when different. It also reports
 conventional theme/token files and common control roles from at most 128
 entries per known UI directory. These are filename clues. Check aliases,
 workspace libraries, custom names and actual consumers before concluding
