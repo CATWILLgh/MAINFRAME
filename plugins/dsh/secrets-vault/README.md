@@ -14,7 +14,13 @@ One Host owns the store for its lifetime, including when locked. A canonical-pat
 
 The core is portable Node.js code, but POSIX permissions and directory fsync are currently tested on macOS. Windows filesystem durability/ACL behavior is not certified. Agent SSH operations still require local OpenSSH/Unix sockets; clipboard import still uses macOS `pbpaste`. Portable storage does not imply cross-platform support for every adapter operation.
 
-## Upgrade to 2.0.9
+## Upgrade to 2.0.10
+
+For HTTP and SSH, `ok: true` indicates a returned result. Check `status` or
+`exitCode` and verify the actual effect. On `VAULT_REMOTE_UNCONFIRMED` or
+cancellation reconcile the target before repeating a write.
+
+### Host evidence for 2.0.9
 
 The package targets DSH `0.2.2-rc.1` and `0.2.3-alpha.2`. On the alpha
 Host the private UI requires Electron Desktop authentication. Both the UI

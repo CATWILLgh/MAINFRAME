@@ -17,6 +17,23 @@ async function fixture({httpOperation=async()=>({status:200})}={}) {
  const ui=async args=>(await route.fetch(new Request('http://synthetic.invalid/api/secrets-vault/ui',{method:'POST',headers:{'x-secrets-vault-ui':'1','content-type':'application/json'},body:JSON.stringify(args)}))).json();
  return {tool,calls,ui,notifications,dispose:owner.dispose};
 }
+test('remote failures preserve HTTP evidence and distinguish uncertain writes from vault errors',async t=>{
+ let attempts=0;
+ const f=await fixture({httpOperation:async()=>{
+  if (++attempts===1) return {status:503,body:'Unavailable'};
+  throw Object.assign(new Error('synthetic-sensitive-detail'),{code:'EIO'});
+ }});
+ t.after(f.dispose);
+ const args={action:'http',method:'POST',id:'0',url:'https://synthetic.invalid/'};
+ const response=await f.tool.execute(args,{});
+ assert.equal(response.status,503);
+ assert.equal(response.body,'Unavailable');
+ const uncertain=await f.tool.execute(args,{});
+ assert.equal(uncertain.ok,false);
+ assert.equal(uncertain.error.code,'VAULT_REMOTE_UNCONFIRMED');
+ assert.doesNotMatch(JSON.stringify(uncertain),/synthetic-sensitive-detail|SYNTHETIC-SECRET/);
+ assert.equal(attempts,2);
+});
 test('discovery delegates bounded paging and metadata lookups avoid full catalog clones',async()=>{
  const f=await fixture();
  const page=await f.tool.execute({action:'list',offset:100,limit:5,query:'Synthetic'},{});

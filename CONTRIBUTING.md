@@ -195,6 +195,16 @@ using disposable fixtures are authorized; inspect an unknown command's side
 effects before running it. Fix failures caused by the change and rerun affected checks without
 requesting approval at each step.
 
+CI and local fixtures cover these delivery boundaries.
+
+- `python3 -B -m unittest discover -s shared/credentials/tests` checks isolated
+  lookup and administration. Missing stores stay absent on lookup and failed
+  reads prevent delivery.
+- `node --test plugins/dsh/secrets-vault/tool-contract.test.mjs` distinguishes
+  a remote response from an unknown outcome without credentials or network.
+  `PYTHONPATH=tests python3 -B -m unittest test_dsh_package` checks all four
+  archives. Record live Host acceptance separately.
+
 For the Rust selection hook and its installer, compare the executable with
 the installed Python bridge and exercise the registered command in a disposable
 profile. Follow the [native release and verification guide](docs/installation/native-hook-releases.md).

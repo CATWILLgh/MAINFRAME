@@ -18,6 +18,10 @@ is paused development source excluded from the release package build.
 
 ## Desktop Host qualification
 
+The table records earlier builds. Vault 2.0.10 clarifies remote outcomes
+and Collaboration 0.5.5 carries revised agent guidance. These packages
+need separate Host qualification.
+
 The macOS Desktop installation at version `0.2.3-alpha.2` ships that exact
 Host, plugin manager and session services. Its embedded CLI rejected the old
 RC-only engine declaration and rolled the disposable profile back. It accepted

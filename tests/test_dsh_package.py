@@ -63,8 +63,8 @@ class PackageTests(unittest.TestCase):
                 if name == 'message-time':
                     self.assertEqual(manifest['dependencies']['@deepseek-ai/schemastery'], '~3.19.0')
                 if name == 'session-collaboration':
-                    self.assertEqual(item['version'], '0.5.4')
-                    self.assertEqual(manifest['version'], '0.5.4')
+                    self.assertEqual(item['version'], '0.5.5')
+                    self.assertEqual(manifest['version'], '0.5.5')
                     for runtime in ('core.js', 'selftest.js', 'wait-many.js', 'tasks.js',
                                     'storage.js', 'lifecycle-management.js', 'lifecycle-reads.js', 'model-selection.js', 'tool-surface.js'):
                         self.assertEqual(
