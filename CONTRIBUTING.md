@@ -288,8 +288,9 @@ negative control. Hook discovery runs `test_node_overlap` for concurrent
 analysis, deadlines and fallback and `test_quality_cleanup` for bounded state
 sweeps and replacement races. Use `test_marker_runs` for line and offset parity
 across language profiles. `test_python_reuse` checks parse counts, changed
-revisions, invalid syntax and isolation across edits. Test discovery runs `test_quality_budget`. Compare identical cases
-and concurrency across revisions. Omit `--git` for directories outside Git.
+revisions, invalid syntax and isolation across edits. Test discovery runs
+`test_quality_budget`. Compare identical cases and concurrency across
+revisions. Omit `--git` for directories outside Git.
 
 ```sh
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --workers 1 2 50 --git
@@ -316,7 +317,10 @@ before inferring a latency improvement from fewer Git calls.
 
 The batch fixture updates eight TypeScript files in one Codex patch.
 Expect one Oxlint warning and, with `MAINFRAME_TEST_NATIVE_BINARY`, one
-100 → 101 function crossing. ZCode Write and Edit select one path each.
+100 → 101 function crossing. With Git, one patch has one shared 99-line
+body. Concurrent patches repeat all eight files. Verify the six displayed
+clone locations and the count of two more. ZCode Write and Edit select
+one path each.
 Run `test_node_batch` and `test_growth_batch` in hook discovery for call
 counts, changed snapshots, mixed rules, invalid responses and timeouts.
 In native CI, `test_optional_metrics` checks each independent capability,

@@ -3,7 +3,8 @@
 Use the [quality contracts](../../CONTRIBUTING.md#run-the-quality-analyzer-contracts)
 for acceptance. Treat the measurements below as local comparisons. The
 [rule boundaries](../../hooks/README.md#resource-cost-advice) specify where
-manual inspection still matters.
+manual inspection still matters. See [Desktop callback timings](callback-latency.md)
+for complete processes released together in groups of up to 50.
 
 ## Implementation decisions
 

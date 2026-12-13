@@ -83,6 +83,26 @@ class QualityBudgetTests(unittest.TestCase):
         for extra in ("", clone.replace("part0", "part1"), clone + clone):
             self.assertEqual(self.burst(advice(warning + extra), "batch", git=True)[0], 1)
 
+    def test_concurrent_patches_require_the_six_visible_clones_and_overflow(self):
+        paths = [Path(f"part1-{i}.ts") for i in range(8)]
+        warning = "  - part1-0.ts:100 — JavaScript no-async-promise-executor: rejection"
+        if probe.BINARY:
+            warning += "\n  - TypeScript function: part1-7.ts:1 `work7` crossed 100 lines (100 -> 101)"
+        clones = [f"  - duplication: {path.name}:1 (100 lines)" for path in paths[:6]]
+        overflow = "  - ...and 2 more"
+
+        def issues(rows):
+            message = "\n".join([warning, *rows])
+            return probe.finding_issues(message, "batch", 1, paths, True, workers=2)
+
+        self.assertEqual(issues([*clones, overflow]), [])
+        for invalid in (clones, [*clones, "  - ...and 1 more"], [*clones[1:], overflow],
+                        [clones[1], *clones[1:], overflow], [*clones, clones[0], overflow],
+                        [clones[0].replace("part1", "part0"), *clones[1:], overflow],
+                        [clones[0].replace(":1 ", ":2 "), *clones[1:], overflow]):
+            with self.subTest(invalid=invalid):
+                self.assertTrue(issues(invalid))
+
     def test_command_failures_are_counted_and_replay_and_stop_still_run(self):
         for error, issue in ((BlockingIOError(11, "busy"), "launch errno 11"),
                              (subprocess.TimeoutExpired("post", 21), "timeout"),

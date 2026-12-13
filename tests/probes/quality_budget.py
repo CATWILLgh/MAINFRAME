@@ -122,7 +122,7 @@ def summary(rows, cpu=0):
     }
 
 
-def post_issues(out, case, index, changes, checkpoints, git):
+def post_issues(out, case, index, changes, checkpoints, git, workers):
     labels = CASES[case]
     if not out:
         return ["missing " + label for label in labels]
@@ -142,7 +142,7 @@ def post_issues(out, case, index, changes, checkpoints, git):
             return []
     if not labels:
         return ["unexpected output"]
-    return finding_issues(message, case, index, list(changes), git)
+    return finding_issues(message, case, index, list(changes), git, workers=workers)
 
 
 def _location(case, label, paths, index):
@@ -156,7 +156,7 @@ def _location(case, label, paths, index):
     return f"  - {paths[0].name}:{line} — "
 
 
-def finding_issues(message, case, index, paths, git):
+def finding_issues(message, case, index, paths, git, *, workers=1):
     labels = CASES[case]
     problems = []
     rows = [line for line in message.splitlines() if line.startswith("  - ")]
@@ -167,8 +167,16 @@ def finding_issues(message, case, index, paths, git):
             rows.remove(unused)
         else:
             problems.append("missing unused file")
-    if git and case == "batch":
-        # Fallow reports one affected instance per clone group.
+    if git and case == "batch" and workers > 1:
+        # Other patches repeat all eight files. Fallow displays the first six groups.
+        expected = [f"  - duplication: {path.name}:1 (100 lines)" for path in paths[:6]]
+        expected.append("  - ...and 2 more")
+        if rows[-len(expected):] == expected:
+            del rows[-len(expected):]
+        else:
+            problems.append("wrong concurrent batch duplications")
+    elif git and case == "batch":
+        # One patch has just the shared body, with one affected instance displayed.
         clones = {f"  - duplication: {path.name}:2 (99 lines)" for path in paths}
         clone = next((row for row in rows if row in clones), None)
         if clone:
@@ -271,7 +279,7 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
                     problems.append("unexpected HEAD snapshot count")
                 if b"built-in: git diff --name-only HEAD" not in calls:
                     problems.append("missing changed-path discovery")
-            problems.extend(post_issues(out, case, index, changes, checkpoints, git))
+            problems.extend(post_issues(out, case, index, changes, checkpoints, git, workers))
         elif out:
             problems.append("unexpected output")
         return elapsed, problems
