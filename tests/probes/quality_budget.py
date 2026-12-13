@@ -145,6 +145,17 @@ def post_issues(out, case, index, changes, checkpoints, git):
     return finding_issues(message, case, index, list(changes), git)
 
 
+def _location(case, label, paths, index):
+    if label == "complexity:":
+        line = 4 if case == "update-complexity" else 1
+        return f"  - complexity: {paths[0].name}:{line} `work{index}` "
+    if case == "batch" and label in ("work7", "100 -> 101"):
+        return f"  - TypeScript function: {paths[7].name}:1 `work7` "
+    line = ({"TLS verification disabled": 6, "Node DB resource:": 4, "Node concurrency:": 7}[label]
+            if case == "combined" else {"security": 1, "update": 2, "batch": 100}[case])
+    return f"  - {paths[0].name}:{line} — "
+
+
 def finding_issues(message, case, index, paths, git):
     labels = CASES[case]
     problems = []
@@ -170,9 +181,8 @@ def finding_issues(message, case, index, paths, git):
         if count != 1:
             problems.append(("missing " if not count else "duplicate ") + label)
             continue
-        # Both parts of the growth delta belong to the eighth file of the patch.
-        path = paths[7] if case == "batch" and label in ("work7", "100 -> 101") else paths[0]
-        row = next((line for line in rows if label in line and path.name + ":" in line), None)
+        prefix = _location(case, label, paths, index)
+        row = next((line for line in rows if line.startswith(prefix) and label in line), None)
         if not row:
             problems.append("wrong attribution for " + label)
         else:
@@ -181,10 +191,8 @@ def finding_issues(message, case, index, paths, git):
         problems.append("unexpected finding")
     if not problems and len(matched) != len(labels) - int(case == "batch" and bool(BINARY)):
         problems.append("wrong finding count")
-    if "complexity:" in labels:
-        line = 4 if case == "update-complexity" else 1
-        if "inherited" in message or f"complexity: {paths[0].name}:{line} `work{index}`" not in message:
-            problems.append("wrong complexity attribution")
+    if "complexity:" in labels and "inherited" in message:
+        problems.append("wrong complexity attribution")
     if "unavailable" in message:
         reasons = ("Fallow structural review", "Fallow unavailable", "Oxlint", "Semgrep",
                    "growth review", "Modern web review", "protection unavailable")
@@ -217,7 +225,14 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
 
     if case == "batch":
         events = [edit(product, root, i, case) for i in range(workers)]
-    barrier = threading.Barrier(workers, timeout=20)
+    start = 0.0
+
+    def release():
+        nonlocal start
+        start = time.monotonic()
+
+    # Charge all workers from the same release, including scheduling delays.
+    barrier = threading.Barrier(workers, action=release, timeout=20)
     # ZCode shares one recipient. Codex has a separate agent per edit.
     due = git and product == "zcode" and workers >= CHECKPOINT.EDIT_THRESHOLD
     checkpoints = [False] * workers if due else None
@@ -231,7 +246,6 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
         trace = home / f"{root.name}-{index}.trace"
         child_env = {**env, "GIT_TRACE": str(trace)} if check_snapshot and step == 1 else env
         barrier.wait()
-        start = time.monotonic()
         try:
             result = subprocess.run(command, input=raw, cwd=root, env=child_env, capture_output=True,
                                     timeout=21, check=True)
@@ -240,6 +254,8 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
             out, problems = b"", ["timeout"]
         except subprocess.CalledProcessError as error:
             out, problems = b"", [f"exit {error.returncode}"]
+        except OSError as error:
+            out, problems = b"", [f"launch errno {error.errno}"]
         elapsed = (time.monotonic() - start) * 1000
         if phase == "PreToolUse":
             for path, source in changes.items():
@@ -267,16 +283,18 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
             start_cpu = child_cpu()
             rows = list(pool.map(invoke, range(workers), events))
             cpu = (child_cpu() - start_cpu) * 1000 / workers
+            if step == 1 and due and sum(checkpoints) != 1:
+                # The shared recipient is part of every worker's contract. A
+                # broken burst has no valid throughput or deadline successes.
+                issue = f"expected one shared checkpoint, observed {sum(checkpoints)}"
+                for _, problems in rows:
+                    problems.append(issue)
             stats = summary(rows, cpu)
             print(product, workers, "replay" if step == 2 else phase, *stats.values(), flush=True)
             if stats["passed"] != workers:
                 counts = Counter(issue for _, problems in rows for issue in problems)
                 print("issues", json.dumps(counts, sort_keys=True), flush=True)
             failures += workers - stats["passed"]
-            if step == 1 and due and sum(checkpoints) != 1:
-                # The threshold crossing is a burst property, with no predetermined owner.
-                print("issues", json.dumps({"expected one checkpoint, observed": sum(checkpoints)}), flush=True)
-                failures += 1
     return failures
 
 

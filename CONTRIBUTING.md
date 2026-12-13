@@ -280,7 +280,8 @@ For optional callback timings, put the original Fallow, Oxlint and Semgrep
 executables first on PATH. The [probe](tests/probes/quality_budget.py) uses
 disposable Desktop homes, refuses package installation and checks the expected
 locations, labels, shared checkpoints, replay and Stop. Count only correct
-responses below two and five seconds. Include all attempts in nearest-rank
+responses below two and five seconds from the common phase barrier. A failed
+shared checkpoint invalidates the burst. Include every attempt in nearest-rank
 p95 and p99 (p99 equals the maximum through 50 calls). Peak child RSS includes
 setup and cannot establish aggregate memory use. Use `--case clean` for the
 negative control. Hook discovery runs `test_node_overlap` for concurrent

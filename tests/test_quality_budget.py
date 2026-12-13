@@ -32,7 +32,8 @@ class QualityBudgetTests(unittest.TestCase):
     def test_only_the_expected_finding_for_this_file_counts(self):
         warning = "  - codex-1-service0.ts:2 — JavaScript no-async-promise-executor: rejection"
         self.assertEqual(self.burst(advice(warning))[0], 0)
-        for invalid in (warning.replace("service0", "service1"), warning + "\n  - unrelated finding",
+        for invalid in (warning.replace("service0", "service1"), warning.replace("codex-", "other-codex-"),
+                        warning.replace(".ts:2 ", ".ts:29 "), warning + "\n  - unrelated finding",
                         warning + "\n" + warning, warning + "\nunavailable", ""):
             with self.subTest(invalid=invalid):
                 self.assertEqual(self.burst(advice(invalid))[0], 1)
@@ -48,7 +49,9 @@ class QualityBudgetTests(unittest.TestCase):
         notice = advice(probe.CHECKPOINT.MESSAGE)
         with patch.object(probe.CHECKPOINT, "EDIT_THRESHOLD", 1):
             self.assertEqual(self.burst(notice, "clean", "zcode", True)[0], 0)
-            self.assertEqual(self.burst(b"", "clean", "zcode", True)[0], 1)
+            failures, report = self.burst(b"", "clean", "zcode", True)
+            self.assertEqual(failures, 1)
+            self.assertNotIn("zcode 1 PostToolUse 1", report)
             self.assertEqual(self.burst(notice, "clean", "zcode", False)[0], 1)
             extra = advice(probe.CHECKPOINT.MESSAGE + "\n\nunexpected advice")
             self.assertEqual(self.burst(extra, "clean", "zcode", True)[0], 1)
@@ -81,7 +84,8 @@ class QualityBudgetTests(unittest.TestCase):
             self.assertEqual(self.burst(advice(warning + extra), "batch", git=True)[0], 1)
 
     def test_command_failures_are_counted_and_replay_and_stop_still_run(self):
-        for error, issue in ((subprocess.TimeoutExpired("post", 21), "timeout"),
+        for error, issue in ((BlockingIOError(11, "busy"), "launch errno 11"),
+                             (subprocess.TimeoutExpired("post", 21), "timeout"),
                              (subprocess.CalledProcessError(2, "post"), "exit 2")):
             with self.subTest(error=error):
                 failures, report = self.burst(error)
