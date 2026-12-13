@@ -2585,7 +2585,9 @@ def _scan_slot(state: Path, group: str, capacity: int, deadline: float):
                     return
         # Probe only a pair per intermediate tick to limit contention.
         attempts = 2
-        time.sleep(min(0.025, max(0, deadline - time.monotonic())))
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.025, remaining))
     yield False
 
 
@@ -2939,8 +2941,11 @@ def _empty_state() -> dict[str, object]:
 
 
 def _ensure_private_directory(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    info = path.lstat()
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise PermissionError("quality state requires a private directory")
 
@@ -2997,12 +3002,13 @@ def _try_claim(lock: Path, *, lease=True):
 @contextmanager
 def _locked(path: Path):
     _ensure_private_directory(path.parent)
-    for _ in range(LOCK_RETRIES):
+    for attempt in range(LOCK_RETRIES):
         with _try_claim(Path(f"{path}.lock")) as acquired:
             if acquired:
                 yield
                 return
-        time.sleep(LOCK_RETRY_SECONDS)
+        if attempt + 1 < LOCK_RETRIES:
+            time.sleep(LOCK_RETRY_SECONDS)
     raise TimeoutError("temporary state lock is unavailable")
 
 
@@ -3065,21 +3071,33 @@ def _save(path: Path, state: dict[str, object], *, unchanged=False) -> None:
         except OSError:
             pass
         os.replace(temporary, path)
-    finally:
+    except BaseException:
+        # A successful rename consumed our name. It may now belong to a peer.
         try:
             temporary.unlink()
         except FileNotFoundError:
             pass
+        raise
 
 
 def _cleanup_stale(root: Path) -> None:
+    # Only housekeeping shares this nonblocking lock. Never delay a scan
+    # or a state writer for another callback's directory sweep.
     try:
-        # Path.iterdir can materialize the entire directory before slicing.
-        with os.scandir(root) as directory:
-            entries = list(islice(directory, 512))
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _sweep_stale(root)
+        finally:
+            os.close(fd)
     except OSError:
-        # A failed housekeeping sweep must not invalidate committed findings.
         return
+
+
+def _sweep_stale(root: Path) -> None:
+    # Path.iterdir can materialize the entire directory before slicing.
+    with os.scandir(root) as directory:
+        entries = list(islice(directory, 512))
     now = time.time()
     for entry in entries:
         if not re.fullmatch(r"[a-f0-9]{32}\.json(?:\.lock|\.[a-f0-9]{24}\.lock)?", entry.name):

@@ -115,9 +115,10 @@ def _claim(ready, key, stack, targets, cutoff):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if attempt == 20:
+                remaining = cutoff - time.monotonic()
+                if attempt == 20 or remaining <= 0:
                     raise
-                time.sleep(0.002)
+                time.sleep(min(0.002, remaining))
         try:
             ready.unlink()
         except FileNotFoundError:
@@ -183,10 +184,12 @@ def _exchange(folder, key, text, data, deadline, submit):
             os.close(writer)
         source.rename(ready)
         stack.callback(_remove, ready)
-        time.sleep(WINDOW)
+        cutoff = deadline - RESERVE - 0.25
+        remaining = cutoff - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(WINDOW, remaining))
         # Only exact matches inside the same tool, rule and workspace profile.
         targets = {text: 0}
-        cutoff = deadline - RESERVE - 0.25
         peers = _claim(ready, key, stack, targets, cutoff)
         if peers is None:
             return _receive(output, data, deadline)

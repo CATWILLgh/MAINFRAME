@@ -294,7 +294,8 @@ p95 and p99 (p99 equals the maximum through 50 calls). Peak child RSS includes
 setup and cannot establish aggregate memory use. Use `--case clean` for the
 negative control. Hook discovery runs `test_node_overlap` for concurrent
 analysis, deadlines and fallback and `test_quality_cleanup` for bounded state
-sweeps and replacement races. Use `test_marker_runs` for line and offset parity
+sweeps, concurrent cleanup, private directory ownership and replacement races.
+Use `test_marker_runs` for line and offset parity
 across languages. `test_quality_startup` checks single-pass patch parsing
 and UTF-8 bounds. `test_code_quality` checks idle receipt refresh, pruning,
 link rejection and fallback. Keep a single cold peer module load during
@@ -312,7 +313,8 @@ For [concurrent scanner launches](hooks/quality/scan_peers.py), hook discovery
 runs `test_peer_transport`, `test_scan_peers` and `test_semgrep_batch`. Require
 individual-scan parity, isolated receipts, bounded admission, exact manifests,
 fallback after interruption and cleanup. Delayed leaders must leave younger
-requests available. Delayed followers may take validated queued replies
+requests available. A busy election must stop sleeping at the shared
+cutoff. Delayed followers may take validated queued replies
 without waiting. `test_node_batch` checks the remaining fallback budget
 after a missed exchange. `test_scan_pressure` covers late slots, a successful
 last-moment report, slow batches and standard recovery after a failed launch.

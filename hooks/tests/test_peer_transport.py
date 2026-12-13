@@ -212,3 +212,19 @@ os._exit(17)
             self.assertEqual(list(pool.map(lambda text: self.send(fail, text), ("a", "b", "c"))), [None] * 3)
         self.assertCountEqual(seen, ["a", "b", "c"])
         self.assertFalse(list(self.state.iterdir()))
+
+    def test_busy_election_never_sleeps_past_shared_cutoff(self):
+        clock = [0.0]
+        def sleep(delay):
+            clock[0] += delay
+        with peers._directory(self.state) as folder, ExitStack() as stack:
+            ready = folder / "mine.ready"
+            ready.touch()
+            stack.callback(ready.unlink, missing_ok=True)
+            with patch.object(peers.fcntl, "flock", side_effect=BlockingIOError), \
+                    patch.object(peers, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)):
+                try:
+                    peers._claim(ready, "key", stack, {}, 0.003)
+                except BlockingIOError:
+                    pass
+            self.assertLessEqual(clock[0], 0.003)

@@ -74,3 +74,44 @@ class QualityCleanupTests(unittest.TestCase):
             self.assertTrue(live.is_dir())
             self.assertTrue(self.snapshot.exists())
             self.assertFalse(abandoned.exists())
+
+    def test_existing_directory_needs_no_mkdir_and_is_always_revalidated(self):
+        with mock.patch.object(Path, "mkdir", side_effect=AssertionError("redundant mkdir")):
+            QUALITY._ensure_private_directory(self.root)
+            self.root.chmod(0o755)
+            try:
+                with self.assertRaises(PermissionError):
+                    QUALITY._ensure_private_directory(self.root)
+            finally:
+                self.root.chmod(0o700)
+
+    def test_reused_temp_name_belongs_to_the_next_writer(self):
+        replace = os.replace
+        later = []
+
+        def reuse(source, dest):
+            replace(source, dest)
+            source.write_bytes(b"other writer")
+            later.append(source)
+
+        with mock.patch.object(os, "replace", side_effect=reuse):
+            QUALITY._save(self.snapshot, {"notices": {"operation:test": 1}})
+        self.assertTrue(later[0].exists())
+        self.assertEqual(later[0].read_bytes(), b"other writer")
+        with mock.patch.object(os, "replace", side_effect=OSError):
+            with self.assertRaises(OSError):
+                QUALITY._save(self.snapshot, {"notices": {"operation:failed": 2}})
+        self.assertEqual(list(self.root.glob(".quality-*")), later)
+
+    def test_contending_sweep_cannot_repeat_the_same_directory_walk(self):
+        original = QUALITY._try_claim
+        with mock.patch.object(QUALITY, "_try_claim", wraps=original) as claim:
+            with mock.patch.object(os, "scandir", wraps=os.scandir) as walk:
+                def overlap(*args, **kwargs):
+                    claim.side_effect = None
+                    QUALITY._cleanup_stale(self.root)
+                    return original(*args, **kwargs)
+                claim.side_effect = overlap
+                QUALITY._cleanup_stale(self.root)
+                self.assertEqual(walk.call_count, 1)
+        self.assertFalse(self.snapshot.exists())
