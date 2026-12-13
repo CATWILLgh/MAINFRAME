@@ -587,6 +587,9 @@ two-second limit inside the five-second edit budget. Defer DB work until
 core checks finish and verify the source revision. For simultaneous JS/TS
 security and advisory candidates, combine at the earlier security check. Stop
 waiting for a slot with 0.8 seconds left for native security review alone.
+Standalone JS/TS security candidates share these slots and the same reserve.
+If the native scan fails, try the standard security parser once within the
+remaining budget. Never retry a failed combined scan as two separate native scans.
 Unrecognized clients, dynamic SQL, wrappers and indirect handoffs need review.
 
 Reuse the Go slot names across upgrades. Waiting uses the edit budget and
@@ -833,9 +836,13 @@ newly introduced findings that intersect the supplied paths. It reports
 an unused file only when the adapter also supplied whole-file ownership. Mark
 verified file creation with a `/dev/null` before path. If Fallow cannot resolve
 `HEAD`, use `health --complexity` for a single verified new file within the
-same timeout. This mode reports measured complexity. Import graphs and clone
-comparisons use the ordinary audit once a Git baseline exists. Output
-is limited to six rows of at most 240 displayed characters, including middle
+same timeout. Go straight to this complexity check for one verified creation
+clearly outside Git. Keep audit first for uncertain discovery or Git overrides.
+With a Git baseline, audit preserves import graphs and clone comparisons.
+On macOS, resolve system Git once per audit with `xcrun --find git`. Only
+Fallow and its children see the temporary Git link. Preserve custom Git paths.
+
+Limit output to six rows of at most 240 displayed characters, including middle
 elision that preserves the path prefix and diagnostic suffix. Neutralize control
 characters. Put verification, non-blocking effect, and scoped issue routing
 before findings, including the creation fallback, so native composite limits

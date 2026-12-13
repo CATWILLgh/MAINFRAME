@@ -21,11 +21,14 @@ logs, telemetry, baseline files, or repository changes.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import tempfile
 import time
 from typing import Iterable, NamedTuple
 
@@ -282,6 +285,55 @@ def _creation_advice(report: object, root: Path, created: Path) -> FallowResult:
     return FallowResult(advisory=_bounded_advice(rows, "High complexity in newly created file"))
 
 
+def _outside_git(created: Path, environment: dict[str, str]) -> bool:
+    """Skip a doomed audit only when repository discovery is unambiguous."""
+    if any(key in environment for key in (
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+        "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    )):
+        return False
+    try:
+        if len(created.parents) > 64 or not created.is_file():
+            return False
+        # A worktree can have a .git file. Bare repositories have HEAD.
+        # lstat also leaves broken symlinks on the ordinary audit path.
+        for directory in created.parents:
+            for name in (".git", "HEAD"):
+                try:
+                    (directory / name).lstat()
+                except FileNotFoundError:
+                    continue
+                return False
+    except OSError:
+        return False
+    return True
+
+
+def _audit_environment(env: dict[str, str], stack: ExitStack, remaining: float) -> dict[str, str]:
+    """Resolve Apple's Git dispatcher once for the many child calls in one audit."""
+    if (sys.platform != "darwin" or remaining <= 0
+            or not all(os.path.isabs(part) for part in os.get_exec_path(env))
+            or shutil.which("git", path=env.get("PATH", os.defpath)) != "/usr/bin/git"):
+        return env
+    try:
+        selected = subprocess.run(
+            ["/usr/bin/xcrun", "--find", "git"], stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=min(remaining, 0.3), env=env, check=False,
+        )
+        git = Path(selected.stdout.rstrip("\n"))
+        if (selected.returncode or not git.is_absolute() or git.name != "git"
+                or not git.is_file() or not os.access(git, os.X_OK)):
+            return env
+        # Expose only git. Other tools must keep the original lookup order.
+        private = stack.enter_context(tempfile.TemporaryDirectory(prefix="mainframe-audit-"))
+        if os.pathsep not in private:
+            (Path(private) / "git").symlink_to(git)
+            return {**env, "PATH": private + os.pathsep + env.get("PATH", os.defpath)}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return env
+
+
 def analyze(
     project_root: str | os.PathLike[str],
     affected_paths: Iterable[str | os.PathLike[str]],
@@ -317,49 +369,50 @@ def analyze(
         options = ["--root", str(root), "--diff-stdin", "--format", "json", "--quiet", "--no-cache"]
         timeout = max(1, int(timeout_seconds))
         started = time.monotonic()
-        process = subprocess.run(
-            [binary, "audit", "--base", "HEAD", "--gate", "new-only", *options],
-            input=diff_text,
-            capture_output=True,
-            text=True,
-            cwd=root,
-            env=environment,
-            timeout=timeout,
-            check=False,
+        created = None
+        if diff_text.startswith(CREATION_DIFF_PREFIX) and len(relevant) == 1:
+            relative = diff_text[len(CREATION_DIFF_PREFIX):].partition("\n")[0]
+            path = _finding_path(root, relative)
+            if path in wholly_owned and path in relevant:
+                created = path
+        # Explicit executables include installer compatibility probes, which
+        # must still exercise audit even in a fresh temporary directory.
+        direct = (
+            executable is None and created is not None and len(affected) == len(wholly_owned) == 1
+            and diff_text.startswith(f"{CREATION_DIFF_PREFIX}{created.relative_to(root).as_posix()}\n@@ -0,0 +1")
+            and "\n--- " not in diff_text and "\ndiff --git " not in diff_text
+            and _outside_git(created, environment)
         )
-        if process.returncode not in (0, 1):
+
+        def run(*command, env=environment):
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                raise TimeoutError
+            return subprocess.run(
+                [binary, *command, *options], input=diff_text,
+                capture_output=True, text=True, cwd=root, env=env, timeout=remaining, check=False,
+            )
+
+        if not direct:
+            with ExitStack() as stack:
+                env = _audit_environment(environment, stack, timeout - (time.monotonic() - started))
+                process = run("audit", "--base", "HEAD", "--gate", "new-only", env=env)
             report = json.loads(process.stdout)
+            if process.returncode in (0, 1):
+                if not _supported_report(report):
+                    return _unavailable()
+                return FallowResult(advisory=build_advisory(
+                    report, root, relevant, wholly_owned_paths=wholly_owned,
+                ))
             if (process.returncode != 2 or not isinstance(report, dict)
                     or report.get("error") is not True or report.get("message") != UNRESOLVED_HEAD_MESSAGE):
                 return _unavailable()
-            # A single explicit creation header cannot be confused with lines
-            # inside a multi-file diff. Whole-file ownership also covers updates.
-            if not diff_text.startswith(CREATION_DIFF_PREFIX) or len(relevant) != 1:
-                return _unavailable()
-            relative = diff_text[len(CREATION_DIFF_PREFIX):].partition("\n")[0]
-            path = _finding_path(root, relative)
-            if path is None or path not in wholly_owned or path not in relevant:
-                return _unavailable()
-            remaining = timeout - (time.monotonic() - started)
-            if remaining <= 0:
-                return _unavailable()
-            health = subprocess.run(
-                [binary, "health", "--complexity", *options], input=diff_text,
-                capture_output=True, text=True, cwd=root, env=environment, timeout=remaining, check=False,
-            )
-            if health.returncode not in (0, 1):
-                return _unavailable()
-            return _creation_advice(json.loads(health.stdout), root, path)
-        report = json.loads(process.stdout)
-        if not _supported_report(report):
+        if created is None:
             return _unavailable()
-        note = build_advisory(
-            report,
-            root,
-            relevant,
-            wholly_owned_paths=wholly_owned,
-        )
-        return FallowResult(advisory=note)
+        health = run("health", "--complexity")
+        if health.returncode not in (0, 1):
+            return _unavailable()
+        return _creation_advice(json.loads(health.stdout), root, created)
     except (
         OSError,
         RuntimeError,

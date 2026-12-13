@@ -29,6 +29,44 @@ def source_lines(count: int) -> str:
 
 
 class CodeQualityTests(unittest.TestCase):
+    def test_many_diagnostics_split_the_source_only_once(self):
+        class Source(str):
+            calls = 0
+
+            def splitlines(self, *args, **kwargs):
+                self.calls += 1
+                return super().splitlines(*args, **kwargs)
+
+        for analyzer, suffix, raw in (
+            (PYTHON_FINDINGS, ".py", [{"code": "invalid-syntax", "message": "syntax",
+                                       "location": {"row": n}} for n in range(1, 200)]),
+            (NODE_FINDINGS, ".ts", {"diagnostics": [
+                {"severity": "error", "message": "syntax", "labels": [{"span": {"line": n}}]}
+                for n in range(1, 200)]}),
+        ):
+            source = Source(source_lines(200))
+            result = subprocess.CompletedProcess([], 1, json.dumps(raw))
+            with mock.patch.object(QUALITY, "_run_scanner", return_value=result):
+                rows = analyzer(source, self.workspace / ("file" + suffix))
+            self.assertEqual([row.line for row in rows], list(range(1, 200)))
+            self.assertEqual(source.calls, 1)
+
+    def test_generic_comment_spans_include_both_php_line_delimiters(self) -> None:
+        source = "echo '#literal'; // first  \n/* second */ # last"
+        spans = []
+        masked, comments = QUALITY._generic_code_and_comments(
+            source, QUALITY._LANG_PROFILES[".php"], spans,
+        )
+        self.assertEqual(masked, "echo           ;           \n                   ")
+        self.assertEqual(comments, [
+            (1, "// first", "comment"),
+            (2, "/* second */", "comment"),
+            (2, "# last", "comment"),
+        ])
+        self.assertEqual([source[start:end] for start, end in spans], [
+            "// first  ", "/* second */", "# last",
+        ])
+
     def test_python_markers_tokenize_once_for_comments_and_masking(self) -> None:
         source = (
             '"""TODO: complete the module"""\n'
@@ -1081,7 +1119,8 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIn("Completion blocked", recovered.block_reason or "")
 
     def test_semgrep_finding_is_advisory_and_never_enters_stop_state(self) -> None:
-        def scan(text: str, _extension: str):
+        def scan(text: str, _extension: str, state, *, recovery_native):
+            self.assertIsNone(recovery_native)
             if "rejectUnauthorized" not in text:
                 return []
             return [
@@ -1404,7 +1443,7 @@ class CodeQualityTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(command[command.index("--metrics") + 1], "off")
         self.assertIn("--disable-version-check", command)
-        self.assertNotIn("--experimental", command)
+        self.assertIn("--experimental", command)
         self.assertEqual(command[command.index("--jobs") + 1], "1")
 
     def test_process_comments_are_targeted_not_generic(self) -> None:

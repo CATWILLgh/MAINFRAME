@@ -73,6 +73,59 @@ class FallowQualityTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def test_owned_creation_outside_git_needs_one_health_launch(self) -> None:
+        path = self.root / "src/new.ts"
+        path.write_text("export {};\n")
+        diff = "--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1 @@\n+export {};\n"
+        health = mock.Mock(returncode=0, stdout=json.dumps({"kind": "health", "findings": []}))
+        with (mock.patch.dict(FALLOW.os.environ, {}, clear=True),
+              mock.patch.object(FALLOW.shutil, "which", return_value="/tools/fallow"),
+              mock.patch.object(FALLOW.subprocess, "run", return_value=health) as run):
+            result = FALLOW.analyze(self.root, [path], diff, wholly_owned_paths=[path], timeout_seconds=7)
+        self.assertEqual(result, FALLOW.FallowResult())
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        self.assertEqual(command[:3], ["/tools/fallow", "health", "--complexity"])
+        self.assertIn("--no-cache", command)
+        self.assertIn("--diff-stdin", command)
+        self.assertEqual(run.call_args.kwargs["input"], diff)
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 7)
+        self.assertEqual(run.call_args.kwargs["env"]["FALLOW_TELEMETRY_DISABLED"], "1")
+
+    def test_git_evidence_and_unverified_creations_keep_audit_first(self) -> None:
+        root = self.root / "src"
+        path = root / "new.ts"
+        path.write_text("export {};\n")
+        diff = "--- /dev/null\n+++ b/new.ts\n@@ -0,0 +1 @@\n+export {};\n"
+        audit = mock.Mock(returncode=0, stdout='{"kind":"audit"}')
+
+        def check(body=diff, affected=(path,), owned=(path,), **options):
+            with (mock.patch.object(FALLOW.shutil, "which", return_value="/tools/fallow"),
+                  mock.patch.object(FALLOW.subprocess, "run", return_value=audit) as run):
+                result = FALLOW.analyze(root, affected, body, wholly_owned_paths=owned, **options)
+            self.assertEqual(result, FALLOW.FallowResult())
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][1:4], ["audit", "--base", "HEAD"])
+
+        with mock.patch.dict(FALLOW.os.environ, {}, clear=True):
+            check(owned=())
+            check(owned=(path, root / "other.ts"))
+            check(body=diff.partition("@@")[0])
+            check(body=diff.replace("new.ts", "./new.ts"))
+            check(body=diff.replace("/dev/null", "a/new.ts"))
+            check(body=diff.replace("new.ts", "other.ts"))
+            check(body=diff + diff.replace("new.ts", "other.ts"))
+            check(affected=(path, root / "other.ts"))
+            check(executable="/tools/fallow")
+            with mock.patch.dict(FALLOW.os.environ, {"GIT_DIR": "external"}):
+                check()
+            for marker in (root / ".git", self.root / ".git", self.root / "HEAD"):
+                marker.touch()
+                check()
+                marker.unlink()
+            with mock.patch.object(Path, "lstat", side_effect=PermissionError()):
+                check()
+
     def test_reports_only_introduced_current_scope_and_wholly_owned_unused(self) -> None:
         note = FALLOW.build_advisory(
             report(),
@@ -269,6 +322,38 @@ class FallowQualityTests(unittest.TestCase):
         self.assertEqual(keywords["env"]["FALLOW_UPDATE_CHECK"], "off")
         self.assertIn("--no-cache", arguments[0])
         self.assertFalse(keywords["check"])
+
+    def test_darwin_audit_resolves_only_system_git_and_cleans_up(self):
+        from contextlib import ExitStack
+        path = self.root / "tools/git"
+        path.parent.mkdir()
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755)
+        env = {"PATH": "/usr/bin:/bin"}
+        with mock.patch.object(FALLOW.sys, "platform", "darwin"), \
+             mock.patch.object(FALLOW.shutil, "which", return_value="/usr/bin/git"), \
+             mock.patch.object(FALLOW.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, str(path) + "\n")
+            with ExitStack() as stack:
+                result = FALLOW._audit_environment(env, stack, 1)
+                private = Path(result["PATH"].split(":")[0])
+                self.assertEqual(list(private.iterdir()), [private / "git"])
+                self.assertEqual((private / "git").resolve(), path.resolve())
+            self.assertFalse(private.exists())
+            self.assertEqual(env["PATH"], "/usr/bin:/bin")
+            for path in ("./tools:/usr/bin", ":/usr/bin"):
+                with ExitStack() as stack:
+                    local = {"PATH": path}
+                    run.reset_mock()
+                    self.assertIs(FALLOW._audit_environment(local, stack, 1), local)
+                    run.assert_not_called()
+            run.side_effect = subprocess.TimeoutExpired("xcrun", 0.1)
+            with ExitStack() as stack:
+                self.assertEqual(FALLOW._audit_environment(env, stack, 1), env)
+                with mock.patch.object(FALLOW.shutil, "which", return_value="/custom/git"):
+                    run.reset_mock()
+                    self.assertEqual(FALLOW._audit_environment(env, stack, 1), env)
+                    run.assert_not_called()
 
     def test_missing_or_failed_analyzer_is_advisory_and_never_a_block(self) -> None:
         with mock.patch.object(FALLOW.shutil, "which", return_value=None):

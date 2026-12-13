@@ -117,3 +117,50 @@ class DatabaseAdviceTests(unittest.TestCase):
             self.assertFalse(scan.issues)
             self.assertEqual({row.channel for row in scan.rows}, {q._SEMGREP_SECURITY_CHANNEL, q._DB_CHANNEL})
             self.assertEqual(run.call_count, 1)
+
+    def test_security_only_uses_one_native_pass_for_both_rules_across_dialects(self):
+        source = (TLS + 'child_process.execSync(`echo ${value}`);\n'
+                  '// child_process.execSync(`echo ${value}`);\n'
+                  'const safe = new https.Agent({ rejectUnauthorized: true });\n')
+        for suffix in sorted(q._NODE_EXTENSIONS):
+            with self.subTest(suffix=suffix), patch.object(q, '_run_scanner', wraps=q._run_scanner) as run:
+                rows = q._semgrep_security_findings(source, suffix)
+                self.assertEqual(sorted(row.line for row in rows), [1, 2])
+                self.assertEqual({row.label for row in rows}, set(q._SEMGREP_LABELS.values()))
+                self.assertTrue(all(not row.blocking and row.channel == q._SEMGREP_SECURITY_CHANNEL for row in rows))
+                run.assert_called_once()
+                self.assertIn('--experimental', run.call_args.args[0])
+
+    def test_native_security_failure_can_use_legacy_parser_inside_remaining_budget(self):
+        with patch.object(q, '_semgrep_findings', side_effect=[RuntimeError('unsupported'), ['tls']]) as run:
+            self.assertEqual(q._semgrep_security_findings(TLS, '.ts'), ['tls'])
+        self.assertEqual([call.kwargs['native'] for call in run.call_args_list], [True, False])
+
+    def test_failed_combined_pass_has_only_one_security_recovery(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(q, "_node_findings", return_value=[]), \
+             patch.object(q, "_semgrep_findings", side_effect=RuntimeError("failed")) as scan:
+            work = Path(temp).resolve()
+            path = work / "index.ts"
+            path.write_text(JS + TLS)
+            result = q._read_edit_scans([path], work, time.monotonic() + 5)[path]
+            self.assertEqual([call.kwargs["native"] for call in scan.call_args_list], [True, False])
+            self.assertEqual({issue.key for issue in result.issues},
+                             {"scanner:database-node", "scanner:semgrep-security"})
+
+    def test_standalone_security_shares_capacity_but_survives_saturation(self):
+        for error in (None, q._ScanBudgetExpired("saturated"), PermissionError("lock")):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as temp, \
+                 patch.object(q, "_node_findings", return_value=[]), \
+                 patch.object(q, "_database_scan_slot", wraps=q._database_scan_slot) as slot, \
+                 patch.object(q, "_run_scanner", wraps=q._run_scanner) as run:
+                if error:
+                    slot.side_effect = error
+                work = Path(temp).resolve()
+                path = work / "security.ts"
+                path.write_text(TLS)
+                result = q._read_edit_scans([path], work, time.monotonic() + 5, work)[path]
+                self.assertFalse(result.issues)
+                self.assertEqual(len(result.rows), 1)
+                slot.assert_called_once_with(work, reserve=0.8)
+                run.assert_called_once()
+                self.assertIn("--experimental", run.call_args.args[0])

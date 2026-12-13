@@ -81,3 +81,43 @@ After excluding those scans, all 204 operations passed, followed by another
 took 5.23 s and 5.05 s respectively. The five-second budget applies to
 quality scanning within a callback. Keep the existing unavailable notice
 and independent TLS check for saturation.
+
+## Callback startup and contention
+
+The [callback probe](../../tests/probes/quality_budget.py) exercises the
+registered quality pre-check, combined post-edit, replay and Stop. It times
+each command separately. It excludes other registrations, host scheduling
+and model turns. Files and operation IDs are unique. Codex uses distinct
+agent IDs in one session, ZCode shares the session. The combined fixture
+requires one pg resource, one concurrency and one TLS warning, with no
+unavailable notice. The complexity case checks Fallow output independently.
+
+Local paired run on macOS arm64, ten logical CPUs, Python 3.14, Semgrep
+1.164.0, Oxlint 1.67.0, Fallow 2.92.1 from npm, system Git, no optional
+native metrics. Both revisions used identical commands in disposable homes
+and repositories with one empty commit. Times below are milliseconds for
+PostToolUse. CPU is the change in child user plus system CPU per callback
+reported by getrusage. Each row represents one burst.
+
+| Adapter | Workers | Median / max at `daa3251` | Median / max after | Mean child CPU before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Codex | 1 | 576 / 576 | 464 / 464 | 600 → 344 |
+| Codex | 2 | 570 / 578 | 361 / 361 | 596 → 361 |
+| Codex | 50 | 4519 / 6127 | 3068 / 4257 | 910 → 651 |
+| ZCode | 1 | 516 / 516 | 348 / 348 | 538 → 350 |
+| ZCode | 2 | 514 / 514 | 348 / 349 | 531 → 347 |
+| ZCode | 50 | 4810 / 6326 | 3047 / 4134 | 953 → 640 |
+
+All 106 edits on each side passed the output checks in this pair. In an
+earlier slower baseline burst only 64/100 passed at 50 workers. Two bursts
+with the Git optimization returned all 100 each. Outside Git the updated
+combined check peaked at 3098 ms for Codex and 3282 ms for ZCode. A separate
+security-only Git burst with shared admission peaked at 3914 and 3968 ms.
+Both adapters returned complexity advice with and without Git at 1 and 2
+workers. Timing depends on load, repository size, CLI packaging and OS.
+Keep timeouts and saturation recovery independent of these samples.
+
+On synthetic 100 KB TypeScript inputs, three-run median Python CPU for
+10,000 debugger markers fell from 166.6 to 24.2 ms. Parsing 1,000 simulated
+Oxlint syntax diagnostics fell from 132.2 to 2.8 ms. Both comparisons
+matched the complete original finding sequences and exclude analyzer time.

@@ -271,6 +271,18 @@ order, Node security under contention and unavailable checks. Verify registered
 commands in fresh profiles using the managed Semgrep.
 Expect one combined advisory, silent replay and no block on completion.
 
+For optional callback timings, put the original Fallow, Oxlint and Semgrep
+executables first on PATH. The [probe](tests/probes/quality_budget.py) uses
+disposable Desktop homes, refuses package installation and checks the expected
+labels, replay and Stop. Run from a quiet machine. Compare identical cases
+and concurrency across revisions. Omit `--git` for directories outside Git.
+
+```sh
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --workers 1 2 50 --git
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case security --workers 1 2 50 --git
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case complexity
+```
+
 Run `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_growth test_structure test_hook_context`
 for [structure advice](hooks/README.md#adapt-mainframe-code-quality). Local and
 CI discovery cover first crossings, adaptive net growth, revision gaps, bounded state

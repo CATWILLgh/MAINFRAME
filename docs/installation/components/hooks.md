@@ -146,6 +146,14 @@ If no candidate is compatible, it provisions the tested official release
 in shared MAINFRAME-owned user storage. Native archives are verified against
 pinned SHA256s for Linux and macOS on x86-64 and ARM64.
 
+For [Fallow 2.92.1](https://github.com/fallow-rs/fallow/releases/tag/v2.92.1),
+the [runtime launcher](../../../installer/fallow_runtime.py) can use the bundled
+CLI for audit and health. Verify the npm entry, runner and release CLI by SHA-256
+during preparation and on each direct launch. Keep the original launcher for
+version probes, explicit verification logging, changed or ambiguous packages
+and unavailable system OpenSSL. Preserve launcher ownership on upgrades.
+No extra binary is installed.
+
 The native launchers use the shared runtime path. Plan reports missing support
 without mutation. Apply and verify check the actual executable and report its
 version. Preparation and verification check executable versions and required

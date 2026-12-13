@@ -306,13 +306,9 @@ def _generic_code_and_comments(
     no_escape = profile["no_escape"]
     pending_heredoc: tuple[str, str] | None = None
 
-    def starts(value: str) -> bool:
-        return text.startswith(value, index)
-
     while index < size:
         char = text[index]
-        delimiter = next((value for value in line_delimiters if starts(value)), None)
-        if delimiter is not None:
+        if text.startswith(line_delimiters, index):
             end = text.find("\n", index)
             end = size if end == -1 else end
             comments.append((line, text[index:end].rstrip(), "comment"))
@@ -322,14 +318,14 @@ def _generic_code_and_comments(
             index = end
             continue
 
-        if profile["heredoc"] and starts("<<"):
+        if profile["heredoc"] and text.startswith("<<", index):
             match = _HEREDOC.match(text, index)
             if match:
                 pending_heredoc = (match.group(3), match.group(1))
                 index = match.end()
                 continue
 
-        if block_open and starts(block_open):
+        if block_open and text.startswith(block_open, index):
             start = index
             first_line = line
             index += len(block_open)
@@ -1494,10 +1490,11 @@ def _run_scanner(command, **options):
     return subprocess.run(command, **options)
 
 
-def _syntax_finding(language: str, line: int, message: str, text: str) -> Occurrence:
+def _syntax_finding(language: str, line: int, message: str, text: str | list[str]) -> Occurrence:
+    lines = text.splitlines() if isinstance(text, str) else text
     return _occurrence(
         f"{language} syntax error", line, "parser",
-        message + "\n" + _source_excerpt(text, line, line),
+        message + "\n" + _line_excerpt(lines, line, line),
         channel=_SYNTAX_CHANNEL, blocking=False,
     )
 
@@ -1543,11 +1540,12 @@ def _python_findings(text: str, path: Path, *, include_advisory: bool = True) ->
         raise RuntimeError("invalid Ruff result")
 
     rows: list[Occurrence] = []
+    lines = text.splitlines() if raw else []
     for item in raw:
         code = item.get("code")
         if code == "invalid-syntax":
             line = int(item["location"]["row"])
-            rows.append(_syntax_finding("Python", line, item["message"], text))
+            rows.append(_syntax_finding("Python", line, item["message"], lines))
             continue
         if code not in labels:
             continue
@@ -1570,7 +1568,7 @@ def _python_findings(text: str, path: Path, *, include_advisory: bool = True) ->
                 labels[code],
                 row,
                 "scanner",
-                _source_excerpt(text, row, end_row),
+                _line_excerpt(lines, row, end_row),
                 channel=channel,
                 blocking=security,
             )
@@ -1669,6 +1667,7 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
 
     rows: list[Occurrence] = []
     source_bytes = text.encode("utf-8") if check_tests else b""
+    lines = text.splitlines() if raw["diagnostics"] else []
     for item in raw["diagnostics"]:
         code = _normalized_oxlint_code(item.get("code"))
         parser_error = not code and item.get("severity") == "error"
@@ -1683,7 +1682,7 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
         row = int(span.get("line") or 0)
         if parser_error:
             language = "TypeScript" if path.suffix.lower() in _TS_EXTENSIONS else "JavaScript"
-            rows.append(_syntax_finding(language, row, item["message"], text))
+            rows.append(_syntax_finding(language, row, item["message"], lines))
             continue
         end_row = int(span.get("line_end") or row)
         security = code in _OXLINT_SECURITY_LABELS
@@ -1700,7 +1699,7 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
                 label,
                 row,
                 "scanner",
-                _source_excerpt(text, row, end_row),
+                _line_excerpt(lines, row, end_row),
                 channel=channel,
                 blocking=security,
             )
@@ -2235,14 +2234,31 @@ def _semgrep_candidate(text: str) -> bool:
 def _semgrep_security_findings(
     text: str,
     extension: str,
+    state: Path | None = None,
+    *,
+    recovery_native: bool | None = None,
 ) -> list[Occurrence]:
     if not _semgrep_candidate(text):
         return []
-    # The pinned Semgrep target selector skips the two Node TypeScript suffixes.
-    # Only the disposable parser input needs the .ts name.
-    if extension in {".mts", ".cts"}:
-        extension = ".ts"
-    return _semgrep_findings(text, extension, _SEMGREP_CONFIG, _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL)
+    # Use the same disposable parser suffix as combined Node scans.
+    args = (text, _DB_SUFFIXES.get(extension, extension), _SEMGREP_CONFIG,
+            _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL)
+    if recovery_native is not None:
+        return _semgrep_findings(*args, native=recovery_native)
+    admitted = False
+    try:
+        with _database_scan_slot(state, reserve=0.8):
+            admitted = True
+            return _semgrep_findings(*args, native=True)
+    except OSError:
+        # A busy or inaccessible slot must not remove independent security coverage.
+        if admitted:
+            raise
+        return _semgrep_findings(*args, native=True)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        # A native parser failure should not remove existing security coverage.
+        # Both invocations share the original edit deadline.
+        return _semgrep_findings(*args, native=False)
 
 
 _COST_CHANNEL = "resource-cost"
@@ -2578,21 +2594,14 @@ def _scan_text(text: str, extension: str, spans=None) -> list[Occurrence] | None
             evidence = value_lines[max(0, line - start_line)] if value_lines else value
             findings.append(_occurrence("temporary process comment", line, kind, evidence))
 
-    for label, pattern, extensions in _CODE_MARKERS:
+    for label, pattern, extensions in (*_CODE_MARKERS, *_DEBUG_MARKERS):
         if extension not in extensions:
             continue
+        line, offset = 1, 0
         for match in pattern.finditer(code):
-            line = 1 + text.count("\n", 0, match.start())
-            evidence = match.group(0)
-            findings.append(_occurrence(label, line, "code", evidence))
-
-    for label, pattern, extensions in _DEBUG_MARKERS:
-        if extension not in extensions:
-            continue
-        for match in pattern.finditer(code):
-            line = 1 + text.count("\n", 0, match.start())
-            evidence = match.group(0)
-            findings.append(_occurrence(label, line, "code", evidence))
+            line += text.count("\n", offset, match.start())
+            offset = match.start()
+            findings.append(_occurrence(label, line, "code", match.group(0)))
 
     return findings
 
@@ -2952,7 +2961,7 @@ def _scan_source(
                 )
             )
         if include_advisory:
-            admission_timeout = False
+            recovery_native = None
             if pending and _semgrep_candidate(text):
                 # Brief contention should not launch a standalone process per
                 # caller. Reserve time for security if the combined pass fails.
@@ -2961,18 +2970,14 @@ def _scan_source(
                     channels.add(_SEMGREP_SECURITY_CHANNEL)
                     channels.update(pending.channels)
                 except Exception as error:
-                    admission_timeout = isinstance(error, _ScanBudgetExpired)
+                    # If admission failed no native process ran. Otherwise
+                    # recover security directly through the standard parser.
+                    recovery_native = isinstance(error, _ScanBudgetExpired)
                     issues.append(ScanIssue("scanner:database-node", "Node database and resource review unavailable."))
                 pending = None
             if _SEMGREP_SECURITY_CHANNEL not in channels:
                 try:
-                    if admission_timeout:
-                        rows.extend(_semgrep_findings(
-                            text, _DB_SUFFIXES.get(extension, extension), _SEMGREP_CONFIG,
-                            _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL, native=True,
-                        ))
-                    else:
-                        rows.extend(_semgrep_security_findings(text, extension))
+                    rows.extend(_semgrep_security_findings(text, extension, state, recovery_native=recovery_native))
                     channels.add(_SEMGREP_SECURITY_CHANNEL)
                 except Exception:
                     issues.append(ScanIssue("scanner:semgrep-security",

@@ -95,12 +95,14 @@ def _analyzer(root: Path, workspace: Path, tool: str) -> bool:
         php = db("<?php function run(PDO $db) { $db->beginTransaction(); sleep(2); }", ".php")
         java = db("import java.sql.DriverManager;\nclass C { void f() { DriverManager.getConnection(url); } }", ".java")
         kotlin = db("import java.sql.DriverManager\nfun f() { DriverManager.getConnection(url) }", ".kt")
+        security = quality._semgrep_security_findings(tls + 'child_process.execSync(`echo ${value}`);\n', ".mts")
         checks = (
             (node, "Node dispatch:", 5), (node, "Object structure:", 7),
             (node, "JavaScript security review:", 1), (node, "Node DB resource:", 4),
             (rust, "Rust DB resource:", 1), (php, "PDO DB wait:", 1),
             (java, "JDBC DB resource:", 2), (kotlin, "JDBC DB resource:", 2),
-            (quality._semgrep_security_findings(tls, ".mts"), "JavaScript security review:", 1),
+            (security, "JavaScript security review: TLS", 1),
+            (security, "JavaScript security review: dynamic child-process", 2),
             (findings, "Go pgxpool.Query:", 5),
             (findings, "Go sql.BeginTx:", 6),
             (findings, "Go sql.QueryRow: per-item", 9),
