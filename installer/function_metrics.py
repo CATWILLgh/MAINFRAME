@@ -22,13 +22,17 @@ PINS = {
 # This order and the fixed basenames define the local bundle digest.
 GROUPS = {"systems": ("go", "rust", "php", "java"), "web": ("js", "ts", "tsx"), "kotlin": ("kotlin",)}
 # Extra protocols are independently probed. They never define the identity of an older bundle.
-OPTIONAL = {"systems": ("bash", "structure-go"),
-            "web": ("css", "structure-js", "structure-ts", "structure-tsx")}
+OPTIONAL = {
+    "systems": ("bash", "structure-go", "batch-go", "batch-rust", "batch-php", "batch-java", "batch-bash"),
+    "web": ("css", "structure-js", "structure-ts", "structure-tsx", "batch-js", "batch-ts", "batch-tsx", "batch-css"),
+    "kotlin": ("batch-kotlin",),
+}
 ALL_PINS = {
     **PINS,
     "css": "css_function_metrics_sha256",
     "bash": "bash_function_metrics_sha256",
     **{f"structure-{lang}": f"{lang}_structure_sha256" for lang in ("go", "js", "ts", "tsx")},
+    **{f"batch-{lang}": f"{lang}_batch_sha256" for lang in (*PINS, "bash", "css")},
 }
 BUNDLE = "native_bundle_sha256"
 PARSER = "hook transport parser"
@@ -106,7 +110,7 @@ def _verify(data, binary, checksum, component):
             raise ValueError("function analyzer changed")
 
 
-def _rows(binary, protocol, language, text, run, limit):
+def _rows(binary, protocol, language, text, run):
     if binary is None:
         raise ValueError("unverified function analyzer")
     source = text.encode("utf-8")
@@ -117,17 +121,25 @@ def _rows(binary, protocol, language, text, run, limit):
         return None  # Incomplete source or a parser limit.
     if result.returncode or result.stderr or len(result.stdout) > 65536:
         raise ValueError("function analyzer failed")
-    rows = json.loads(result.stdout)
-    if (not isinstance(rows, list) or len(rows) > limit
-            or any(not isinstance(row, list) or len(row) != 3 for row in rows)):
-        raise ValueError("invalid function list")
+    try:
+        rows = json.loads(result.stdout)
+    except (ValueError, RecursionError):
+        raise ValueError("invalid function analyzer output") from None
+    if not isinstance(rows, list):
+        raise ValueError("invalid function analyzer output")
     return rows
 
 
-def spans(binary: Path | None, language: str, text: str, *, run) -> list | None:
-    rows = _rows(binary, "functions-v1", language, text, run, 1024)
+def _validate_rows(rows, limit):
+    if (not isinstance(rows, list) or len(rows) > limit
+            or any(not isinstance(row, list) or len(row) != 3 for row in rows)):
+        raise ValueError("invalid function list")
+
+
+def _spans(rows, text):
     if rows is None:
         return None
+    _validate_rows(rows, 1024)
     last = text.count("\n") + 1
     for name, line, lines in rows:
         if (not isinstance(name, str) or not name or len(name) > 256 or not name.isprintable()
@@ -137,10 +149,27 @@ def spans(binary: Path | None, language: str, text: str, *, run) -> list | None:
     return rows
 
 
+def spans(binary: Path | None, language: str, text: str, *, run) -> list | None:
+    return _spans(_rows(binary, "functions-v1", language, text, run), text)
+
+
+def batch_spans(binary: Path | None, language: str, texts, *, run) -> list[list | None]:
+    if (f"batch-{language}" not in ALL_PINS or not isinstance(texts, (list, tuple))
+            or not 2 <= len(texts) <= 8 or not all(isinstance(text, str) for text in texts)
+            or sum(map(len, texts)) > MAX_SOURCE):
+        raise ValueError("invalid function batch")
+    payload = json.dumps(texts, ensure_ascii=False, separators=(",", ":"))
+    rows = _rows(binary, "functions-batch-v1", language, payload, run)
+    if rows is None or len(rows) != len(texts):
+        raise ValueError("invalid function batch")
+    return [_spans(item, text) for item, text in zip(rows, texts)]
+
+
 def structure(binary: Path | None, language: str, text: str, *, run) -> list | None:
-    rows = _rows(binary, "structure-v1", language, text, run, 4)
+    rows = _rows(binary, "structure-v1", language, text, run)
     if rows is None:
         return None
+    _validate_rows(rows, 4)
     last = text.count("\n") + int(not text.endswith("\n"))
     for kind, first, second in rows:
         if (kind not in ("clone", "groups") or type(first) is not int or type(second) is not int

@@ -13,6 +13,7 @@ from contextvars import ContextVar
 import fcntl
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -268,8 +269,19 @@ def _serialize(payload: dict) -> str:
     return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
 
 
+def _read_bounded(stream: BinaryIO, limit: int) -> bytes:
+    """Keep the overflow byte and allow short reads before EOF."""
+    data = BytesIO()
+    while data.tell() <= limit:
+        chunk = stream.read(min(8192, limit + 1 - data.tell()))
+        if chunk == b"":
+            break
+        data.write(chunk)
+    return data.getvalue()
+
+
 def _read_payload(stream: BinaryIO, limit: int = MAX_INPUT_BYTES) -> dict | None:
-    raw = stream.read(limit + 1)
+    raw = _read_bounded(stream, limit)
     if len(raw) > limit:
         return None
     try:
@@ -546,11 +558,11 @@ def _edit_images(data: dict, cwd: str, workspace: str, tool: str):
 
 def _fallow_postimage(path: Path, limit: int):
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(descriptor, "rb") as stream:
+    with os.fdopen(descriptor, "rb", buffering=8192) as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise ValueError("nonregular addressed postimage")
-        return stream.read(limit + 1), (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+        return _read_bounded(stream, limit), (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):

@@ -1287,6 +1287,15 @@ class _FunctionMetricVisitor(ast.NodeVisitor):
         self._visit_scope(node, record=True)
 
 
+def _scan_batch(groups, workspace, deadline):
+    if len(groups) > len(set(groups.values())):
+        try:
+            return _quality_module("scan_batch").Batch(groups, workspace, deadline, _read_source)
+        except (OSError, ImportError, AttributeError, RuntimeError, SyntaxError):
+            pass  # Older or incomplete installs retain per-file checks.
+    return None
+
+
 def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline: float, *, after_edit=False) -> None:
     if NATIVE_FUNCTIONS is None:
         return
@@ -1312,11 +1321,17 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
     cold = sys.platform == "darwin"
     limit = min(deadline, time.monotonic() + (1.75 if cold else 0.85))
 
-    def run_parser(command, **options):
+    def run_parser(command, *, grouped=False, **options):
         nonlocal cold
         if cold:
             cold = False
             options["timeout"] = 1.5
+        if grouped:
+            # Even a cold batch must leave time for a single-file retry.
+            remaining = limit - time.monotonic() - 0.15
+            if remaining <= 0:
+                raise TimeoutError
+            options["timeout"] = min(options["timeout"], remaining)
         return _run_scanner(command, **options)
 
     def unavailable(path):
@@ -1334,6 +1349,7 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
         languages.update("structure-" + lang for lang in languages & {"go", "js", "ts", "tsx"})
         pins = getattr(transport, "ALL_PINS", getattr(transport, "PINS", None))
         if isinstance(pins, dict):
+            languages.update("batch-" + lang for lang, count in Counter(candidates.values()).items() if count > 1)
             languages.intersection_update(pins)
         binaries = transport.resolve(languages) if languages else {}
         if not binaries:
@@ -1346,6 +1362,10 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
         return
     token = _SCAN_DEADLINE.set(limit)
     try:
+        groups = {p: lang for p, lang in candidates.items()
+                  if binaries.get(lang) and binaries[lang] == binaries.get("batch-" + lang)}
+        many = getattr(transport, "batch_spans", None)
+        batch = _scan_batch(groups, workspace, limit) if callable(many) else None
         # Preserve earlier checks' order within the shared budget.
         priority = {"go": 0, "rust": 2, "php": 3, "java": 4, "kotlin": 4, "bash": 5, "css": 5}
         for path, lang in sorted(candidates.items(), key=lambda item: priority.get(item[1], 1)):
@@ -1359,7 +1379,12 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
                 source = _read_source(path, workspace, max_bytes=max_bytes)
                 if source is None or source.revision != scan.revision:
                     continue
-                rows = analyze(binaries[lang], lang, source.text, run=run_parser)
+                rows = NotImplemented
+                if batch is not None and path in groups:
+                    rows = batch.spans(path, source.text, lang, binaries[lang], many,
+                                       partial(run_parser, grouped=True))
+                if rows is NotImplemented:
+                    rows = analyze(binaries[lang], lang, source.text, run=run_parser)
                 if rows is None:
                     continue
                 functions = {}
@@ -1613,22 +1638,16 @@ def _discarded_async_assertion(item: dict, span: dict, source: bytes) -> bool:
     return _JS_ASYNC_ASSERTION_END.match(source, end) is not None
 
 
-def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> list[Occurrence]:
-    if not text:
-        return []
+def _run_oxlint(sources, labels, check_tests, *, timeout=15):
     executable = shutil.which("oxlint")
     if executable is None:
         raise RuntimeError("oxlint unavailable")
-    labels = _OXLINT_SECURITY_LABELS
-    if include_advisory:
-        labels = labels | _OXLINT_CORRECTNESS_LABELS
-    check_tests = include_advisory and _js_test_file(path)
     with tempfile.TemporaryDirectory(prefix="mainframe-node-quality-") as directory:
         root = Path(directory)
         config = root / "oxlint.json"
-        source = root / f"source{path.suffix.lower()}"
         config.write_text(json.dumps(_OXLINT_CONFIG), encoding="utf-8")
-        source.write_text(text, encoding="utf-8")
+        for name, text in sources.items():
+            (root / name).write_text(text, encoding="utf-8")
         command = [
             executable,
             "--config",
@@ -1644,12 +1663,12 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
             command.extend(["-D", rule])
         if check_tests:
             command.extend(["--vitest-plugin", "-D", "vitest/valid-expect"])
-        command.append(str(source))
+        command.extend(sources)  # Resolve only generated names against the isolated cwd.
         completed = _run_scanner(
             command,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=timeout,
             cwd=root,
             check=False,
         )
@@ -1663,11 +1682,27 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
         raise RuntimeError("invalid Oxlint result")
     if any(not isinstance(item, dict) for item in raw["diagnostics"]):
         raise RuntimeError("invalid Oxlint diagnostic")
+    return raw
+
+
+def _node_findings(text: str, path: Path, *, include_advisory: bool = True, batch=None) -> list[Occurrence]:
+    if not text:
+        return []
+    labels = _OXLINT_SECURITY_LABELS
+    if include_advisory:
+        labels = labels | _OXLINT_CORRECTNESS_LABELS
+    check_tests = include_advisory and _js_test_file(path)
+    diagnostics = NotImplemented
+    if batch is not None:
+        diagnostics = batch.diagnostics(path, text, _run_oxlint, labels, check_tests)
+    if diagnostics is NotImplemented:
+        source = {f"source{path.suffix.lower()}": text}
+        diagnostics = _run_oxlint(source, labels, check_tests)["diagnostics"]
 
     rows: list[Occurrence] = []
     source_bytes = text.encode("utf-8") if check_tests else b""
-    lines = text.splitlines() if raw["diagnostics"] else []
-    for item in raw["diagnostics"]:
+    lines = text.splitlines() if diagnostics else []
+    for item in diagnostics:
         code = _normalized_oxlint_code(item.get("code"))
         parser_error = not code and item.get("severity") == "error"
         if not (parser_error or code in labels or (check_tests and code == "valid-expect")):
@@ -1738,7 +1773,7 @@ def _read_bounded(handle, limit: int, *, size: int | None = None) -> bytes:
     return data
 
 
-def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurrence]:
+def _web_guides(text: str, path: Path, workspace: Path) -> list[str]:
     extension = path.suffix.lower()
     if extension not in _WEB_EXTENSIONS or not text:
         return []
@@ -1768,6 +1803,12 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
         guides.append("validate-input-after-interaction")
     if extension in _WEB_MARKUP_EXTENSIONS and "https://" in lower and re.search(r"<(?:script|link)\b", lower):
         guides.append("secure-external-subresources")
+    return guides
+
+
+def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurrence]:
+    extension = path.suffix.lower()
+    guides = _web_guides(text, path, workspace)
     if not guides:
         return []
     if len(text.encode("utf-8")) > _WEB_MAX_BYTES or any(len(line) > _WEB_MAX_LINE_CHARS for line in text.splitlines()):
@@ -2939,6 +2980,7 @@ def _scan_source(
     workspace: Path,
     *,
     include_advisory: bool,
+    node_batch=None,
     state: Path | None = None,
 ) -> ScanResult:
     text = source.text
@@ -2989,7 +3031,7 @@ def _scan_source(
     if extension in _NODE_EXTENSIONS:
         check_tests = include_advisory and _js_test_file(path)
         try:
-            rows.extend(_node_findings(text, path, include_advisory=include_advisory))
+            rows.extend(_node_findings(text, path, include_advisory=include_advisory, batch=node_batch))
             channels.add(_NODE_SECURITY_CHANNEL)
             if include_advisory:
                 channels.update((_SYNTAX_CHANNEL, _NODE_CORRECTNESS_CHANNEL))
@@ -3031,6 +3073,11 @@ def _scan_source(
                                             "Semgrep security advice is unavailable for a candidate change."))
 
     if include_advisory:
+        # Resolve small non-candidates on the snapshot already in hand. A later
+        # expired web budget should not report an unavailable check for them.
+        if (extension in _NODE_EXTENSIONS and len(text) <= _WEB_MAX_BYTES
+                and not _web_guides(text, path, workspace)):
+            channels.add(_WEB_CHANNEL)
         if extension in _CONFIG_EXTENSIONS or extension in _SDK_SYNTAX_TOOLS:
             findings, syntax_channels, issue = _scan_syntax_advice(source, extension, path, workspace)
             rows.extend(findings)
@@ -3071,6 +3118,7 @@ def _read_scan(
     *,
     include_advisory: bool,
     deadline: float | None = None,
+    node_batch=None,
     state: Path | None = None,
 ) -> ScanResult:
     if deadline is not None and time.monotonic() >= deadline:
@@ -3093,7 +3141,8 @@ def _read_scan(
     token = _SCAN_DEADLINE.set(deadline)
     try:
         return _scan_source(
-            source, path.suffix.lower(), path, workspace, include_advisory=include_advisory, state=state,
+            source, path.suffix.lower(), path, workspace, include_advisory=include_advisory,
+            state=state, node_batch=node_batch,
         )
     finally:
         _SCAN_DEADLINE.reset(token)
@@ -3140,16 +3189,22 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
     # State serialization sorts paths. Keep growth-only files behind established checks on both passes.
     scans = {}
     deferred = []
+    paths = list(paths)
+    batch = None
+    if len(paths) > 1:
+        nodes = {p: _js_test_file(p) for p in paths if p.suffix.lower() in _NODE_EXTENSIONS}
+        batch = _scan_batch(nodes, workspace, deadline)
     for path in paths:
         if path.suffix.lower() in _GROWTH_ONLY_EXTENSIONS:
             deferred.append(path)
         else:
-            scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline, state=state)
+            scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline,
+                                     state=state, node_batch=batch)
     web_deadline = min(deadline, time.monotonic() + _WEB_SCAN_BUDGET_SECONDS)
     token = _SCAN_DEADLINE.set(web_deadline)
     try:
         for path, scan in scans.items():
-            if path.suffix.lower() not in _WEB_EXTENSIONS or scan.revision is None:
+            if _WEB_CHANNEL in scan.channels or path.suffix.lower() not in _WEB_EXTENSIONS or scan.revision is None:
                 continue
             try:
                 if time.monotonic() >= web_deadline:

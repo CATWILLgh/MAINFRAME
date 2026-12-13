@@ -387,6 +387,28 @@ const View = () => <><button className="x"/><input className="x"/><select classN
             self.assertIn("Python security S307", result.advisory or "")
             self.assertIn("Python security S307", QUALITY.check_completion("web", self.workspace, state_root=self.state).block_reason or "")
 
+    def test_plain_ts_needs_no_web_reread_or_timeout_notice(self):
+        path = self.workspace / "store.ts"
+        for text, candidate in (("export const count = 1;", False), (ENTER, True)):
+            path.write_text(text)
+            clock = [0.0]
+
+            def use_budget(*args, **kwargs):
+                clock[0] = 5.0
+                return []
+
+            with self.subTest(candidate=candidate), \
+                 mock.patch.object(QUALITY.time, "monotonic", side_effect=lambda: clock[0]), \
+                 mock.patch.object(QUALITY, "_node_findings", side_effect=use_budget):
+                scan = QUALITY._read_edit_scans([path], self.workspace, 5)[path]
+                self.assertEqual(any(i.key == "scanner:modern-web" for i in scan.issues), candidate)
+                self.assertEqual(QUALITY._WEB_CHANNEL in scan.channels, not candidate)
+
+        path.write_text("export const count = 2;")
+        with mock.patch.object(QUALITY, "_read_source", wraps=QUALITY._read_source) as read:
+            QUALITY._read_edit_scans([path], self.workspace, time.monotonic() + 5)
+            self.assertEqual(read.call_count, 1)
+
     def test_web_enrichment_rejects_a_revision_changed_after_core_scanning(self):
         path = self.workspace / "form.css"
         worker = self.workspace / "worker.py"

@@ -1,4 +1,4 @@
-//! One bounded source snapshot per invocation. Never open project files.
+//! Bounded source snapshots from stdin only. Never open project files.
 mod javascript;
 mod jvm;
 mod php;
@@ -134,15 +134,21 @@ pub fn kotlin() -> io::Result<ExitCode> {
     standalone(parse_kotlin, |_, _| None)
 }
 
+pub(super) fn is_mode(mode: &std::ffi::OsStr) -> bool {
+    mode == "functions-v1" || mode == "functions-batch-v1" || mode == "structure-v1"
+}
+
 fn standalone(parser: Parse<Function>, inspect: Parse<structure::Hint>) -> io::Result<ExitCode> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
-        [mode, language] if mode == "functions-v1" => {
-            execute(language.to_str().unwrap_or_default(), parser)
-        }
-        [mode, language] if mode == "structure-v1" => {
-            execute(language.to_str().unwrap_or_default(), inspect)
-        }
+        [mode, language] if is_mode(mode) => execute(
+            mode.to_str().unwrap_or_default(),
+            language.to_str().unwrap_or_default(),
+            parser,
+            inspect,
+            io::stdin().lock(),
+            io::stdout().lock(),
+        ),
         _ => Ok(ExitCode::FAILURE),
     }
 }
@@ -193,37 +199,154 @@ fn go(root: Node<'_>, source: &[u8]) -> Option<Vec<Function>> {
     Some(functions)
 }
 
-pub fn run(language: &str, structure: bool) -> io::Result<ExitCode> {
-    match (structure, language) {
-        (false, _) => execute(language, parse),
-        (true, "go") => execute(language, inspect_go),
-        (true, _) => execute(language, inspect_web),
-    }
+pub fn run(mode: &str, language: &str) -> io::Result<ExitCode> {
+    execute(
+        mode,
+        language,
+        parse,
+        if language == "go" {
+            inspect_go
+        } else {
+            inspect_web
+        },
+        io::stdin().lock(),
+        io::stdout().lock(),
+    )
 }
 
-fn execute<T: serde::Serialize>(language: &str, parse: Parse<T>) -> io::Result<ExitCode> {
+fn batch_rows(
+    language: &str,
+    input: &[u8],
+    parser: Parse<Function>,
+) -> Option<Vec<Option<Vec<Function>>>> {
+    let sources: Vec<String> = serde_json::from_slice(input).ok()?;
+    if !(2..=8).contains(&sources.len()) {
+        return None;
+    }
+    let rows: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            if source.contains('\0') {
+                None
+            } else {
+                parser(language, source.as_bytes())
+            }
+        })
+        .collect();
+    // All supported grammars accept a new file's empty snapshot. Distinguish
+    // an unsupported language from a batch of individually invalid sources.
+    if rows.iter().all(Option::is_none) {
+        parser(language, b"")?;
+    }
+    Some(rows)
+}
+
+fn execute(
+    mode: &str,
+    language: &str,
+    parser: Parse<Function>,
+    inspect: Parse<structure::Hint>,
+    reader: impl Read,
+    mut writer: impl Write,
+) -> io::Result<ExitCode> {
     let mut input = Vec::new();
-    io::stdin()
-        .lock()
-        .take(MAX_SOURCE as u64 + 1)
-        .read_to_end(&mut input)?;
+    reader.take(MAX_SOURCE as u64 + 1).read_to_end(&mut input)?;
     if input.len() > MAX_SOURCE || std::str::from_utf8(&input).is_err() || input.contains(&0) {
         return Ok(ExitCode::from(2));
     }
-    let Some(functions) = parse(language, &input) else {
+    let output = match mode {
+        "functions-v1" => parser(language, &input).map(|rows| serde_json::to_vec(&rows)),
+        "functions-batch-v1" => {
+            batch_rows(language, &input, parser).map(|rows| serde_json::to_vec(&rows))
+        }
+        "structure-v1" => inspect(language, &input).map(|rows| serde_json::to_vec(&rows)),
+        _ => return Ok(ExitCode::FAILURE),
+    };
+    let Some(output) = output else {
         return Ok(ExitCode::from(2));
     };
-    let output = serde_json::to_vec(&functions)?;
+    let output = output?;
     if output.len() > MAX_OUTPUT {
         return Ok(ExitCode::from(2));
     }
-    io::stdout().lock().write_all(&output)?;
+    writer.write_all(&output)?;
     Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn batch(language: &str, input: &[u8], parser: Parse<Function>) -> (ExitCode, Vec<u8>) {
+        let mut output = Vec::new();
+        let code = execute(
+            "functions-batch-v1",
+            language,
+            parser,
+            inspect_go,
+            input,
+            &mut output,
+        )
+        .unwrap();
+        (code, output)
+    }
+
+    #[test]
+    fn functions_batch_keeps_order_and_isolates_invalid_sources() {
+        let input = br#"["package p\nfunc A() {}", "func bad()", "package p\u0000", "", "package p\n\nfunc B() {}"]"#;
+        assert_eq!(
+            batch("go", input, parse_systems),
+            (
+                ExitCode::SUCCESS,
+                br#"[[["A",2,1]],null,null,[],[["B",3,1]]]"#.to_vec()
+            )
+        );
+        assert_eq!(batch("go", input, parse), batch("go", input, parse_systems));
+        assert_eq!(batch("go", input, parse_web), (ExitCode::from(2), vec![]));
+        assert_eq!(
+            batch("kotlin", br#"["fun bad(", "\u0000"]"#, parse_kotlin),
+            (ExitCode::SUCCESS, b"[null,null]".to_vec())
+        );
+    }
+
+    #[test]
+    fn functions_batch_rejects_bad_envelopes_without_output() {
+        for invalid in [
+            r#"{}"#,
+            "[]",
+            r#"[""]"#,
+            r#"["",null]"#,
+            r#"["",""]!"#,
+            r#"["","","","","","","","",""]"#,
+        ] {
+            assert_eq!(
+                batch("ts", invalid.as_bytes(), parse_web),
+                (ExitCode::from(2), vec![])
+            );
+        }
+        let mut input = br#"["","","","","","","",""]"#.to_vec();
+        input.resize(MAX_SOURCE, b' ');
+        assert_eq!(batch("ts", &input, parse_web).0, ExitCode::SUCCESS);
+        input.push(b' ');
+        assert_eq!(batch("ts", &input, parse_web), (ExitCode::from(2), vec![]));
+    }
+
+    #[test]
+    fn functions_batch_rejects_oversized_combined_output() {
+        let source = format!(
+            "package p\n{}",
+            "func LongFunctionNameForBatchLimit() {}\n".repeat(1000)
+        );
+        let input = serde_json::to_vec(&[&source, &source]).unwrap();
+        assert!(input.len() < MAX_SOURCE);
+        assert!(
+            serde_json::to_vec(&parse("go", source.as_bytes()).unwrap())
+                .unwrap()
+                .len()
+                < MAX_OUTPUT
+        );
+        assert_eq!(batch("go", &input, parse), (ExitCode::from(2), vec![]));
+    }
 
     #[test]
     fn named_bodies_only_with_inclusive_spans() {

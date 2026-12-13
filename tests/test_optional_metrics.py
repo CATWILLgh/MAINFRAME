@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import test_native_bundle
 import test_native_dispatch
 from installer import function_metrics as metrics
+from installer import native_dispatch
 from installer.core import transact
 from installer.native_bundle import Bundle, read_build
 
@@ -19,6 +20,74 @@ REQUESTED = {"go", "ts", *OPTIONAL["systems"], *OPTIONAL["web"]}
 
 
 class TransportTests(unittest.TestCase):
+    def test_batch_capabilities_require_independent_pins(self):
+        fixture = test_native_bundle.TransportTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        expected = {"systems": ("go", "rust", "php", "java", "bash"),
+                    "web": ("js", "ts", "tsx", "css"), "kotlin": ("kotlin",)}
+        requested = {f"batch-{lang}": fixture.paths[group]
+                     for group, languages in expected.items() for lang in languages}
+        self.assertEqual(metrics.resolve(set(requested)), {})
+        for group, languages in expected.items():
+            fixture.info.update({f"{lang}_batch_sha256": fixture.parts[group] for lang in languages})
+        fixture.write()
+        self.assertEqual(metrics.resolve(set(requested)), requested)
+        fixture.info["ts_batch_sha256"] = fixture.parts["systems"]
+        fixture.write()
+        self.assertEqual(metrics.resolve({"ts", "batch-ts"}), {"ts": fixture.paths["web"]})
+
+    def test_batch_probe_requires_ordered_spans_and_null_failure(self):
+        key = "batch-go"
+        correct = b'[[["F",2,1]],null,[["F",3,1]]]'
+        for output in (correct, b'[[["F",3,1]],null,[["F",2,1]]]', correct.replace(b"null", b"[]")):
+            with self.subTest(output=output), patch.object(native_dispatch.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, output, b"")
+                pins = native_dispatch._probe_metrics("parser", "sha", [key])
+                self.assertEqual(pins, {"go_batch_sha256": "sha"} if output == correct else {})
+                self.assertEqual(run.call_args.args[0], ["parser", "functions-batch-v1", "go"])
+                first, invalid, last = json.loads(run.call_args.kwargs["input"])
+                self.assertEqual((invalid, last), ("\0", "\n" + first))
+
+    def test_batch_preserves_per_source_rows_and_utf8(self):
+        binary = Path("test")
+        texts = ["é\nF", "\0", ""]
+        rows = [[["F", 2, 1]], None, []]
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(rows).encode(), b""))
+        self.assertEqual(metrics.batch_spans(binary, "ts", texts, run=run), rows)
+        run.assert_called_once_with([binary, "functions-batch-v1", "ts"],
+                                    input='["é\\nF","\\u0000",""]'.encode(), capture_output=True, timeout=0.6)
+        run.reset_mock()
+        for invalid in (["x"], [""] * 9, ["", None], ["", "\ufffd"], ["", "a" * metrics.MAX_SOURCE],
+                        ["", "é" * (metrics.MAX_SOURCE // 2)], ["", "\n" * (metrics.MAX_SOURCE // 2)]):
+            with self.assertRaises(ValueError):
+                metrics.batch_spans(binary, "ts", invalid, run=run)
+        with self.assertRaises(ValueError):
+            metrics.batch_spans(None, "ts", texts, run=run)
+        run.assert_not_called()
+
+    def test_batch_accepts_the_exact_envelope_limits(self):
+        texts = [""] * 8
+        texts[0] = "x" * (metrics.MAX_SOURCE - len(json.dumps(texts, separators=(",", ":"))))
+        rows = [[] for _ in texts]
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(rows).encode().ljust(65536), b""))
+        self.assertEqual(metrics.batch_spans(Path("test"), "css", texts, run=run), rows)
+        self.assertEqual(len(run.call_args.kwargs["input"]), metrics.MAX_SOURCE)
+
+    def test_batch_rejects_an_invalid_envelope_or_any_invalid_item(self):
+        for invalid in (None, {}, [None], [[], [], []], [[], 1], [[], ["bad"]], [[["F", 1]], []],
+                        [[], [["F", True, 1]]], [[], [["F", 2, 1]]], [[["F", 1, 1]] * 1025, []],
+                        [[["", 1, 1]], []], [[["F", 1, 0]], []], [[["x" * 257, 1, 1]], []]):
+            with self.subTest(kind=type(invalid)), self.assertRaises(ValueError):
+                run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(invalid).encode(), b""))
+                metrics.batch_spans(Path("test"), "go", ["a\nb", "c"], run=run)
+        for rc, stdout, stderr in ((2, b"", b""), (0, b"[[],[]]", b"secret"),
+                                   (0, b"secret", b""), (0, b"[[],[]]" + b" " * 65536, b"")):
+            with self.assertRaises(ValueError) as error:
+                run = Mock(return_value=subprocess.CompletedProcess([], rc, stdout, stderr))
+                metrics.batch_spans(Path("test"), "go", ["secret", "x"], run=run)
+            self.assertNotIn("secret", str(error.exception))
+
     def test_old_receipts_do_not_infer_support_from_existing_pins(self):
         fixture = test_native_bundle.TransportTests()
         self.addCleanup(fixture.doCleanups)
@@ -28,7 +97,10 @@ class TransportTests(unittest.TestCase):
         del fixture.info[metrics.BUNDLE]
         fixture.info["function_metrics_sha256"] = fixture.parts["dispatch"]
         fixture.write()
-        self.assertEqual(metrics.resolve(REQUESTED), {"go": fixture.paths["dispatch"]})
+        self.assertEqual(metrics.resolve(REQUESTED | {"batch-go"}), {"go": fixture.paths["dispatch"]})
+        fixture.info["go_batch_sha256"] = fixture.parts["dispatch"]
+        fixture.write()
+        self.assertEqual(metrics.resolve({"batch-go"}), {"batch-go": fixture.paths["dispatch"]})
 
     def test_optional_pins_are_independent_and_bound_to_the_correct_parser(self):
         fixture = test_native_bundle.TransportTests()
@@ -108,14 +180,17 @@ class DeliveryTests(unittest.TestCase):
         run = subprocess.run
 
         def legacy(command, **kwargs):
-            if "structure-v1" in command or ("functions-v1" in command and command[-1] in ("bash", "css")):
+            if ("functions-batch-v1" in command or "structure-v1" in command
+                    or ("functions-v1" in command and command[-1] in ("bash", "css"))):
                 return subprocess.CompletedProcess(command, 1, b"", b"")
             return run(command, **kwargs)
 
+        batch_keys = {f"batch-{lang}" for lang in ("go", "java", "rust", "php", "bash",
+                                                    "js", "ts", "tsx", "css", "kotlin")}
         with patch.object(metrics, "__file__", str(companion)):
             with patch("installer.native_dispatch.subprocess.run", side_effect=legacy):
                 self.fixture.apply(adapter, dispatch_build=build)
-            self.assertEqual(set(metrics.resolve(REQUESTED)), {"go", "ts"})
+            self.assertEqual(set(metrics.resolve(REQUESTED | batch_keys)), {"go", "ts"})
             with patch("installer.native_dispatch._probe_metrics", side_effect=AssertionError):
                 self.assertEqual(adapter.plan()[1]["changes"], [])
             self.fixture.apply(adapter, dispatch_build=build)
@@ -123,6 +198,12 @@ class DeliveryTests(unittest.TestCase):
                 paths = metrics.resolve(REQUESTED)
                 self.assertEqual(set(paths), REQUESTED)
                 self.assertEqual(hashed.call_count, 1 if product == "codex" else 2)
+            batch = metrics.resolve(batch_keys)
+            self.assertEqual(set(batch), batch_keys)
+            self.assertTrue(all(batch.values()))
+            self.assertEqual(metrics.batch_spans(batch["batch-ts"], "ts",
+                                                ["function f() {}", "function bad(", "\nfunction g() {}"],
+                                                run=run), [[["f", 1, 1]], None, [["g", 2, 1]]])
             for core, group in (("go", "systems"), ("ts", "web")):
                 self.assertIsNotNone(paths[core])
                 for key in OPTIONAL[group]:

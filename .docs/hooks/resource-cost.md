@@ -154,3 +154,59 @@ For one 15-byte regular file, median peak allocation tracked by Python
 `tracemalloc` around `_read_source` fell from 2,133,244 to 10,379 bytes
 over eleven warm reads. This excludes child processes and other callback
 work. The input and analyzer output limits remain unchanged.
+
+## Multiple files per edit against `a9b52cd`
+
+The [batch probe](../../tests/probes/quality_budget.py) uses a disposable
+Git repository with an empty commit and eight existing TypeScript files
+per Codex patch. One file introduces an async Promise executor and another
+crosses 100 function lines. The two signals exercise [Oxlint](https://oxc.rs/docs/guide/usage/linter/cli)
+and the native parser separately. Check both once, then silent replay and
+Stop. Run each revision with its own local release binary. The same macOS
+host and tools as above produced these callback times in ms. CPU includes
+child user and system time per PostToolUse callback.
+
+| Concurrent patches | Pre median before → after | Post median before → after | Post max before → after | Post CPU before → after | Complete Post before → after |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 750 → 341 | 764 → 370 | 764 → 370 | 680 → 278 | 1 → 1 |
+| 2 | 564 → 151 | 683 → 277 | 685 → 280 | 707 → 285 | 2 → 2 |
+| 10 | 1097 → 279 | 1448 → 616 | 1472 → 631 | 1126 → 477 | 10 → 10 |
+| 20 | 2163 → 627 | 3234 → 1547 | 3362 → 1656 | 1269 → 631 | 20 → 20 |
+| 50 | 5631 → 1414 | 10301 → 6434 | 10764 → 6834 | 1637 → 1019 | 5 → 50 |
+
+At 50 patches, 21 baseline Pre calls emitted unexpected output and 45
+Post calls missed growth advice. All 50 updated Post calls still took over
+five seconds. The scanner deadline does not bound the full command, which
+also includes Fallow's project audit and checkpoint work.
+
+For 24 short TS functions, nine warm, rotating comparisons checked the
+complete ordered spans on every pass. Median elapsed time including CLI
+launches was 62.48 ms for the previous parser, 55.85 ms for the updated
+parser with individual requests, and 6.58 ms for three batches of eight.
+The combined release binary grew by 3,024 bytes on this host.
+
+Both adapters now read events and Fallow postimages in small chunks.
+Median peak Python allocations over eleven warm reads fell from 4,194,650
+to 8,768 bytes for a 42-byte pipe event and from 2,132,450 to 17,938 bytes
+for a 15-byte regular file. These figures exclude the rest of the callback.
+
+Single-file edits cannot share analyzer startup. ZCode Write and Edit each
+identify one path. For both adapters, the combined single-file fixture
+still showed substantial run-to-run variation at 50 workers:
+
+| 50 workers per adapter | Codex complete | ZCode complete | Codex / ZCode max ms |
+| --- | ---: | ---: | ---: |
+| Baseline | 50 | 50 | 3521 / 3453 |
+| First updated run | 49 | 49 | 4060 / 4747 |
+| Diagnostic repeat | 50 | 50 | 5739 / 5911 |
+| Slower baseline | 49 | 44 | 5978 / 6724 |
+| Slower updated run | 45 | 48 | 6670 / 6354 |
+| After skipping web rereads for known non-candidates | 50 | 50 | 4611 / 4605 |
+
+The first updated run had three unavailable notices across 20 and 50
+workers despite all three required labels. The slower pair lost database
+and concurrency labels on seven edits per revision. Two baseline edits
+also lacked TLS advice. The final 20-worker run passed with maxima of
+1417 and 1583 ms. No consistent single-file latency gain or guaranteed
+upper bound follows from these samples. Keep separate timing and coverage
+checks for the single-file and multiple-file cases.

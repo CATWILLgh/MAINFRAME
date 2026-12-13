@@ -25,6 +25,50 @@ def detector(name):
 
 
 class HookContextTests(unittest.TestCase):
+    def test_partial_event_reads_reach_eof_or_the_overflow_byte(self):
+        class Pipe(io.BytesIO):
+            def read(self, size):
+                return super().read(min(size, 3))
+
+        payload = json.dumps({"input": "x" * 9000}).encode()
+        for bridge in (codex_hook, zcode_hook):
+            with self.subTest(bridge=bridge.__name__):
+                self.assertEqual(bridge._read_payload(Pipe(payload), len(payload)), json.loads(payload))
+                stream = Pipe(payload + b"  ")
+                self.assertIsNone(bridge._read_payload(stream, len(payload)))
+                self.assertEqual(stream.tell(), len(payload) + 1)
+
+    def test_bridge_small_reads_do_not_reserve_the_full_budget(self):
+        for bridge in (codex_hook, zcode_hook):
+            with self.subTest(bridge=bridge.__name__), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "tiny.ts"
+                path.write_bytes(b"abc")
+                stream = io.BytesIO(b"{}")
+                with patch.object(stream, "read", wraps=stream.read) as read:
+                    self.assertEqual(bridge._read_payload(stream), {})
+                    self.assertTrue(all(0 < call.args[0] <= 65536 for call in read.call_args_list))
+                self.assertEqual(bridge._fallow_postimage(path, bridge.FALLOW_MAX_BYTES)[0], b"abc")
+                self.assertEqual(bridge._fallow_postimage(path, 1)[0], b"ab")
+
+    def test_codex_post_uses_the_addition_receipt_without_counting_events(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            data = dict(cwd=str(root), session_id="scope", tool_use_id="add")
+            args = (data, root / "state", str(root), "*** Begin Patch\n*** Add File: a.ts\n+x\n*** End Patch\n")
+            codex_hook._addition_claims(*args, capture=True)
+            statements = []
+            connect = codex_hook.sqlite3.connect
+
+            def traced(*args, **kwargs):
+                connection = connect(*args, **kwargs)
+                connection.set_trace_callback(statements.append)
+                return connection
+
+            with patch.object(codex_hook.sqlite3, "connect", traced):
+                for _ in range(2):
+                    self.assertEqual(codex_hook._addition_claims(*args), {root / "a.ts"})
+            self.assertFalse(any("count(" in sql.lower() for sql in statements))
+
     @patch.dict(os.environ)
     def test_git_root_reused_only_for_one_event_and_unchanged_repository(self):
         os.environ.pop("GIT_DIR", None)

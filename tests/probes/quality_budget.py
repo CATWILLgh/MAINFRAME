@@ -19,10 +19,34 @@ CASES = {
     "combined": (b"TLS verification disabled", b"Node DB resource:", b"Node concurrency:"),
     "security": (b"TLS verification disabled",),
     "complexity": (b"complexity:",),
+    "batch": (b"no-async-promise-executor",) + ((b"work7", b"100 -> 101") if BINARY else ()),
 }
 
 
+def batch_edit(root, index):
+    # One real multi-path tool call. All eight functions need metrics on both passes.
+    changes = {}
+    blocks = []
+    for i in range(8):
+        path = root / f"part{index}-{i}.ts"
+        old = f"  return {i};"
+        new = ("  record();\n" if i == 7 else "") + f"  return {i + 1};"
+        if i == 0:
+            new = "  return new Promise(async resolve => resolve(1));"
+        body = f"export function work{i}() {{\n" + "  tick();\n" * (98 if i < 7 else 97) + old + "\n}\n"
+        path.write_text(body)
+        changes[path] = body.replace(old, new)
+        lines = "".join("+" + line + "\n" for line in new.splitlines())
+        blocks.append(f"*** Update File: {path.name}\n@@\n-{old}\n{lines}")
+    change = "*** Begin Patch\n" + "".join(blocks) + "*** End Patch\n"
+    data = dict(session_id="shared", agent_id=f"{root.name}-agent{index}", tool_use_id=f"{root.name}-op{index}",
+                cwd=str(root), tool_name="apply_patch", tool_input={"command": change})
+    return changes, data, {"ok": True}
+
+
 def edit(product, root, index, case):
+    if case == "batch":
+        return batch_edit(root, index)
     name = f"{root.name}-service{index}.ts"
     path = root / name
     if case == "complexity":
@@ -42,7 +66,7 @@ def edit(product, root, index, case):
     else:
         data.update(tool_name="Write", tool_input={"file_path": str(path), "content": source})
         response = dict(filePath=str(path), content=source, type="create", originalFile=None)
-    return path, source, data, response
+    return {path: source}, data, response
 
 
 def child_cpu():
@@ -66,7 +90,7 @@ def measure(product, commands, home, workers, git, case):
     barrier = threading.Barrier(workers, timeout=20)
 
     def invoke(event):
-        path, source, data, response = event
+        changes, data, response = event
         payload = dict(data, hook_event_name=phase)
         if phase == "PostToolUse":
             payload["tool_response"] = response
@@ -77,7 +101,8 @@ def measure(product, commands, home, workers, git, case):
                                 timeout=21, check=True)
         elapsed = (time.monotonic() - start) * 1000
         if phase == "PreToolUse":
-            path.write_text(source)
+            for path, source in changes.items():
+                path.write_text(source)
         out = result.stdout
         problems = []
         if step == 1:
@@ -86,7 +111,10 @@ def measure(product, commands, home, workers, git, case):
                 if count != 1:
                     problems.append(("missing " if not count else "duplicate ") + label.decode())
             if b"unavailable" in out:
-                problems.append("unavailable")
+                reasons = (b"Fallow structural review", b"Fallow unavailable", b"Oxlint", b"Semgrep",
+                           b"growth review", b"Modern web review", b"protection unavailable")
+                reasons = [key.decode() for key in reasons if key in out]
+                problems.append("unavailable " + ", ".join(reasons) if reasons else "unavailable")
         elif out:
             problems.append("unexpected output")
         return elapsed, problems
@@ -128,7 +156,9 @@ def main():
         print("case", args.case, "git", args.git, "native metrics", bool(BINARY))
         print("product workers phase passed median_ms max_ms child_cpu_ms_per_call p95_ms passed_under_5s")
         failures = 0
-        for product in ("codex", "zcode"):
+        # ZCode Write and Edit identify a single file per event.
+        products = ("codex",) if args.case == "batch" else ("codex", "zcode")
+        for product in products:
             adapter = fixture.adapter(product)
             fixture.apply(adapter, dispatch_build=(fixture.binary, fixture.checksum) if BINARY else None)
             for workers in dict.fromkeys(args.workers):

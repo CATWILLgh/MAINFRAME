@@ -283,7 +283,16 @@ and concurrency across revisions. Omit `--git` for directories outside Git.
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --workers 1 2 50 --git
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case security --workers 1 2 50 --git
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case complexity
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case batch --git --workers 1 2 10
 ```
+
+The batch fixture updates eight TypeScript files in one Codex patch.
+Expect one Oxlint warning and, with `MAINFRAME_TEST_NATIVE_BINARY`, one
+100 → 101 function crossing. ZCode Write and Edit select one path each.
+Run `test_node_batch` and `test_growth_batch` in hook discovery for call
+counts, changed snapshots, mixed rules, invalid responses and timeouts.
+In native CI, `test_optional_metrics` checks each independent capability,
+legacy installs, ordered results and rollback on both packaging layouts.
 
 Run `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_growth test_structure test_hook_context`
 for [structure advice](hooks/README.md#adapt-mainframe-code-quality). Local and

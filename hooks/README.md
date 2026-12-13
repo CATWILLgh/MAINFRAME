@@ -547,6 +547,14 @@ Select `no-eval`, `no-new-func`, `no-script-url`, and `no-implied-eval`
 for security and `no-unsafe-finally` and `no-async-promise-executor` for review.
 Supply the canonical read-only `setTimeout`, `setInterval`, and `window` globals
 so `no-implied-eval` works without consuming project lint settings.
+
+Within one edit pass, [batch](quality/scan_batch.py) up to eight snapshots
+and 64 KiB of source per invocation. Keep Oxlint test and regular rules
+separate. Match the reported file count and exact generated filenames.
+Group native function metrics by independently verified dialect. Recheck
+each snapshot before reuse. Retry ambiguous output individually within
+the original deadline. Never pool inputs across events or agents.
+
 In `*.test.*`, `*.spec.*`, and `__tests__/` sources, use Oxlint's
 `vitest/valid-expect` rule for the async assertion syntax shared by Jest
 and Vitest. Report only unawaited assertions whose result is clearly
@@ -740,7 +748,9 @@ hook suite. Native delivery and live database behavior remain separate evidence.
 
 Modern Web Guidance runs only for candidate syntax in an addressed web file.
 Skip generated/vendor/build paths, minified bundles, and recognized JS test
-files. The scanner receives one temporary snapshot, with telemetry and file
+files. Check small JS/TS snapshots for relevant guides during the initial
+read. An expired web budget does not affect a known non-candidate.
+The scanner receives one temporary snapshot, with telemetry and file
 logging disabled and no project configuration. Limit its input to 128 KB and
 2000 characters per line, and read at most 2 MB of JSON from a private temporary
 stdout file. Keep all child temporary files inside the snapshot directory so

@@ -1,4 +1,5 @@
 """Opt-in local acceleration of existing Desktop callbacks, with Python fallback."""
+import json
 from pathlib import Path
 import os
 import re
@@ -41,15 +42,22 @@ def _probe_metrics(probe, checksum, languages=ALL_PINS):
     pins = {}
     # Keep receipt bytes stable when the next plan retains this build.
     for key in languages:
-        language = key.removeprefix("structure-")
-        if key == language:
-            protocol = "functions-v1"
-            source, name, line = samples[language]
-            expected = f'[["{name}",{line},1]]'.encode()
-        else:
+        if key.startswith("structure-"):
+            language = key.removeprefix("structure-")
             protocol = "structure-v1"
             source = b"package p\n" + web.replace(b"function", b"func") if language == "go" else web
             expected = b'[["groups",2,4]]' if language == "go" else b'[["groups",1,3]]'
+        else:
+            language = key.removeprefix("batch-")
+            protocol = "functions-v1"
+            source, name, line = samples[language]
+            expected = f'[["{name}",{line},1]]'.encode()
+            if key != language:
+                # Require ordered attribution and isolated failure of the NUL input.
+                protocol = "functions-batch-v1"
+                text = source.decode()
+                source = json.dumps([text, "\0", "\n" + text], separators=(",", ":")).encode()
+                expected = f'[[["{name}",{line},1]],null,[["{name}",{line + 1},1]]]'.encode()
         try:
             result = subprocess.run([probe, protocol, language], input=source,
                                     capture_output=True, timeout=1)

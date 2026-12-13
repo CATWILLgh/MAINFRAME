@@ -70,8 +70,9 @@ Even `plan` and `verify` run the supplied executable's `--check-dispatch` in
 a temporary layout with planned Python sources. They also probe `functions-v1`
 using synthetic Go, JS, TS, TSX, Rust, mixed PHP/HTML, Java and Kotlin inputs.
 The JVM probes check `X.f(int)` and `String::f(Int)`. Separate optional
-probes cover CSS rules, Bash functions and `structure-v1` for Go, JS, TS
-and TSX. Older builds retain their proven subset. Probes download nothing.
+probes cover CSS rules, Bash functions, `structure-v1` for Go, JS, TS
+and TSX, and `functions-batch-v1` separately for each function dialect.
+Older builds retain their proven subset. Probes download nothing.
 [Each dialect](../../installer/function_metrics.py) requires its own successful
 probe bound to the executable that parses it. Retained builds keep only previously
 verified dialects. Dispatch-only builds keep file advice. Rollback removes the pins.
@@ -136,6 +137,11 @@ equal priority, followed by CSS and Shell. Allow 850 ms per phase and
 for its first parser launch to accommodate a cold executable. Keep the
 shared five-second scan deadline. Limit each snapshot to 256 KiB UTF-8, 1,024
 functions, 256 bytes per qualified name and 64 KiB of JSON output.
+For a verified batch parser, pass 2–8 same-dialect strings as a JSON
+array on stdin. The 256 KiB input and 64 KiB output limits apply to the
+whole envelope. Preserve input order and use null for an individual
+parse failure. On an invalid envelope, fall back to individual calls
+within the phase deadline. Reserve 150 ms for that recovery.
 Exit 0 returns complete `[name, startLine, lineCount]` rows. Exit 2 skips
 incomplete or out-of-bounds inputs. Operational failures get a bounded
 advisory once per scope. Preserve [file growth and blockers](../../hooks/README.md#adapt-mainframe-code-quality)
