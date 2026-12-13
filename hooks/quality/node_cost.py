@@ -9,6 +9,47 @@ _SEARCH = "Node CPU: compare repeated array scans with an index preserving equal
 _SORT = "Node CPU: compare sorting once after the loop if order permits"
 _ACCUMULATE = "Node memory: compare copying the growing result with collecting chunks"
 _COPY = "Node memory: compare whole-file buffering with a direct file copy"
+_RACE = "Node resilience: a timer winning Promise.race does not abort fetch"
+_RETRY = "Node resilience: bound retries and back off after fetch failures"
+_SIGNAL = "Node resilience: pass the discarded timeout signal to fetch"
+
+
+def _race(text):
+    return "Promise" in text and "race" in text and "setTimeout" in text
+
+
+def _retry(text):
+    return "catch" in text and "while" in text and re.search(r"\bwhile\s*\(\s*true\s*\)", text)
+
+
+def _signal(text):
+    return "AbortSignal" in text and re.search(r"(?m)(?:^|[;{}])\s*AbortSignal\.timeout\s*\(", text)
+
+
+def _resilience(text, db, site):
+    call = "$SITE($URL)"
+    direct = [site, db._matches("$URL", r"""^(?:[A-Za-z_]\w*|'[^']*'|"[^"]*")$"""),
+              {"focus-metavariable": "$SITE"}]
+    if _race(text) and not any(_shadowed(text, name) for name in ("Promise", "setTimeout")):
+        timer = "setTimeout(() => $FAIL(new Error($MSG)), $MS)"
+        timers = [f"new Promise(($OK, $FAIL) => {body})" for body in (timer, "{ " + timer + "; }")]
+        yield "race", _RACE, [
+            db._either(*(f"Promise.race([{left}, {right}])" for timeout in timers
+                         for left, right in ((call, timeout), (timeout, call)))),
+            db._matches("$MSG", r"""^('[^']*'|"[^"]*")$"""), *direct,
+        ]
+    if _retry(text):
+        yield "retry", _RETRY, [
+            db._either(*(f"while (true) {{ try {{ return await {call}; }} catch {arg} {{ {action} }} }}"
+                         for arg in ("", "($ERR)") for action in ("", "continue;"))),
+            *direct,
+        ]
+    if _signal(text) and not _shadowed(text, "AbortSignal"):
+        yield "signal", _SIGNAL, [
+            db._either(*(f"AbortSignal.timeout($MS);\n{prefix}{call};"
+                         for prefix in ("return ", "return await ", "await ", "const $R = await "))),
+            *direct,
+        ]
 
 
 def _copies(text):
@@ -113,7 +154,7 @@ def _construction(text):
 def candidate(text):
     if _search(text) or _sort(text) or _copies(text) or _grows(text):
         return True
-    if "fetch" in text and _parallel(text):
+    if "fetch" in text and (_parallel(text) or _race(text) or _retry(text) or _signal(text)):
         return True
     if not _pg(text):
         return False
@@ -135,13 +176,14 @@ def _map(db, call):
 def _checks(text, db):
     yield from _memory(text, db)
     yield from _cpu(text, db)
-    if _parallel(text) and "fetch" in text:
+    if "fetch" in text:
         shadow = _shadowed(text, "fetch")
-        yield "fetch", _HTTP, [
-            *_map(db, "$SITE(%s)"),
-            db._matches("$SITE", r"^globalThis\.fetch$" if shadow else r"^(?:globalThis\.)?fetch$"),
-            {"focus-metavariable": "$SITE"},
-        ]
+        site = db._matches("$SITE", r"^globalThis\.fetch$" if shadow else r"^(?:globalThis\.)?fetch$")
+        yield from _resilience(text, db, site)
+        if _parallel(text):
+            yield "fetch", _HTTP, [
+                *_map(db, "$SITE(%s)"), site, {"focus-metavariable": "$SITE"},
+            ]
     if not _pg(text):
         return
     if "Pool" in text and _parallel(text) and "query" in text:

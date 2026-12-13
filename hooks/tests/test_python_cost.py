@@ -1,4 +1,4 @@
-"""AST-only, Python concurrency, list cost and memory advice."""
+"""AST-only, Python resource and resilience advice."""
 import ast
 import importlib.util
 from pathlib import Path
@@ -16,7 +16,7 @@ def scan(text):
         return []
     rows = list(COST.findings(ast.parse(text)))
     for _, label in rows:
-        if len(label) > 80 or not label.startswith(("Python concurrency:", "Python CPU:", "Python memory:")):
+        if len(label) > 80 or not label.startswith(("Python concurrency:", "Python CPU:", "Python memory:", "Python resilience:")):
             raise AssertionError(label)
     return rows
 
@@ -224,3 +224,69 @@ for item in items:
         ):
             with self.subTest(source=source):
                 self.assertEqual(scan(source), [])
+
+    def test_explicit_timeout_none_on_direct_http_calls(self):
+        rows = scan("""from requests import get as send
+import httpx
+send(url, timeout=None)
+httpx.post(url, timeout=None)
+client = httpx.Client(timeout=None)
+async def run(web: httpx.AsyncClient):
+    await web.get(url, timeout=None)
+""")
+        self.assertEqual([line for line, _ in rows], [3, 4, 5, 7])
+        self.assertTrue(all(label.startswith("Python resilience:") and "timeout" in label for _, label in rows))
+        self.assertEqual(scan("""import requests, httpx
+requests.get(url)
+httpx.get(url, timeout=budget)
+httpx.get(url, timeout=10)
+other.get(url, timeout=None)
+def run(httpx):
+    httpx.get(url, timeout=None)
+requests = fake
+requests.get(url, timeout=None)
+"""), [])
+
+    def test_disabled_default_on_managed_httpx_clients(self):
+        rows = scan("""import httpx
+with httpx.Client(timeout=None) as client:
+    use(client)
+async def run():
+    async with httpx.AsyncClient(timeout=None) as web:
+        await work(web)
+""")
+        self.assertEqual([line for line, _ in rows], [2, 5])
+
+    def test_cancelled_error_after_direct_await(self):
+        for handler in ("pass", "return", "return None"):
+            rows = scan(f"""from asyncio import CancelledError as Cancelled
+async def run():
+    try: await work()
+    except Cancelled: {handler}
+""")
+            self.assertEqual([line for line, _ in rows], [4])
+            self.assertIn("cancellation", rows[0][1])
+        for operation, handler in (("job", "pass"), ("work()", "raise"), ("work()", "cleanup(); raise"),
+                                   ("work()", "asyncio.current_task().uncancel()")):
+            self.assertEqual(scan(f"""import asyncio
+async def run():
+    try: await {operation}
+    except asyncio.CancelledError: {handler}
+"""), [])
+
+    def test_immediate_retry_requires_matching_network_exception(self):
+        source = """import requests as api
+def load():
+    while True:
+        try: return api.get(url, timeout=2)
+        except api.Timeout: continue
+"""
+        rows = scan(source)
+        self.assertEqual([line for line, _ in rows], [5])
+        self.assertIn("retr", rows[0][1])
+        for old, new in (("continue", "sleep(delay); continue"), ("continue", "raise"),
+                         ("True", "budget.remaining()"), ("api.Timeout", "Exception"),
+                         ("api.get", "cache.get"), ("api.get(url", "api.get(next(urls)")):
+            with self.subTest(new=new):
+                self.assertEqual(scan(source.replace(old, new)), [])
+        self.assertEqual(scan(source + "        finally: sleep(delay)\n"), [])

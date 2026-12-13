@@ -18,12 +18,59 @@ def sites(source, extension=".ts"):
         raise AssertionError(labels)
     rows = q._semgrep_findings(source, extension, {"rules": rules}, labels, "cost", native=True)
     for row in rows:
-        if row.blocking or len(row.label) > 80 or not row.label.startswith(("Node concurrency:", "Node CPU:", "Node memory:")):
+        prefixes = ("Node concurrency:", "Node CPU:", "Node memory:", "Node resilience:")
+        if row.blocking or len(row.label) > 80 or not row.label.startswith(prefixes):
             raise AssertionError(row)
     return sorted(row.line for row in rows)
 
 
 class NodeCostTests(unittest.TestCase):
+    def test_only_a_rejecting_timer_raced_against_direct_fetch(self):
+        source = """async function load(url) {
+  return Promise.race([
+    fetch(url),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('late')), 5000))
+  ]);
+}
+"""
+        self.assertEqual(sites(source, ".js"), [3])
+        block = source.replace("=> setTimeout", "=> { setTimeout").replace("5000))", "5000); })")
+        self.assertEqual(sites(block), [3])
+        self.assertEqual(sites(block.replace("{ setTimeout", "{ controller.abort(); setTimeout")), [])
+        for safe in ("fetch(url, {signal})", "fetch(new Request(url, {signal}))", "http.fetch(url)",
+                     "retry(() => fetch(url))"):
+            self.assertEqual(sites(source.replace("fetch(url)", safe)), [])
+        self.assertEqual(sites(source.replace("load(url)", "load(url, fetch)")), [])
+        self.assertEqual(sites(source.replace("reject(new Error('late'))", "controller.abort()")), [])
+        self.assertEqual(sites(source.replace("(_, reject)", "(reject, _)")), [])
+
+    def test_unconditional_retry_of_a_rejected_request(self):
+        source = """async function run(url) {
+  while (true) { try { return await fetch(url); } catch (e) { continue; } }
+  while (true) { try { return await globalThis.fetch(url); } catch {} }
+  while (true) { try { return await fetch(url); } catch { await backoff(); } }
+  while (true) { try { return await fetch(url); } catch { if (++n > 3) break; } }
+  while (true) { try { return fetch(url); } catch { continue; } }
+  while (tries--) { try { return await fetch(url); } catch { continue; } }
+  while (true) { try { return await client.fetch(url); } catch { continue; } }
+  while (true) { try { return await fetch(url); } catch { continue; } finally { await backoff(); } }
+}
+"""
+        self.assertEqual(sites(source), [2, 3])
+        self.assertEqual(sites(source.replace("run(url)", "run(url, fetch)")), [3])
+
+    def test_discarded_timeout_signal_must_immediately_precede_fetch(self):
+        source = """async function load(url) {
+  AbortSignal.timeout(1000);
+  return fetch(url);
+}
+"""
+        self.assertEqual(sites(source), [3])
+        self.assertEqual(sites(source.replace("  AbortSignal", "  const signal = AbortSignal")), [])
+        self.assertEqual(sites(source.replace("fetch(url)", "fetch(url, {signal})")), [])
+        self.assertEqual(sites(source.replace("load(url)", "load(url, AbortSignal)")), [])
+        self.assertFalse(cost.candidate("async function load(url) { return fetch(url); }"))
+
     def test_accumulation_requires_copying_the_previous_result(self):
         source = """async function gather(chunks, stream) {
   let bytes = Buffer.alloc(0);

@@ -41,7 +41,8 @@ or constraint work.
 
 - Return fallible I/O, parsing and configuration errors as `Result` with
   causal context. Reserve panics for proven invariants. Check every discarded
-  result or task handle. Dropping a Tokio `JoinHandle` detaches the task.
+  result or task handle. Dropping a Tokio `JoinHandle` detaches the task,
+  including on timeout. Retain the handle when cancellation needs a join.
   Give background work an owner, shutdown path and observable failure.
 - Keep synchronous I/O and substantial CPU work off the async executor.
   Bound blocking work and queues. Keep transactions and locks short. Check

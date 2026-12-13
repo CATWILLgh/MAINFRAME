@@ -3,7 +3,9 @@
 Use the established client and inject the narrow transport or endpoint needed
 for tests. Build requests with the caller's context, set bounded operation and
 transport timeouts, close response bodies, validate status and content type,
-limit reads, and validate remote schemas before they enter business logic.
+limit reads and validate remote schemas before they enter business logic.
+Call derived context cancel functions on every exit or transfer ownership.
+Release per-attempt resources before retrying.
 
 Classify operations by replay safety. Retry safe reads only with a bounded
 policy, backoff/jitter as appropriate, rate-limit handling, and a termination

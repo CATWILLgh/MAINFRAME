@@ -1,4 +1,4 @@
-"""Python list costs, memory pressure and concurrent I/O."""
+"""Python list costs, memory pressure, concurrent I/O and resilience."""
 import ast
 from collections import Counter
 
@@ -11,7 +11,14 @@ _CONNECTION = "asyncpg.Connection"
 _QUERIES = {"fetch", "fetchrow", "fetchval", "execute", "executemany"}
 _REQUESTS = {"get", "post", "put", "patch", "delete", "head", "request"}
 _CLIENTS = {"httpx.Client", _CLIENT}
+_HTTP = {f"{lib}.{method}": lib for lib in ("requests", "httpx") for method in _REQUESTS}
+_NETWORK = {
+    "requests": {"requests.ConnectionError", "requests.Timeout", "requests.ConnectTimeout", "requests.ReadTimeout"},
+    "httpx": {"httpx.TransportError", "httpx.NetworkError", "httpx.TimeoutException",
+              "httpx.ConnectError", "httpx.ConnectTimeout", "httpx.ReadTimeout"},
+}
 _ASYNC_CONTEXTS = {_CLIENT: _CLIENT, "asyncpg.create_pool": _POOL}
+_TIMEOUT = "Python resilience: check the outer deadline for HTTP timeout=None"
 _CHECKOUT = "Python concurrency: check pool capacity before a second checkout"
 _REUSE = "Python concurrency: check if isolation permits client or pool reuse"
 _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -19,6 +26,11 @@ _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 def candidate(text):
     if "asyncpg" in text and "acquire" in text:
+        return True
+    if "asyncio" in text and "CancelledError" in text and "except" in text:
+        return True
+    if ("requests" in text or "httpx" in text) and (
+            "timeout" in text and "None" in text or "while" in text and "except" in text):
         return True
     if "for" not in text:
         return False
@@ -227,6 +239,47 @@ def _context(stmt, imports, objects, held):
     yield from _block(stmt.body, imports, objects, held)
 
 
+def _disabled(call):
+    return any(kw.arg == "timeout" and isinstance(kw.value, ast.Constant) and kw.value.value is None
+               for kw in call.keywords)
+
+
+def _http(call, awaited, imports, objects):
+    if not awaited and (lib := _HTTP.get(_path(call.func, imports))):
+        return lib
+    receiver = _receiver(call)
+    kind = objects.get(receiver)
+    if receiver and kind in _CLIENTS and call.func.attr in _REQUESTS and awaited == (kind == _CLIENT):
+        return "httpx"
+
+
+def _handler(stmt, imports, objects):
+    """Match one operation and one terminal action, with no hidden cleanup."""
+    retry = isinstance(stmt, ast.While)
+    if retry:
+        if not isinstance(stmt.test, ast.Constant) or stmt.test.value is not True or len(stmt.body) != 1:
+            return
+        stmt = stmt.body[0]
+    if (not isinstance(stmt, ast.Try) or stmt.finalbody or stmt.orelse or len(stmt.body) != 1
+            or len(stmt.handlers) != 1 or len(stmt.handlers[0].body) != 1):
+        return
+    handler, step = stmt.handlers[0], stmt.body[0]
+    if not isinstance(step, (ast.Expr, ast.Return)):
+        return
+    action, error = handler.body[0], _path(handler.type, imports)
+    awaited = isinstance(step.value, ast.Await)
+    call = step.value.value if awaited else step.value
+    if not isinstance(call, ast.Call) or not _direct(call):
+        return
+    if retry and isinstance(step, ast.Return) and isinstance(action, (ast.Continue, ast.Pass)):
+        if error in _NETWORK.get(_http(call, awaited, imports, objects), ()):
+            yield handler.lineno, "Python resilience: bound immediate HTTP retries and check backoff"
+    elif not retry and awaited and error == "asyncio.CancelledError":
+        if isinstance(action, ast.Pass) or (isinstance(action, ast.Return) and (
+                action.value is None or isinstance(action.value, ast.Constant) and action.value.value is None)):
+            yield handler.lineno, "Python resilience: check cancellation propagation after cleanup"
+
+
 def _expression(stmt, imports, objects, held, changed):
     awaited = isinstance(stmt.value, ast.Await)
     call = stmt.value.value if awaited else stmt.value
@@ -248,15 +301,17 @@ def _expression(stmt, imports, objects, held, changed):
     if not isinstance(call, ast.Call):
         return
     factory = _path(call.func, imports)
+    if _disabled(call) and (not awaited and factory in _CLIENTS or _http(call, awaited, imports, objects)):
+        yield call.lineno, _TIMEOUT
     if awaited and factory == "asyncio.gather":
         if not any(isinstance(n, ast.NamedExpr) for n in ast.walk(call)):
             yield from _gather(call, objects)
     elif (held and held == _receiver(call) and objects.get(held) == _POOL and awaited
           and call.func.attr in _QUERIES | {"acquire"} and _direct(call)):
         yield call.lineno, _CHECKOUT
-    elif (awaited and factory == "asyncpg.create_pool") or (not awaited and factory == _CLIENT):
+    elif (awaited and factory == "asyncpg.create_pool") or (not awaited and factory in _CLIENTS):
         if isinstance(target, ast.Name):
-            objects[target.id] = _POOL if awaited else _CLIENT
+            objects[target.id] = _POOL if awaited else factory
             imports.pop(target.id, None)
             changed.discard(target.id)
 
@@ -273,7 +328,7 @@ def _block(body, imports, objects, held=None, unstable=()):
                 if name in unstable:
                     continue
                 module = alias.name if isinstance(stmt, ast.Import) else stmt.module
-                if module not in {"asyncio", "asyncpg", "httpx", "sqlite3"}:
+                if module not in {"asyncio", "asyncpg", "httpx", "sqlite3", "requests"}:
                     continue
                 if isinstance(stmt, ast.Import):
                     imports[name] = alias.name
@@ -304,10 +359,17 @@ def _block(body, imports, objects, held=None, unstable=()):
                 else:
                     yield from _iterate(stmt, objects)
             yield from _loop(stmt, {k: v for k, v in imports.items() if k not in changed}, objects, changed)
-        elif isinstance(stmt, ast.With):
-            yield from _file_loop(stmt, imports)
-        elif isinstance(stmt, ast.AsyncWith):
-            yield from _context(stmt, imports.copy(), objects.copy(), held)
+        elif isinstance(stmt, (ast.Try, ast.While)):
+            yield from _handler(stmt, imports, objects)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            call = stmt.items[0].context_expr
+            client = _CLIENT if isinstance(stmt, ast.AsyncWith) else "httpx.Client"
+            if isinstance(call, ast.Call) and _path(call.func, imports) == client and _disabled(call):
+                yield call.lineno, _TIMEOUT
+            if isinstance(stmt, ast.With):
+                yield from _file_loop(stmt, imports)
+            else:
+                yield from _context(stmt, imports.copy(), objects.copy(), held)
         elif isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.Return)):
             yield from _expression(stmt, imports, objects, held, changed)
         if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):

@@ -76,7 +76,9 @@ Check peak queued and active work as input grows. Prefer one batched operation
 when semantics permit. Reuse pools across compatible requests. Before a second
 checkout, test progress with the first still held and the pool near capacity.
 Limit producers as well as consumers. Include retries, workers and replicas in
-the [shared API budget](provider-queues.md). Check cancellation and release.
+the [shared API budget](provider-queues.md). Share one deadline across waits,
+attempts and backoff. On timeout or cancellation, check whether work
+continues, who stops it and when capacity returns.
 
 ## Prove index usefulness and cost
 

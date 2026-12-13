@@ -10,6 +10,11 @@ _LOOP_MARKERS = {
 
 
 def candidate(text, suffix):
+    if (suffix == '.rs' and 'tokio' in text and 'timeout' in text and 'spawn' in text
+            or suffix == '.java' and 'InterruptedException' in text and 'continue' in text
+            or suffix == '.kt' and 'CancellationException' in text and 'catch' in text
+            or suffix == '.php' and 'CURLOPT_TIMEOUT' in text and 'curl_exec' in text):
+        return True
     if 'for' in text and any(m in text for m in _LOOP_MARKERS[suffix]):
         return True
     if suffix == '.rs':
@@ -136,12 +141,40 @@ def _memory(text, suffix):
     ]
 
 
+def _resilience(text, suffix):
+    if suffix == '.rs' and 'timeout' in text and 'spawn' in text:
+        if not re.search(r'\b(?:mod|as)\s+tokio\b|::\s*tokio\s*;', text):
+            yield 'detach', 'Rust resilience: timed-out join detaches work. Check abort and cleanup', [
+                {'pattern': 'tokio::time::timeout($D, tokio::spawn($WORK)).await'},
+            ]
+    if suffix == '.java' and 'InterruptedException' in text and 'continue' in text:
+        if not re.search(r'\b(?:class|interface|import)\s+(?:[\w.]+\.)?(?:InterruptedException|Thread)\b', text):
+            yield 'interrupt', 'Java resilience: interrupt ignored. Check shutdown and propagation', [
+                {'pattern': 'while (true) { try { Thread.sleep(...); } '
+                            'catch (InterruptedException $E) { continue; } }'},
+                {'focus-metavariable': '$E'},
+            ]
+    if suffix == '.kt' and re.search(r'(?m)^\s*import\s+kotlinx\.coroutines\.CancellationException\s*$', text):
+        if not re.search(r'\b(?:class|typealias|as)\s+CancellationException\b', text):
+            yield 'cancel', 'Kotlin resilience: check swallowed cancellation and cleanup', [
+                {'pattern-inside': 'suspend fun $F(...) { ... }'},
+                {'pattern': 'try { ... } catch ($E: CancellationException) {}'},
+                {'focus-metavariable': '$E'},
+            ]
+    if suffix == '.php' and 'CURLOPT_TIMEOUT' in text and not re.search(r'\bnamespace\b|\bfunction\s+curl_', text):
+        start = '$C = curl_init($URL); curl_setopt($C, $OPTION, 0); '
+        yield 'timeout', 'PHP resilience: total cURL timeout disabled. Check caller deadline', [
+            {'pattern-either': [{'pattern': start + call} for call in ('curl_exec($C);', '$R = curl_exec($C);')]},
+            _match('$OPTION', r'^CURLOPT_TIMEOUT(?:_MS)?$'), {'focus-metavariable': '$OPTION'},
+        ]
+
+
 def rules_for(text, suffix, db):
     language = {'.rs': 'rust', '.java': 'java', '.kt': 'kotlin', '.php': 'php'}[suffix]
     checks = (_rust(text, db) if suffix == '.rs' else _php(text) if suffix == '.php'
               else _jvm(text, suffix == '.java'))
     rules, labels = [], {}
-    for key, label, patterns in chain(checks, _cpu(text, suffix), _memory(text, suffix)):
+    for key, label, patterns in chain(checks, _cpu(text, suffix), _memory(text, suffix), _resilience(text, suffix)):
         rule_id = f'mainframe.cost.{language}-{key}'
         labels[rule_id] = label
         rules.append({'id': rule_id, 'languages': [language], 'message': label, 'severity': 'WARNING',

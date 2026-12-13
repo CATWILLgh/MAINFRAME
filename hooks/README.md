@@ -665,6 +665,12 @@ For memory, check direct whole-file or result buffering and repeated
 copying of a growing result. Inspect [peak live data](../skills/mainframe-testing/references/performance.md#bound-live-data)
 and resource lifetimes. Syntax cannot establish input size.
 
+Check explicit timeout and cancellation loss, including discarded Go
+cancel functions, Node timeout races, swallowed Python or Kotlin cancellation,
+ignored Java interrupts, detached Tokio tasks and disabled cURL transfer limits.
+Go, Node and Python also check immediate retry loops. A missing local timeout
+alone does not establish an unbounded operation. Verify outer deadlines.
+
 ### File-specific checks
 
 Run the file-specific analyzers against the exact before and after source text

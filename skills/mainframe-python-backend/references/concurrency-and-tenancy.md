@@ -4,7 +4,7 @@ Identify participating threads, asyncio tasks, processes, greenlets and workers.
 Scope mutable state, sessions, request context, clients and caches according
 to library support. Test overlapping requests before claiming shared safety.
 
-Keep blocking work out of event loops and avoid awaiting while holding a synchronous lock or scarce resource unless the design requires it. Use structured cancellation and cleanup for spawned tasks. Handle timeouts and cancellation without leaving transactions, semaphores, leases, or context state behind.
+Keep blocking work out of event loops and avoid awaiting while holding a synchronous lock or scarce resource unless the design requires it. Use structured cancellation for spawned tasks. Release transactions, semaphores, leases and context state on timeout or cancellation. Normally re-raise `CancelledError` after cleanup.
 
 Keep `ContextVar` local to an execution flow. Use durable storage and trusted
 authorization separately. Reset with the token from `set` and check propagation

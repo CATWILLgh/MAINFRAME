@@ -156,3 +156,35 @@ other := ""
 for _, part := range parts { other += part; break }
 """
         self.assertEqual(scan(body, "package p\n", "Go memory:", "parts []string, values []int"), [2, 4])
+
+    def test_explicit_cancel_discard_including_causes(self):
+        header = 'package p\nimport c "context"\n'
+        body = """child, _ := c.WithCancel(ctx)
+child, _ = c.WithDeadline(ctx, at)
+second, _ := c.WithTimeout(ctx, d)
+third, _ := c.WithTimeoutCause(ctx, d, reason)
+ok, cancel := c.WithCancel(ctx)
+defer cancel()
+another, cancel := c.WithTimeout(ctx, d)
+return handoff(another, cancel)
+"""
+        self.assertEqual(scan(body, header, "Go resilience:", "ctx c.Context"), [1, 2, 3, 4])
+        self.assertEqual(scan("c := fake{}\n" + body, header, "Go resilience:", ""), [])
+        self.assertEqual(scan(body, header.replace('"context"', '"example.org/context"'), "Go resilience:", ""), [])
+        self.assertFalse(go_cost.candidate(header + "ctx, cancel := c.WithCancel(ctx); defer cancel()"))
+
+    def test_immediate_retry_on_error_without_bound(self):
+        self.assertEqual(scan("""for { resp, err := client.Do(req); if err != nil { continue }; handle(resp); break }
+for { resp, err := h.Get(url); if err != nil { continue }; return handle(resp) }
+for { _, err := db.ExecContext(ctx, query); if err != nil { continue }; break }
+for { _, err := pool.Exec(ctx, query); if err != nil { continue }; break }
+for { resp, err := fake.Do(req); if err != nil { continue }; handle(resp); break }
+for { resp, err := client.Do(req); if err != nil { sleep(); continue }; break }
+for { wait(); resp, err := client.Do(req); if err != nil { continue }; break }
+for { resp, err := client.Do(next()); if err != nil { continue }; break }
+for { resp, err := client.Do(req); if other != nil { continue }; break }
+for { resp, err := client.Do(req); if err != nil { return err }; break }
+for ctx.Err() == nil { resp, err := client.Do(req); if err != nil { continue }; break }
+for n := 0; n < 3; n++ { resp, err := client.Do(req); if err != nil { continue }; break }
+for { _, err := db.ExecContext(ctx, next()); if err != nil { continue }; break }
+""", HEADER, "Go resilience:"), [1, 2, 3, 4])

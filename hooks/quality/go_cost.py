@@ -1,4 +1,4 @@
-"""Conservative Go resource and CPU checks for the shared scan."""
+"""Conservative Go resource and resilience checks for the shared scan."""
 import re
 
 _SQL = "database/sql"
@@ -21,7 +21,17 @@ def _concat_candidate(text):
             and re.search(r'(?:\bvar\s+\w+\s+string|:=\s*"")\s*(?:;\s*)?for\b', text))
 
 
+_CANCEL = re.compile(r",\s*_\s*:?=\s*\w+\s*\.\s*With(?:Timeout|Cancel|Deadline)(?:Cause)?\s*\(")
+
+
+def _retry_candidate(text):
+    return ("continue" in text and re.search(r"\bfor\s*\{\s*\w+\s*,\s*\w+\s*:?=", text)
+            and re.search(r"!=\s*nil\s*\{\s*continue\b", text) and _WORK.search(text))
+
+
 def candidate(text):
+    if "context" in text and _CANCEL.search(text):
+        return True
     if _copy_candidate(text) or _concat_candidate(text):
         return True
     if "range" in text and (
@@ -31,6 +41,8 @@ def candidate(text):
         return True
     if not any(path in text for path in (*_POOLS, _HTTP)):
         return False
+    if _retry_candidate(text):
+        return True
     if "range" in text:
         launch = _GO.search(text)
         if _NEW.search(text) or launch and _WORK.search(text, launch.end()):
@@ -169,12 +181,35 @@ def _memory_rules(text, imports, db):
     ], category="memory")
 
 
+def _retry(name, methods, receiver, db):
+    # Match the entire path to continue. Even argument evaluation could
+    # throttle or stop the loop, so admit only simple bindings or literals.
+    http = name.startswith("http")
+    args = "$ARG" if http else "$CTX, $ARG"
+    call = "$VALUE, $ERR := $SITE.$METHOD(" + args + ")"
+    return _rule("retry-" + name, "immediate retry. Check bounds, cancellation and safe replay", [
+        {"pattern": "for {\n" + call + "\nif $ERR != nil { continue }\n...\n}"},
+        receiver, db._matches("$SITE", db._SIMPLE), db._matches("$METHOD", "^(" + methods + ")$"),
+        db._matches("$ARG", r'^(?:[a-zA-Z_]\w*|"(?:[^"\\]|\\.)*"|`[^`]*`)$'),
+        *([] if http else [db._matches("$CTX", db._SIMPLE)]),
+        {"focus-metavariable": "$SITE"},
+    ], category="resilience")
+
+
 def rules_for(text, db):
     if not candidate(text):
         return [], {}
     imports = dict(db._imports(text))
     rules = list(_cpu_rules(text, imports, db)) if "range" in text else []
     rules.extend(_memory_rules(text, imports, db))
+    context = imports.get("context")
+    if context and _CANCEL.search(text) and db._unshadowed(text, context):
+        rules.append(_rule("cancel", "cancel discarded. Call it when the operation finishes", [
+            {"pattern": "$CHILD, _ = $PKG.$METHOD(...)"},
+            db._matches("$PKG", "^" + context + "$"),
+            db._matches("$METHOD", "^With(Timeout|Cancel|Deadline)(Cause)?$"),
+        ], category="resilience"))
+    retry = _retry_candidate(text)
     fanout = "range" in text and _GO.search(text) and _WORK.search(text)
     for path in (*_POOLS, _HTTP):
         alias = imports.get(path)
@@ -184,13 +219,20 @@ def rules_for(text, db):
         name, kind, checkout = ("http", "Client", "") if http else _POOLS[path]
         if not http and _CHECKOUT.search(text) and "defer" in text:
             rules.append(_nested(name, alias, kind, checkout, db))
-        if fanout:
-            methods = db._HTTP_METHODS if http else "Query(Row)?(Context)?|Exec(Context)?"
-            if http and db._unshadowed(text, alias):
-                rules.append(_fanout("http-package", methods, db._matches("$SITE", "^" + alias + "$"), db))
-            if alias + "." + kind in text:
-                receiver = {"metavariable-type": {"metavariable": "$SITE", "type": "*" + alias + "." + kind}}
-                rules.append(_fanout(name, methods + "|Do" if http else methods, receiver, db))
+        if (retry or fanout) and http and db._unshadowed(text, alias):
+            package = db._matches("$SITE", "^" + alias + "$")
+            if retry:
+                rules.append(_retry("http-package", "Get|Head", package, db))
+            if fanout:
+                rules.append(_fanout("http-package", db._HTTP_METHODS, package, db))
+        if (retry or fanout) and alias + "." + kind in text:
+            receiver = {"metavariable-type": {"metavariable": "$SITE", "type": "*" + alias + "." + kind}}
+            if retry:
+                methods = {"http": "Get|Head|Do", "sql": "ExecContext|QueryContext", "pgxpool": "Exec|Query"}
+                rules.append(_retry(name, methods[name], receiver, db))
+            if fanout:
+                methods = db._HTTP_METHODS + "|Do" if http else "Query(Row)?(Context)?|Exec(Context)?"
+                rules.append(_fanout(name, methods, receiver, db))
         construct = {"http": "Transport", "pgxpool": "New", "sql": "Open"}[name]
         if "range" in text and re.search(rf"\b{alias}\s*\.\s*{construct}\b", text) and db._unshadowed(text, alias):
             rules.append(_build(name, alias, db))
