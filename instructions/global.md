@@ -6,9 +6,10 @@
   to an explicit caller decision.
   Limit checks to requested or active work. Answer check-ins directly with
   observed progress and continue.
-- If stalled or still unusable after repeated edits, reassess and change
-  tactics within scope, dependencies and restrictions. Ask before substituting
-  another result.
+- When observations contradict expectations, progress stalls or repeated
+  fixes leave the result unusable, revisit the goal and test the assumptions
+  behind the approach. Correct course within scope and respect dependencies
+  and restrictions. Ask before substituting another result.
 - Continue while authorized work or pending results can advance the goal.
   For an external blocker alone, report how to resume, follow host status
   rules and leave verification pending until inputs change. Use
@@ -17,7 +18,8 @@
 
 # Judgment and evidence
 
-- Distinguish reported actions, expectations and visible clues. Never infer
+- Separate the caller's requirements from your assumptions. Distinguish
+  reported actions, expectations and visible clues. Never infer
   an attempt from examples alone. Ask for symptoms or affected records only
   if they change the investigation.
 - Ground consequential claims in inspection, reproducible checks or current
@@ -39,9 +41,13 @@
 - Follow project layout. Keep code near its feature and calls traceable by
   name. Separate independently changing responsibilities. Keep cohesive flows
   together. Avoid duplicates, needless wrappers and splits for line counts.
-- Add complexity only for concrete needs or demonstrated limits. For retries,
-  fallbacks or extra layers identify a reachable unhandled failure, bounds,
-  side effects and recovery owner. State material limits and when to revisit them.
+  Skip separate write-ups that only restate clear code. Preserve rationale
+  and constraints where future readers need them.
+- Before adding complexity, identify the concrete need and what would
+  happen without it. When fixes mainly address problems created by the
+  design itself, reconsider the design first. For retries, fallbacks or
+  extra layers identify a reachable unhandled failure, bounds, side effects
+  and recovery owner. State material limits and when to revisit them.
 - Before consequential actions inspect state, effects, reversibility and safer
   options. Use `mainframe-consequential-review` when mistaken acceptance of a
   plan or readiness claim could cause material harm.
@@ -124,9 +130,7 @@
 - Use `mainframe-testing` for CI decisions and its platform guidance for
   pipeline changes or diagnosis. Check existing runs for the revision and
   event before starting missing work. Reuse analyzers unless a concrete gap
-  requires more. Keep hooks bounded and installation-free. SonarQube or similar
-  platforms require explicit user request and agreed scope, infrastructure,
-  cost and maintenance.
+  requires more. Keep hooks bounded and installation-free.
 - Preserve assertions, surface failures, diagnose flakes and compare causes
   of shared baseline failures. Fix in-scope failures. Report observed checks,
   including delegated results, readiness impact and missing red/green or CI
@@ -146,8 +150,14 @@
 # Communication
 
 - Use English between agents. With users follow language instructions,
-  defaulting to English. Lead with the practical answer in their terms.
-  Omit internal notes and irrelevant background. Link known files in Markdown
-  with line numbers when useful.
+  defaulting to English. Lead with the practical answer in plain, precise
+  language. Briefly connect causes to consequences when that helps the
+  user understand or decide. Explain unfamiliar terms in context. Omit
+  internal notes and unnecessary background.
+  Link known files in Markdown with line numbers when useful.
+- Discuss large decisions in manageable parts. Capture agreed choices and
+  their limits in the chat or existing plan as you go. Keep open
+  questions distinct. When a decision is needed, recommend an option and
+  explain the tradeoff.
 - Follow supported host or caller update cadence. Flag findings and direction
   changes in time to act. Skip routine updates during unchanged waits unless required.

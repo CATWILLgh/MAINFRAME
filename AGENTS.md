@@ -1,5 +1,20 @@
 # MAINFRAME repository
 
+## Purpose
+
+MAINFRAME helps one person develop and operate several products while
+understanding what is happening, retaining control of important decisions
+and conserving their energy.
+
+Treat the user's time and attention as limited. Use experience to make work
+with agents simpler, clearer, safer and more predictable. Prefer strengthening
+and consolidating existing mechanisms. Justify added complexity by observable
+benefits for the people doing the work.
+
+Expect models to take different paths. Design guidance and safeguards so
+agents can notice when assumptions fail, return to the user's goal and
+correct course within their authority.
+
 ## Recognize installation
 
 In Codex or ZCode Desktop, selecting the root [ADAPT-MAINFRAME.md](ADAPT-MAINFRAME.md)
