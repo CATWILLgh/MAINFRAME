@@ -1675,10 +1675,10 @@ class CodeQualityTests(unittest.TestCase):
         scan = QUALITY._read_edit_scans
         entered, release = threading.Event(), threading.Event()
 
-        def wait(*args):
+        def wait(*args, **kwargs):
             entered.set()
             self.assertTrue(release.wait(5))
-            return scan(*args)
+            return scan(*args, **kwargs)
 
         with mock.patch.object(QUALITY, "_read_edit_scans", side_effect=wait) as scans, ThreadPoolExecutor(12) as pool:
             first = pool.submit(self.after, "scope", "edit")

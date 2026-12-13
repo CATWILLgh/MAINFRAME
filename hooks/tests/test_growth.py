@@ -337,3 +337,22 @@ class GrowthTests(unittest.TestCase):
                 self.file.write_text(source_lines(410))
                 self.assertEqual(self.edit(source_lines(420)), "")
         self.assertEqual(len(json.loads(state.read_text())["growth"]), 2)
+
+    def test_native_metrics_skip_missing_inputs_and_short_outputs_only(self):
+        transport = Mock(MAX_SOURCE=256 * 1024)
+        transport.resolve.return_value = {"ts": Path("verified")}
+        transport.spans.side_effect = lambda binary, lang, text, **kw: [["run", 1, len(text.splitlines())]]
+
+        def body(size):
+            return "function run() {\n" + "    paint();\n" * (size - 2) + "}\n"
+
+        with patch.object(QUALITY, "NATIVE_FUNCTIONS", return_value=transport), \
+                patch.object(QUALITY, "_node_findings", return_value=[]):
+            self.file = self.project / "work.ts"
+            self.assertFalse(self.edit(body(5)))
+            transport.resolve.assert_not_called()
+            self.assertIn("5 -> 101", self.edit(body(101)))
+            self.assertEqual(transport.spans.call_count, 2)
+            self.file = self.project / "service.ts"
+            self.assertIn("0 -> 101", self.edit(body(101)))
+            self.assertEqual(transport.spans.call_count, 3)

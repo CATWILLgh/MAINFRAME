@@ -211,7 +211,7 @@ class Worker:
         db = q._database_module("python")
         text = "import sqlite3\nsqlite3.connect(path)\nout = []\nfor x in values: out = out + [x]"
         cost = q._cost_module(text, ".py")
-        with patch.object(db, "_last_bindings", side_effect=AssertionError("unexpected DB walk")):
+        with patch.object(db, "_block", side_effect=AssertionError("unexpected DB walk")):
             rows = list(db.findings(text, cost, database=False))
             self.assertEqual([(is_cost, line) for is_cost, line, _ in rows], [(True, 4)])
             with self.assertRaises(ValueError):
@@ -231,3 +231,29 @@ from . import requests
         self.assertEqual(list(db._block(ast.parse(text).body, names, True)), [])
         self.assertEqual(names, {"cur": "psycopg2.extensions.cursor", "time": "time", "threading": "threading"})
         self.assertEqual(scan(text + "sql.connect(path)\n"), [])
+
+    def test_deferred_closures_use_final_enclosing_bindings(self):
+        for later in ("sqlite3 = vendor", "import vendor as sqlite3", "from vendor import sqlite3",
+                      "class sqlite3: pass", "def sqlite3(): pass"):
+            with self.subTest(later=later):
+                self.assertEqual(scan(f"""import sqlite3
+def build(vendor):
+    def load(path): sqlite3.connect(path)
+    class Worker:
+        def read(self, path): sqlite3.connect(path)
+    {later}
+    return load, Worker
+"""), [])
+        source = """import sqlite3
+def build(sqlite3):
+    def shadowed(path): sqlite3.connect(path)
+    def local(path):
+        import sqlite3
+        sqlite3.connect(path)
+    return shadowed, local
+def stable():
+    def load(path): sqlite3.connect(path)
+    def other(sqlite3): return sqlite3
+    return load
+"""
+        self.assertEqual(scan(source), [(6, "Python DB resource"), (9, "Python DB resource")])

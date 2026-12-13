@@ -113,7 +113,7 @@ def _binding(node):
 
 
 def _last_bindings(body):
-    """Late module writes can change the globals seen when a function runs."""
+    """Later writes can change globals or captured names before invocation."""
     last = {}
     for stmt in body:
         nodes = (stmt,) if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else ast.walk(stmt)
@@ -140,9 +140,10 @@ def _invalidate(stmt, names, key, hold):
     return key, hold
 
 
-def _block(body, names, unused, key="", hold="", *, last=None, enclosing=None):
+def _block(body, names, unused, key="", hold="", *, enclosing=None):
     """Keep provenance local to a straight-line block. Drop it on uncertain joins."""
     previous = None
+    last = None
     if any(isinstance(stmt, _EXIT) for stmt in body):
         key = ""
     for stmt in body:
@@ -167,6 +168,8 @@ def _block(body, names, unused, key="", hold="", *, last=None, enclosing=None):
             if stmt.name == key:
                 key = ""
             local = (names if enclosing is None else enclosing).copy()
+            if last is None and enclosing is None:
+                last = _last_bindings(body)
             if last:
                 local = {name: kind for name, kind in local.items()
                          if max(last.get(name, 0), last.get("*", 0)) <= stmt.lineno}
@@ -259,7 +262,7 @@ def findings(text, cost=None, *, database=True):
         if database:
             unused = not any(isinstance(n, ast.Name) and n.id == "_" and isinstance(n.ctx, ast.Load)
                              for n in ast.walk(tree))
-            for line, label in _block(tree.body, {}, unused, last=_last_bindings(tree.body)):
+            for line, label in _block(tree.body, {}, unused):
                 yield False, line, label
         if cost:
             for line, label in cost.findings(tree):

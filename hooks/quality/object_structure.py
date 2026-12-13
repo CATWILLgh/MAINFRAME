@@ -19,10 +19,11 @@ _NAME = re.compile(r'[a-zA-Z_]\w{0,95}', re.ASCII)
 
 
 def candidate(text, suffix):
-    if suffix == '.py' or len(text) > 128_000 or text.count('\n') < 23:
+    """False excludes small types. None withholds comparison for incomplete coverage."""
+    if suffix == '.py' or text.count('\n') < 23 or text.count('{') < 8:
         return False
-    if not 8 <= text.count('{') <= 512 or text.count('.') + text.count('->') > 1024:
-        return False
+    if len(text) > 128_000 or text.count('{') > 512 or text.count('.') + text.count('->') > 1024:
+        return None
     if suffix == '.go':
         if text.count('func') < 8 or text.count('.') < 8:
             return False
@@ -30,10 +31,14 @@ def candidate(text, suffix):
         owners = Counter(m[1] for m in _GO_RECEIVER.finditer(text))
         return any(count >= 8 for count in owners.values())
     if suffix == '.rs':
-        return text.count('fn ') >= 8 and text.count('self.') >= 8 and text.count('impl ') == 1
-    if text.count('class ') != 1 or text.count('this') < 8:
+        if text.count('fn ') < 8 or text.count('self.') < 8:
+            return False
+        return True if text.count('impl ') == 1 else None
+    if text.count('this') < 8:
         return False
-    return not re.search(r'\b(?:extends|static|super)\b|\bthis\s*\[|\bthis\s*\.\s*#', text)
+    if text.count('class ') != 1 or re.search(r'\b(?:extends|static|super)\b|\bthis\s*\[|\bthis\s*\.\s*#', text):
+        return None
+    return True
 
 
 def rules_for(suffix):

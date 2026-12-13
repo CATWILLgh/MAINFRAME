@@ -1292,12 +1292,24 @@ class _FunctionMetricVisitor(ast.NodeVisitor):
         self._visit_scope(node, record=True)
 
 
-def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline: float) -> None:
+def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline: float, *, after_edit=False) -> None:
     if NATIVE_FUNCTIONS is None:
         return
-    candidates = {p: _NATIVE_DIALECT[p.suffix.lower()] for p, scan in scans.items()
-                  if p.suffix.lower() in _NATIVE_DIALECT and scan.growth
-                  and not any(row.channel == _SYNTAX_CHANNEL for row in scan.rows)}
+    candidates = {}
+    for path, scan in scans.items():
+        lang = _NATIVE_DIALECT.get(path.suffix.lower())
+        if not lang or not scan.growth or any(row.channel == _SYNTAX_CHANNEL for row in scan.rows):
+            continue
+        if scan.revision == "missing":
+            # A confirmed creation has no prior functions. Unknown or invalid
+            # snapshots cannot establish that baseline.
+            scans[path] = scan._replace(growth=GrowthMetrics(0, {}))
+            continue
+        # A short result cannot cross the threshold. Keep existing inputs
+        # for exact before sizes and allow a trailing newline at the boundary.
+        if after_edit and scan.growth.lines < FUNCTION_LIMITS[_FUNCTION_KIND[lang]]:
+            continue
+        candidates[path] = lang
     if not candidates or time.monotonic() >= deadline:
         return
     # A newly installed macOS executable can spend >600 ms starting once.
@@ -2299,16 +2311,30 @@ def _review(text, extension, issues, *, production=True):
     channels = frozenset(_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL})
     # Never credit a skipped snapshot. Shrinking a file must not make old
     # findings look like new edits. Existing DB and security limits still apply.
-    if len(text) <= 128_000 and (extension != ".py" or text.count("\n") < 8_000):
+    if len(text) > 128_000 or extension == ".py" and text.count("\n") >= 8_000:
+        return _Review(channels, database)
+    cost, structure = None, False
+    try:
+        cost = _cost_module(text, extension)
+        channels |= {_COST_CHANNEL}
+    except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
+        if issues is None:
+            raise
+        issues.append(ScanIssue("scanner:cost", "Resource cost review unavailable."))
+    if production:
         try:
-            cost = _cost_module(text, extension)
-            structure = production and _object_candidate(text, extension)
-            return _Review(channels | {_COST_CHANNEL, _OBJECT_CHANNEL}, database, cost, structure)
+            candidate = _object_candidate(text, extension)
+            if candidate:
+                # The shared graph reducer must be available before adding
+                # native rules. Its absence must not discard other results.
+                structure = callable(_quality_module("python_structure").split_groups)
+            if candidate is False or structure:
+                channels |= {_OBJECT_CHANNEL}
         except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
             if issues is None:
                 raise
-            issues.append(ScanIssue("scanner:cost", "Resource cost review unavailable."))
-    return _Review(channels, database)
+            issues.append(ScanIssue("scanner:object", "Class structure review unavailable."))
+    return _Review(channels, database, cost, structure)
 
 
 @contextmanager
@@ -2506,10 +2532,22 @@ def _review_key(text, spans):
     if spans:
         pieces, offset = [], 0
         for start, end in spans:
-            pieces.append(text[offset:start])
+            if start > offset:
+                pieces.append(text[offset:start])
             offset = end
+            if "\n" in text[start:end]:
+                pieces.append("\n")
+            elif pieces and end < len(text):
+                # Only collapse whitespace at the removed comment. Never join
+                # adjacent identifiers or combine operators such as + and +.
+                left, right = pieces[-1][-1], text[end]
+                if left in " \t":
+                    while offset < len(text) and text[offset] in " \t":
+                        offset += 1
+                elif re.fullmatch(r"[\w$]{2}|[+*/%<>=!&|?^-]{2}", left + right):
+                    pieces.append(" ")
         pieces.append(text[offset:])
-        text = " ".join(pieces)
+        text = "".join(pieces)
     return _state_key("\n".join(line.rstrip() for line in text.split("\n") if line.strip()))
 
 
@@ -2856,7 +2894,7 @@ def _scan_source(
     spans = None
     if include_advisory and extension in _DB_OWNERS:
         pending = _review(text, extension, issues, production=not _test_source(path, workspace))
-        if _COST_CHANNEL in pending.channels:
+        if pending.channels & {_COST_CHANNEL, _OBJECT_CHANNEL}:
             spans = []
         if not (pending.database or pending.cost or pending.structure):
             channels.update(pending.channels)
@@ -3046,7 +3084,7 @@ def _add_database_advice(scans, workspace, deadline, state):
 
 
 def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
-                     state: Path | None = None) -> dict[Path, ScanResult]:
+                     state: Path | None = None, *, after_edit=False) -> dict[Path, ScanResult]:
     # State serialization sorts paths. Keep growth-only files behind established checks on both passes.
     scans = {}
     deferred = []
@@ -3088,7 +3126,7 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
                 or path.suffix.lower() == ".py" and (scan.growth is None or scan.growth.functions is None)):
             scans[path] = scan._replace(rows=[row for row in scan.rows if row.channel != _OBJECT_CHANNEL],
                                         channels=scan.channels - {_OBJECT_CHANNEL})
-    _add_native_growth(scans, workspace, deadline)
+    _add_native_growth(scans, workspace, deadline, after_edit=after_edit)
     return scans
 
 
@@ -3600,7 +3638,7 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
                 continue
             before_record = {**before_record, "verified": source.revision}
         before_records[file_path] = before_record
-    scanned = _read_edit_scans(before_records, workspace, deadline, path.parent)
+    scanned = _read_edit_scans(before_records, workspace, deadline, path.parent, after_edit=True)
     issues.extend(issue for scan in scanned.values() for issue in scan.issues)
 
     new_rows: list[tuple[Path, Occurrence]] = []

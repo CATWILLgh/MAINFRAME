@@ -8,7 +8,7 @@
 
 ## Outbound calls
 
-- Bound connection and operation time. Pass the abort signal to the transport. A timer winning `Promise.race` leaves the losing request running.
+- Bound connection and operation time. Pass cancellation to the transport where supported. `Promise.race` alone cannot abort a request.
 - Retry only failures that are plausibly transient and only when the operation is safely repeatable or protected by an idempotency identity. Bound attempts and backoff. Reconcile ambiguous writes before resending.
 - Preserve the service's error, fallback, and partial-success contract. Add circuit breakers, bulkheads, or rate limits only for a demonstrated risk with defined recovery behavior.
 - Validate external responses before using them as trusted internal state. Keep credential-bearing headers, URLs, bodies, and traces out of logs and errors.

@@ -180,7 +180,12 @@ class NativeDispatchTests(unittest.TestCase):
             self.assertTrue(runtime.ensure(self.home, ("semgrep",))["ready"])
         for product in ("codex", "zcode"):
             adapter = self.adapter(product)
-            self.apply(adapter)
+            # Exercise the same bridge with and without native metrics
+            # in the respective CI jobs.
+            if BINARY:
+                self.apply(adapter, dispatch_build=(self.binary, self.checksum))
+            else:
+                self.apply(adapter)
             command = self.quality_commands(adapter, product)
             work = self.home / product
             work.mkdir()

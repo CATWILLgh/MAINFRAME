@@ -133,3 +133,34 @@ class ObjectStructureTests(unittest.TestCase):
                 self.assertNotIn('structure:', note)
                 self.assertNotIn('concurrency:', note)
                 self.assertNotIn('resilience:', note)
+
+    def test_incomplete_class_review_does_not_create_new_findings_when_scope_shrinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            path = work / 'part.ts'
+            state = dict(state_root=work / 'state')
+            for n, extra in enumerate(('class Another {}', 'const a = [' + '{},' * 505 + '];')):
+                args = ('scope', work, str(n))
+                path.write_text(example('.ts') + '\n' + extra)
+                q.capture_before(*args, [path], **state)
+                path.write_text(example('.ts'))
+                self.assertNotIn('structure:', q.record_after(*args, **state).advisory or '')
+
+    def test_missing_graph_support_preserves_database_and_cost_results(self):
+        from test_database_advice import JS
+        original = q._quality_module
+
+        def load(name):
+            if name == 'python_structure':
+                raise FileNotFoundError(name)
+            return original(name)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(q, '_quality_module', side_effect=load):
+            work = Path(tmp).resolve()
+            path = work / 'part.ts'
+            path.write_text(JS + 'Promise.all(xs.map(x => fetch(x)));\n' + example('.ts'))
+            scan = q._read_edit_scans([path], work, time.monotonic() + 5)[path]
+            self.assertEqual({row.channel for row in scan.rows if 'Node ' in row.label},
+                             {q._DB_CHANNEL, q._COST_CHANNEL})
+            self.assertNotIn(q._OBJECT_CHANNEL, scan.channels)
+            self.assertEqual([i.key for i in scan.issues], ['scanner:object'])

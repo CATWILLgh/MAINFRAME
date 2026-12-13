@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from installer import zcode_hook
+from installer.shared import quality_support
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -31,6 +32,9 @@ class ZCodeHookFixture(unittest.TestCase):
         shutil.copyfile(SOURCE / "installer" / "zcode_hook.py", self.bridge)
         for name in zcode_hook.SUPPORTED_HOOKS - {zcode_hook.PRE_SHELL_TRANSPORT, "mainframe-before-shell", "mainframe-post-edit"}:
             shutil.copyfile(SOURCE / "hooks" / (name + ".py"), self.detectors / (name + ".py"))
+        for target, (content, *_) in quality_support(SOURCE, self.root).items():
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(content)
         self.state = Path(self.temporary.name) / "state"
 
     def payload(self, command="pwd", operation="operation"):

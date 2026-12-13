@@ -40,6 +40,35 @@ function run($urls) {
 
 
 class ResourceCostTests(unittest.TestCase):
+    def test_removing_inline_comment_does_not_repeat_existing_advice(self):
+        source = "Promise.all(xs.map(x => /* request */ fetch(x)));\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            path = work / "load.ts"
+            args = ("scope", work, "remove-note")
+            state = dict(state_root=work / "state")
+            path.write_text(source)
+            self.assertTrue(q._database_findings(source, ".ts"))
+            q.capture_before(*args, [path], **state)
+            path.write_text(source.replace("/* request */ ", ""))
+            self.assertEqual(q.record_after(*args, **state), q.QualityResult())
+
+    def test_review_key_preserves_literals_and_line_boundaries(self):
+        def key(text):
+            spans = []
+            self.assertIsNotNone(q._scan_text(text, ".ts", spans))
+            return q._review_key(text, spans)
+
+        self.assertEqual(key("return /* note */ value;"), key("return value;"))
+        self.assertEqual(key("return/* note */value;"), key("return value;"))
+        self.assertEqual(key("run(/* a */value);"), key("run(value);"))
+        self.assertEqual(key("return /* a */ /* b */ value;"), key("return value;"))
+        self.assertNotEqual(key("a+/**/+b;"), key("a++b;"))
+        self.assertNotEqual(key("return /* note\n */ value;"), key("return value;"))
+        self.assertNotEqual(key("return '/* a */';"), key("return '/* b */';"))
+        self.assertNotEqual(key("return 'a  b';"), key("return 'a b';"))
+        self.assertNotEqual(key("return /* note */ x;"), key("return y;"))
+
     def test_installed_shapes_and_replay(self):
         for suffix, source in [('.rs', RUST), ('.java', JAVA), ('.kt', KOTLIN), ('.php', PHP)]:
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:

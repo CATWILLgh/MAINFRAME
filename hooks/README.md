@@ -438,6 +438,9 @@ Keep `new-growth-pressure` on the same successful edit and snapshot pair.
 It never blocks or runs at completion. Count physical lines, including blanks
 and comments. New files and functions start at zero. Compare only unambiguous
 named functions and methods with usable measurements on both sides.
+A confirmed missing file supplies an empty baseline. Preserve exact measurements
+of existing inputs. Skip the native growth parser for results shorter than
+the function threshold.
 
 | Scope | First review | Further review |
 | --- | --- | --- |
@@ -578,11 +581,11 @@ actual path before changing release, batching or transaction boundaries.
 | [Go](quality/go_database.py) | See the resource, read and wait patterns below. |
 
 Python uses the standard AST on candidates up to 128,000 characters and
-8,000 lines. Other stacks share eight native Semgrep slots per private
+fewer than 8,000 newlines. Other stacks share eight native Semgrep slots per private
 adapter state directory. Use one process per candidate snapshot with a
 two-second limit inside the five-second edit budget. Defer DB work until
 core checks finish and verify the source revision. For simultaneous JS/TS
-security and DB candidates, combine at the earlier security check. Stop
+security and advisory candidates, combine at the earlier security check. Stop
 waiting for a slot with 0.8 seconds left for native security review alone.
 Unrecognized clients, dynamic SQL, wrappers and indirect handoffs need review.
 
@@ -644,8 +647,12 @@ candidates above 512 opening braces or 1,024 possible selectors.
 
 ### Resource cost advice
 
-Use the same bounded pass for new resource findings. A separate comparison
-channel prevents a pre-upgrade snapshot from acquiring findings retrospectively.
+Use the same bounded pass for resource findings. Compare cost and structure
+only across covered snapshots. Skip comment-only changes and sources over
+128,000 characters for these checks. Narrow syntax filters can miss intervening
+comments or complex expressions. Reject Semgrep reports above 2,000,000 bytes
+before parsing. See the [local measurements](../.docs/hooks/resource-cost.md).
+
 Direct per-item sends, simultaneous checkouts from the same pool and repeated
 client construction warrant checking [peak work and pool waits](../skills/mainframe-testing/references/performance.md#bound-work-before-dispatch).
 Require known operations. A loop or join alone proves no capacity problem.
@@ -662,7 +669,8 @@ covers same-array searches. Go, Rust, Java and Kotlin check recompiled
 literal patterns. Preserve equality, first matches, error timing and order.
 
 For memory, check direct whole-file or result buffering and repeated
-copying of a growing result. Inspect [peak live data](../skills/mainframe-testing/references/performance.md#bound-live-data)
+copying of a growing result. Node file copies require literal paths or
+string-typed parameters. Inspect [peak live data](../skills/mainframe-testing/references/performance.md#bound-live-data)
 and resource lifetimes. Syntax cannot establish input size.
 
 Check explicit timeout and cancellation loss, including discarded Go

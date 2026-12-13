@@ -1,6 +1,5 @@
 """Python list costs, memory pressure, concurrent I/O and resilience."""
 import ast
-from collections import Counter
 
 
 _LIST = "builtins.list"
@@ -391,7 +390,17 @@ def _function(stmt, imports, annotations):
     yield from _block(stmt.body, local, params)
 
 
-def _block(body, imports, objects, held=None, unstable=()):
+def _last_bindings(body):
+    """Later writes can change globals or captured names before invocation."""
+    last = {}
+    for stmt in body:
+        bindings = (stmt.name,) if isinstance(stmt, (*_FUNCTION, ast.ClassDef)) else _changes(stmt)
+        for name in bindings:
+            last[name] = stmt.lineno
+    return last
+
+
+def _block(body, imports, objects, held=None, last=None):
     for index, stmt in enumerate(body):
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             for alias in stmt.names:
@@ -400,8 +409,6 @@ def _block(body, imports, objects, held=None, unstable=()):
                 imports.pop(name, None)
                 if alias.name == "*":
                     return
-                if name in unstable:
-                    continue
                 module = alias.name if isinstance(stmt, ast.Import) else stmt.module
                 if module not in {"asyncio", "asyncpg", "httpx", "sqlite3", "requests", "aiolimiter"}:
                     continue
@@ -413,16 +420,19 @@ def _block(body, imports, objects, held=None, unstable=()):
         if isinstance(stmt, (*_FUNCTION, ast.ClassDef)):
             objects.pop(stmt.name, None)
             imports.pop(stmt.name, None)
+            if last is None:
+                last = _last_bindings(body)
+            captured = {name: path for name, path in imports.items() if last.get(name, 0) <= stmt.lineno}
             if isinstance(stmt, _FUNCTION):
-                yield from _function(stmt, imports, imports)
+                yield from _function(stmt, captured, captured)
             elif not (stmt.bases or stmt.keywords or stmt.decorator_list):
                 # Method bodies close over the enclosing scope. Annotations can
                 # instead refer to class bindings, so drop shadowed names there.
-                annotations = imports.copy()
+                annotations = captured.copy()
                 for member in stmt.body:
                     if isinstance(member, _FUNCTION):
                         if not member.decorator_list:
-                            yield from _function(member, imports, annotations)
+                            yield from _function(member, captured, annotations)
                         annotations.pop(member.name, None)
                     else:
                         for name in _changes(member):
@@ -466,13 +476,7 @@ def _block(body, imports, objects, held=None, unstable=()):
 
 
 def findings(tree):
-    # Function globals resolve at call time, including later module rebindings.
-    counts = Counter()
-    for stmt in tree.body:
-        if isinstance(stmt, (*_FUNCTION, ast.ClassDef)):
-            counts[stmt.name] += 1
-        else:
-            counts.update(_changes(stmt))
-    if "*" not in counts:
-        builtins = {name: f"builtins.{name}" for name in ("list", "open") if name not in counts}
-        yield from _block(tree.body, builtins, {}, unstable={name for name, n in counts.items() if n > 1})
+    last = _last_bindings(tree.body)
+    if "*" not in last:
+        builtins = {name: f"builtins.{name}" for name in ("list", "open") if name not in last}
+        yield from _block(tree.body, builtins, {}, last=last)

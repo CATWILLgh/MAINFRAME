@@ -369,3 +369,29 @@ class Worker:
     async def fetch(self, web: httpx.AsyncClient, url):
         return await web.get(url, timeout=None)
 """), [])
+
+    def test_deferred_closures_use_final_enclosing_bindings(self):
+        for later in ("requests = vendor", "import vendor as requests", "from vendor import requests",
+                      "class requests: pass", "def requests(): pass"):
+            with self.subTest(later=later):
+                self.assertEqual(scan(f"""import requests
+def build(vendor):
+    def send(url): return requests.get(url, timeout=None)
+    class Worker:
+        def run(self, url): return requests.get(url, timeout=None)
+    {later}
+    return send, Worker
+"""), [])
+        source = """import requests
+def build(requests):
+    def shadowed(url): return requests.get(url, timeout=None)
+    def local(url):
+        import requests
+        return requests.get(url, timeout=None)
+    return shadowed, local
+def stable():
+    def send(url): return requests.get(url, timeout=None)
+    def other(requests): return requests
+    return send
+"""
+        self.assertEqual([line for line, _ in scan(source)], [6, 9])

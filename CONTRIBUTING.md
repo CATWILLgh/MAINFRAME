@@ -253,8 +253,17 @@ Judge actual visual improvements separately on the affected screen.
 
 ### Run the quality analyzer contracts
 
-With the managed Semgrep on PATH, run
-`PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_resource_dispatch test_resource_resilience test_object_structure test_python_structure test_resource_memory test_resource_cpu test_resource_cost test_go_cost test_node_cost test_python_cost test_database_advice test_go_database test_go_reads test_go_holds test_python_database test_node_database test_rust_database test_statement_database test_hook_context test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks test_native_dispatch.NativeDispatchTests.test_database_companions_in_registered_desktop_callbacks`.
+With the managed quality tools on PATH, run the shared contracts and both
+Desktop adapters. See the [measurement method and local costs](.docs/hooks/resource-cost.md).
+
+```sh
+python3 -B -m unittest discover -s hooks/tests -p 'test_*.py'
+PYTHONPATH=tests:hooks/tests:. python3 -B -m unittest \
+  test_hook_context test_codex_hook test_zcode_hook \
+  test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks \
+  test_native_dispatch.NativeDispatchTests.test_database_companions_in_registered_desktop_callbacks
+```
+
 Local and CI discovery cover resource discards, per-item and repeated reads,
 waits before and after release, import collisions, bounded parallel scans,
 CPU and buffering costs, disconnected member groups, cancellation, dispatch
