@@ -1,20 +1,54 @@
 """Diagnostic-only profiling of isolated Desktop callbacks."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from probes import quality_profile as profile
 
 
 class ProfileTests(unittest.TestCase):
-    def test_child_cost_and_entry_wait_with_unmodified_input(self):
+    def test_file_counters_exclude_unrelated_events_and_never_serialize_arguments(self):
+        tracker = profile._FileCounts()
+        for flags in (os.O_RDONLY, os.O_RDONLY | os.O_CREAT, os.O_WRONLY, os.O_RDWR | os.O_APPEND):
+            tracker("open", ("private-path", None, flags))
+        tracker("os.rename", ("private-path", "private-dest", -1, -1))
+        tracker("os.remove", ("private-dest", -1))
+        tracker("os.rmdir", ("private-dir", -1))
+        tracker("subprocess.Popen", ("private-command", ["private-arg"], None, {"PRIVATE": "value"}))
+        self.assertEqual(tracker.counts, {"fs.open": 4, "fs.write_intent": 3, "fs.rename": 1, "fs.unlink": 1})
+
+    def test_disabled_auditing_cannot_report_zero_cost(self):
         with tempfile.TemporaryDirectory() as home:
             folder = Path(home)
             script = folder / "bridge.py"
-            script.write_text('''import subprocess, sys
+            script.write_text("def main(): pass\n")
+            with patch.object(sys, "addaudithook"), patch.object(sys, "argv", [str(script)]), \
+                    patch.object(subprocess, "Popen", subprocess.Popen), self.assertRaisesRegex(ValueError, "missing"):
+                profile._record(folder / "trace")
+            self.assertFalse((folder / "trace").exists())
+
+    def test_existing_trace_exposes_only_balanced_successful_child_starts(self):
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home)
+            for count in (1, 0, -1, True):
+                (folder / "0").write_text(json.dumps({"started": count, "reaped": count, "python": [1, 2, 3]}))
+                if type(count) is int and count >= 0:
+                    data = profile.read(folder, 0)
+                    self.assertEqual(data.get("child.started"), [count, 0, 0])
+                    self.assertEqual(data.get("child.reaped"), [count, 0, 0])
+                    self.assertEqual(data["python"], [1, 2, 3])
+                else:
+                    with self.assertRaises(ValueError):
+                        profile.read(folder, 0)
+
+    @staticmethod
+    def write_bridge(script):
+        script.write_text('''import subprocess, sys
 from contextlib import contextmanager
 @contextmanager
 def _scan_slot():
@@ -28,6 +62,16 @@ def _begin_write():
     time.sleep(.01)
 def main():
     _begin_write()
+    import os
+    scratch = __file__ + ".private"
+    with open(scratch, "x") as stream:
+        stream.write("private")
+    os.replace(scratch, scratch + ".moved")
+    os.unlink(scratch + ".moved")
+    try:
+        subprocess.run([scratch])
+    except FileNotFoundError:
+        pass
     subprocess.run([sys.executable, "-c", "print('private')"], capture_output=True, check=True)
     import time
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -45,6 +89,11 @@ def main():
         pass
     print(sys.argv[1], sys.stdin.read())
 ''')
+
+    def test_child_cost_and_entry_wait_with_unmodified_input(self):
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home)
+            self.write_bridge(folder / "bridge.py")
             args = ["/bin/sh", "-c", '"$2" -B "$1/bridge.py" "$3"', "hook", home, sys.executable, "token"]
             cmd = profile.observe(args, folder, 1)
             self.assertEqual(subprocess.check_output(cmd, input=b"payload", timeout=5), b"token payload\n")
@@ -52,6 +101,12 @@ def main():
             data = profile.read(folder, 1)
             self.assertGreaterEqual(data["sqlite.begin"][1], 9)
             self.assertEqual(data["other"][0], 3)
+            self.assertEqual(data["child.started"], [3, 0, 0])
+            self.assertEqual(data["child.started"], data["child.reaped"])
+            self.assertGreater(data["fs.open"][0], data["fs.write_intent"][0])
+            self.assertGreaterEqual(data["fs.write_intent"][0], 1)
+            self.assertEqual(data["fs.rename"], [1, 0, 0])
+            self.assertEqual(data["fs.unlink"], [1, 0, 0])
             for stage in ("slot.denied", "other.timeout", "semgrep.expired"):
                 self.assertEqual(data[stage][0], 1)
             self.assertGreater(data["other"][2], 0)

@@ -11,6 +11,31 @@ with patch.object(sys, "path", [*sys.path, str(Path(__file__).resolve().parents[
 
 
 class SustainedTests(unittest.TestCase):
+    def test_fingerprint_covers_both_installed_bridges_detectors_and_native_build(self):
+        with tempfile.TemporaryDirectory() as temp:
+            hooks = {p: Path(temp) / p for p in probe.PRODUCTS}
+            paths = []
+            for root in hooks.values():
+                (root / "detectors").mkdir(parents=True)
+                paths.extend([root / "bridge.py", root / "detectors/test.py", root / "mainframe-hooks-pin"])
+            for path in paths:
+                path.write_bytes(b"before")
+            original = probe.identity(hooks, "pin")
+            for path in paths:
+                path.write_bytes(b"after")
+                self.assertNotEqual(probe.identity(hooks, "pin"), original)
+                path.write_bytes(b"before")
+
+    def test_require_a_positive_fallow_control_for_each_profile(self):
+        commands = {p: object() for p in probe.PRODUCTS}
+        with patch.object(probe.budget, "measure", side_effect=[0, 1]) as measure:
+            with self.assertRaisesRegex(ValueError, "zcode"):
+                probe.verify_fallow(commands, Path("."))
+            self.assertEqual([call.args for call in measure.call_args_list],
+                             [(p, commands[p], Path("."), 1, True, "update-threshold") for p in commands])
+        with patch.object(probe.budget, "measure", return_value=0):
+            self.assertEqual(probe.verify_fallow(commands, Path(".")), ["codex", "zcode"])
+
     def test_recipient_stays_stable_and_operations_never_replay(self):
         with tempfile.TemporaryDirectory() as temp:
             roots = [Path(temp) / str(i) for i in range(2)]

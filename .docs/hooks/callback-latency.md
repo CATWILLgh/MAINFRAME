@@ -1,6 +1,7 @@
 # Desktop callback budgets
 
-See [scanner pressure](#scanner-pressure) for the latest comparison and
+See [sustained load](sustained-load.md) for shared projects and both products,
+[scanner pressure](#scanner-pressure) for admission timing and
 [registered load checks](#registered-load-checks) for earlier failures.
 The earlier measurements establish the baseline protocol.
 

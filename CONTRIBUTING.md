@@ -305,6 +305,8 @@ revisions, invalid syntax and isolation across edits. Test discovery runs
 `test_quality_budget` and `test_quality_profile`. In a separate POSIX CPython
 run add `--profile` for PostToolUse wall and CPU costs. It instruments a
 disposable command copy and requires all started children to be accounted for.
+File counters cover CPython audit events only. Write intent includes failed
+opens. They exclude native SQLite, subprocess I/O and metadata refreshes.
 See [stage definitions](.docs/hooks/callback-latency.md#callback-costs).
 Compare identical cases and concurrency across revisions. Omit `--git`
 for directories outside Git.
@@ -329,20 +331,35 @@ For sustained tracked edits use
 Workers alternate between both products. Keep the same projects and recipients,
 use new operations, and require silent replay, correctly attributed findings,
 checkpoint counts, bounded receipts and clean scratch space after each wave.
-The delayed case runs Stop before resuming the first edit. Local and CI
-discovery cover the probe contracts in `test_quality_sustained` and
-`test_quality_retention`. Keep real load runs opt-in.
+The delayed case runs Stop before resuming the first edit. Require a Fallow
+scan claim per operation before replay and a positive complexity control
+per product after timing. Local and CI discovery run `test_quality_sustained`,
+`test_quality_retention` and `test_quality_regression`. Keep load runs opt-in.
+
+Save stdout from two independent runs with matching arguments, analyzer
+versions and host profile. Use each checkout's own release build.
+`python3 -B tests/probes/quality_regression.py before.jsonl after.jsonl --max-growth-percent 20`
+uses an illustrative tolerance. Set it before measurement. Reject incomplete
+or mismatched runs, repeated run IDs and identical hook fingerprints. Use
+`--same-build` to require identical hooks when measuring noise. Check the
+printed fingerprints against the intended builds and reverse launch order.
+Compare phase p50, p95, p99, max and two- and five-second misses per product,
+total child CPU, peak state bytes and peak child RSS including setup. Any
+increase from zero misses fails the comparison. See
+[interpretation and limits](.docs/hooks/sustained-load.md).
 
 Use `--case mixed` to alternate
 clean files, Oxlint, Semgrep and both on worker-specific lines. In a separate
 run add `--count-launches` to count analyzer starts across all four phases
 via temporary shims. This adds overhead. Compare [registered callback
 measurements](.docs/hooks/callback-latency.md) without counters.
-For Fallow use `--git --check-snapshot` with `update-pair` and
-`update-pair-threshold` as separate cases. Require zero checkouts for the
-empty screen and one private checkout for positive attribution on each
-adapter. Hook discovery runs `test_fallow_screen` for incomplete screens,
-ownership, interruptions and deadline sharing.
+For Fallow use `--git --check-snapshot` with `update`, `update-pair` and
+`update-pair-threshold` separately. Require zero checkouts for the empty
+single-line screen and one private checkout for each paired replacement.
+Paired edits keep the whole attribution budget. Validate even hidden rows,
+count every attributed finding and render only the six visible rows. Hook
+discovery runs `test_fallow_screen` for incomplete screens, ownership,
+interruptions and deadline sharing.
 
 ```sh
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --workers 1 2 50 --git

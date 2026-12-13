@@ -1,9 +1,12 @@
 """Opt-in registered Desktop waves across shared repositories and isolated profiles."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+import hashlib
+import io
 import json
 import os
+import platform
 from pathlib import Path
 import resource
 import subprocess
@@ -45,6 +48,29 @@ def wave_summary(rows):
             for i, name in enumerate(PRODUCTS)}
 
 
+def identity(hooks, checksum):
+    digest = hashlib.sha256()
+    for product in PRODUCTS:
+        root = hooks[product]
+        digest.update(product.encode())
+        paths = [root / "bridge.py", *sorted((root / "detectors").rglob("*.py"))]
+        if checksum:
+            paths.append(root / ("mainframe-hooks-" + checksum))
+        for path in paths:
+            digest.update(str(path.relative_to(root)).encode() + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def verify_fallow(commands, home):
+    for product in PRODUCTS:
+        with redirect_stdout(io.StringIO()):
+            failures = budget.measure(product, commands[product], home, 1, True, "update-threshold")
+        if failures:
+            raise ValueError(f"{product} failed positive Fallow control")
+    return list(PRODUCTS)
+
+
 @contextmanager
 def profiles():
     fixture = budget.NativeDispatchTests()
@@ -54,14 +80,16 @@ def profiles():
         runtime = budget.runtime
         with patch.object(runtime, "_managed_node", side_effect=missing), \
                 patch.object(runtime, "_managed_python", side_effect=missing):
-            fixture.assertTrue(runtime.ensure(fixture.home, ("semgrep", "oxlint", "fallow"))["ready"])
-        commands, states = {}, {}
+            status = runtime.ensure(fixture.home, ("semgrep", "oxlint", "fallow"))
+            fixture.assertTrue(status["ready"])
+        commands, states, hooks = {}, {}, {}
         for product in PRODUCTS:
             adapter = fixture.adapter(product)
             fixture.apply(adapter, dispatch_build=(fixture.binary, fixture.checksum) if budget.BINARY else None)
             commands[product] = fixture.quality_commands(adapter, product)
             states[product] = adapter.event_state
-        yield fixture.home, commands, states
+            hooks[product] = adapter.hooks
+        yield fixture.home, commands, states, status["versions"], identity(hooks, fixture.checksum if budget.BINARY else None)
     finally:
         fixture.doCleanups()
 
@@ -85,7 +113,7 @@ def prepare(home, workers, waves, projects):
 
 
 def run_phase(pool, commands, events, phase, env, checkpoint):
-    name = "PostToolUse" if phase == "replay" else phase
+    name = {"replay": "PostToolUse", "delayed": "Stop"}.get(phase, phase)
     launch = {key: command(name) for key, command in commands.items()}
     start = []
 
@@ -120,17 +148,25 @@ def run_phase(pool, commands, events, phase, env, checkpoint):
     rows = list(pool.map(invoke, events))
     # Process-wide deltas are valid for the whole phase only.
     total = round(1000 * (budget.child_cpu() - cpu))
-    print(json.dumps(dict(phase=phase, cpu_ms=total, results=wave_summary(rows))), flush=True)
+    print(json.dumps(dict(phase=phase, cpu_ms=total, results=wave_summary(rows),
+                          elapsed_ms=[dt for dt, _ in rows])), flush=True)
     failed = [(i, issues) for i, (_, issues) in enumerate(rows) if issues]
     if failed:
         raise ValueError(f"{phase} failures: {failed}")
 
 
 def run(args):
-    from probes.quality_retention import inspect_state
+    from probes.quality_retention import inspect_state, scan_claims
 
-    with profiles() as (home, commands, states), ThreadPoolExecutor(args.workers) as pool:
+    with profiles() as (home, commands, states, versions, digest), ThreadPoolExecutor(args.workers) as pool:
         waves, env = prepare(home, args.workers, args.waves, args.projects)
+        launcher = budget.runtime.runtime_bin(home) / "fallow"
+        screen = b"MAINFRAME_FALLOW_SCREEN" in launcher.read_bytes() and not (
+            env.get("FALLOW_VERIFY_LOG") or env.get("FALLOW_SKIP_BINARY_VERIFY"))
+        host = [sys.platform, platform.machine(), platform.release(), os.cpu_count(), platform.python_version()]
+        spec = dict(vars(args), case="tracked-v3", native=bool(budget.BINARY),
+                    checkpoint=budget.CHECKPOINT.EDIT_THRESHOLD, versions=versions, host=host, screen=screen)
+        print(json.dumps(dict(workload=spec, hooks_sha256=digest, run=os.urandom(16).hex())), flush=True)
         scratch = Path(env["TMPDIR"])
         initial = set(scratch.iterdir())  # Git setup can create toolchain caches.
         begin = time.monotonic()
@@ -140,14 +176,17 @@ def run(args):
             print(json.dumps(dict(wave=number, elapsed_s=round(time.monotonic() - begin, 2))), flush=True)
             run_phase(pool, commands, events, "PreToolUse", env, False)
             if args.delayed and number == 1:
-                run_phase(pool, commands, events, "Stop", env, False)
+                run_phase(pool, commands, events, "delayed", env, False)
                 for i, product in enumerate(PRODUCTS):
                     inspect_state(states[product], 0, pending=len(events[i::2]), delayed=True)
             for event in events:
                 for path, source in event.changes.items():
                     path.write_text(source)
-            for phase in ("PostToolUse", "replay", "Stop"):
-                run_phase(pool, commands, events, phase, env, number == budget.CHECKPOINT.EDIT_THRESHOLD)
+            run_phase(pool, commands, events, "PostToolUse", env, number == budget.CHECKPOINT.EDIT_THRESHOLD)
+            scans = {name: scan_claims(states[name], name, [e.data for e in events[i::2]])
+                     for i, name in enumerate(PRODUCTS)}
+            for phase in ("replay", "Stop"):
+                run_phase(pool, commands, events, phase, env, False)
             for i, product in enumerate(PRODUCTS):
                 lanes = len(events[i::2])
                 stats = inspect_state(states[product], number * lanes, delayed=args.delayed)
@@ -155,12 +194,14 @@ def run(args):
                     raise ValueError(f"operation mismatch: {product} {stats}")
                 if stats["scopes"] != lanes or stats["warned"] != lanes * (number >= budget.CHECKPOINT.EDIT_THRESHOLD):
                     raise ValueError(f"checkpoint scope mismatch: {product} {stats}")
-                print(json.dumps(dict(product=product, **stats)), flush=True)
+                print(json.dumps(dict(product=product, scans=scans[product], **stats)), flush=True)
             if set(scratch.iterdir()) != initial:
                 raise ValueError("temporary entries changed after Stop")
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-        print(json.dumps(dict(peak_child_kib=peak // 1024 if sys.platform == "darwin" else peak,
-                              elapsed_s=round(time.monotonic() - begin, 2))), flush=True)
+        elapsed = round(time.monotonic() - begin, 2)
+        controls = verify_fallow(commands, home)
+    print(json.dumps(dict(complete=True, peak_child_kib=peak // 1024 if sys.platform == "darwin" else peak,
+                          elapsed_s=elapsed, fallow_controls=controls)), flush=True)
 
 
 def main():

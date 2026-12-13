@@ -1,4 +1,11 @@
-"""Opt-in PostToolUse diagnostics. Imported only in the probe, never installed."""
+"""Opt-in PostToolUse diagnostics. Imported only in the probe, never installed.
+
+Count-only stages have zero timing fields. File counters measure CPython
+audit attempts during bridge import and execution, including failed opens
+and descriptor wrappers. Write intent is a subset of opens. These counts
+exclude native SQLite I/O and work inside children. Child counts track
+direct successful Popen launches and wait4 reaps, including timeouts.
+"""
 from contextlib import contextmanager
 import importlib.util
 import json
@@ -7,6 +14,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+from threading import Lock
 import time
 
 
@@ -27,8 +35,12 @@ def read(folder, index):
     if not path.is_file():
         raise ValueError(f"missing profile for callback {index}")
     data = json.loads(path.read_bytes())
-    if not data.get("python") or data.pop("started") != data.pop("reaped"):
+    started, reaped = data.pop("started", None), data.pop("reaped", None)
+    if (not data.get("python") or type(started) is not int or type(reaped) is not int
+            or started < 0 or started != reaped):
         raise ValueError("incomplete child accounting")
+    data["child.started"] = [started, 0, 0]
+    data["child.reaped"] = [reaped, 0, 0]
     return data
 
 
@@ -49,17 +61,37 @@ def _command(argv, env):
     return name if name in {"git", "oxlint", "semgrep", "xcrun", "fallow"} else "other"
 
 
+class _FileCounts:
+    """Keep only fixed-size counters, never the audit arguments."""
+    write = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
+    names = {"open": "fs.open", "os.rename": "fs.rename", "os.remove": "fs.unlink"}
+
+    def __init__(self):
+        self.lock = Lock()
+        self.counts = dict.fromkeys((*self.names.values(), "fs.write_intent"), 0)
+
+    def __call__(self, event, args):
+        stage = self.names.get(event)
+        if stage:
+            with self.lock:
+                self.counts[stage] += 1
+                if event == "open" and len(args) == 3 and type(args[2]) is int and args[2] & self.write:
+                    self.counts["fs.write_intent"] += 1
+
+
 def _record(path):
     started = time.monotonic()
     events = []
     counts = {"started": 0, "reaped": 0}
+    child_lock = Lock()
 
     class Child(subprocess.Popen):
         def __init__(self, args, **kwargs):
             self.stage = _command(args, kwargs.get("env") or os.environ)
             self.start = time.monotonic()
             super().__init__(args, **kwargs)
-            counts["started"] += 1
+            with child_lock:
+                counts["started"] += 1
 
         def poll(self):
             # POSIX poll (also called before kill) otherwise bypasses _try_wait.
@@ -74,7 +106,8 @@ def _record(path):
             pid, status, usage = os.wait4(self.pid, wait_flags)
             if pid:
                 events.append((self.stage, time.monotonic() - self.start, usage.ru_utime + usage.ru_stime))
-                counts["reaped"] += 1
+                with child_lock:
+                    counts["reaped"] += 1
             return pid, status
 
     def timed(fn, name):
@@ -113,21 +146,24 @@ def _record(path):
                     events.append((name, time.monotonic() - start, time.thread_time() - cpu))
         return enter
 
+    module_lock = Lock()
+
     def loader(fn):
         def load(name):
             module = fn(name)
-            if module is not None and not getattr(module, "_profiled", False):
-                instrument(module)
+            with module_lock:
+                if module is not None and not getattr(module, "_profiled", False):
+                    instrument(module)
             return module
         return load
 
     def instrument(module):
-        module._profiled = True
         if hasattr(module, "_run_scanner"):
             module._run_scanner = scanner(module._run_scanner)
         for key, label in (("_begin_write", "sqlite.begin"), ("_claim", "fifo.elect"),
                            ("_receive", "fifo.reply"), ("_exchange", "fifo.total"),
-                           ("_fallow_diff", "diff"), ("build_advisory", "render"),
+                           ("_fallow_diff", "diff"),
+                           ("_render_advisory" if hasattr(module, "_render_advisory") else "build_advisory", "render"),
                            ("_verify", "rust.verify"), ("_dispatch_checkpoint", "checkpoint"),
                            ("_scan_slot", "slot.enter"), ("_locked", "state.enter")):
             if hasattr(module, key):
@@ -136,15 +172,22 @@ def _record(path):
         for key in ("_load_detector", "_quality_module"):
             if hasattr(module, key):
                 setattr(module, key, loader(timed(getattr(module, key), "load")))
+        module._profiled = True
 
     subprocess.Popen = Child
+    files = _FileCounts()
+    sys.addaudithook(files)
     spec = importlib.util.spec_from_file_location("profiled_bridge", sys.argv[0])
     bridge = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bridge)
     instrument(bridge)
     bridge.main()
     events.append(("python", time.monotonic() - started, time.process_time()))
-    data = {}
+    # Bridge loading must open its source or bytecode. Reject a suppressed
+    # audit hook and snapshot before writing the trace itself.
+    if not files.counts["fs.open"]:
+        raise ValueError("missing bridge file accounting")
+    data = {stage: [count, 0, 0] for stage, count in files.counts.items()}
     for key, wall, cpu in events:
         row = data.setdefault(key, [0, 0, 0])
         row[0] += 1
