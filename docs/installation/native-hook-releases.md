@@ -70,8 +70,8 @@ Even `plan` and `verify` run the supplied executable's `--check-dispatch` in
 a temporary layout with planned Python sources. They also probe `functions-v1`
 using synthetic Go, JS, TS, TSX, Rust, mixed PHP/HTML, Java and Kotlin inputs.
 The JVM probes check `X.f(int)` and `String::f(Int)`. Separate optional
-probes cover CSS rules, Bash functions, `structure-v1` for Go, JS, TS
-and TSX, and `functions-batch-v1` separately for each function dialect.
+probes cover CSS rules, Bash functions, `structure-v1` for Go, JS, TS,
+TSX, Rust, PHP, Java and Kotlin, and `functions-batch-v1` for each dialect.
 Older builds retain their proven subset. Probes download nothing.
 [Each dialect](../../installer/function_metrics.py) requires its own successful
 probe bound to the executable that parses it. Retained builds keep only previously
@@ -159,7 +159,8 @@ reuse the verified parser within the phase and spend at most 200 ms of its
 remaining scanner budget. Failures leave size and quality advice intact.
 For direct inspection use `mainframe-hooks structure-v1 tsx < View.tsx` with
 a trusted build. Up to four JSON triples give `clone` or `groups` and two
-1-based lines. The hook shows at most one pair per kind. See the
+1-based lines. Only Go and JS/TS supply `groups`. The hook shows at most
+one pair per kind. See the
 [limits and cost comparison](../../.docs/hooks/function-metrics.md#structural-review).
 
 Measure local launch cost with `python3 -B native/mainframe-hooks/tests/benchmark.py "$bundle/mainframe-dispatch"`.

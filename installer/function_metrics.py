@@ -23,15 +23,16 @@ PINS = {
 GROUPS = {"systems": ("go", "rust", "php", "java"), "web": ("js", "ts", "tsx"), "kotlin": ("kotlin",)}
 # Extra protocols are independently probed. They never define the identity of an older bundle.
 OPTIONAL = {
-    "systems": ("bash", "structure-go", "batch-go", "batch-rust", "batch-php", "batch-java", "batch-bash"),
+    "systems": ("bash", "structure-go", "structure-rust", "structure-php", "structure-java",
+                "batch-go", "batch-rust", "batch-php", "batch-java", "batch-bash"),
     "web": ("css", "structure-js", "structure-ts", "structure-tsx", "batch-js", "batch-ts", "batch-tsx", "batch-css"),
-    "kotlin": ("batch-kotlin",),
+    "kotlin": ("structure-kotlin", "batch-kotlin"),
 }
 ALL_PINS = {
     **PINS,
     "css": "css_function_metrics_sha256",
     "bash": "bash_function_metrics_sha256",
-    **{f"structure-{lang}": f"{lang}_structure_sha256" for lang in ("go", "js", "ts", "tsx")},
+    **{f"structure-{lang}": f"{lang}_structure_sha256" for lang in PINS},
     **{f"batch-{lang}": f"{lang}_batch_sha256" for lang in (*PINS, "bash", "css")},
 }
 BUNDLE = "native_bundle_sha256"

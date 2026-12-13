@@ -49,7 +49,7 @@ fn tree(grammar: tree_sitter::Language, source: &[u8]) -> Option<tree_sitter::Tr
     (!tree.root_node().has_error()).then_some(tree)
 }
 
-fn parse_systems(language: &str, source: &[u8]) -> Option<Vec<Function>> {
+fn systems_tree(language: &str, source: &[u8]) -> Option<tree_sitter::Tree> {
     let grammar = match language {
         "bash" => tree_sitter_bash::LANGUAGE,
         "go" => tree_sitter_go::LANGUAGE,
@@ -58,8 +58,10 @@ fn parse_systems(language: &str, source: &[u8]) -> Option<Vec<Function>> {
         "rust" => tree_sitter_rust::LANGUAGE,
         _ => return None,
     };
-    let tree = tree(grammar.into(), source)?;
-    let root = tree.root_node();
+    tree(grammar.into(), source)
+}
+
+fn systems_functions(language: &str, root: Node<'_>, source: &[u8]) -> Option<Vec<Function>> {
     match language {
         "bash" => styles_shell::bash(root, source),
         "go" => go(root, source),
@@ -70,11 +72,20 @@ fn parse_systems(language: &str, source: &[u8]) -> Option<Vec<Function>> {
     }
 }
 
-fn parse_kotlin(language: &str, source: &[u8]) -> Option<Vec<Function>> {
+fn parse_systems(language: &str, source: &[u8]) -> Option<Vec<Function>> {
+    let tree = systems_tree(language, source)?;
+    systems_functions(language, tree.root_node(), source)
+}
+
+fn kotlin_tree(language: &str, source: &[u8]) -> Option<tree_sitter::Tree> {
     if language != "kotlin" {
         return None;
     }
-    let tree = tree(tree_sitter_kt::LANGUAGE.into(), source)?;
+    tree(tree_sitter_kt::LANGUAGE.into(), source)
+}
+
+fn parse_kotlin(language: &str, source: &[u8]) -> Option<Vec<Function>> {
+    let tree = kotlin_tree(language, source)?;
     jvm::collect(tree.root_node(), source)
 }
 
@@ -105,13 +116,25 @@ fn parse(language: &str, source: &[u8]) -> Option<Vec<Function>> {
     }
 }
 
-fn inspect_go(language: &str, source: &[u8]) -> Option<Vec<structure::Hint>> {
-    if language != "go" {
+fn inspect_systems(language: &str, source: &[u8]) -> Option<Vec<structure::Hint>> {
+    if language == "bash" {
         return None;
     }
-    let tree = tree(tree_sitter_go::LANGUAGE.into(), source)?;
-    go(tree.root_node(), source)?;
-    structure::analyze(tree.root_node(), source)
+    let tree = systems_tree(language, source)?;
+    let root = tree.root_node();
+    if language == "go" {
+        go(root, source)?;
+        return structure::analyze(root, source);
+    }
+    structure::named(language, root, source, || {
+        systems_functions(language, root, source)
+    })
+}
+
+fn inspect_kotlin(language: &str, source: &[u8]) -> Option<Vec<structure::Hint>> {
+    let tree = kotlin_tree(language, source)?;
+    let root = tree.root_node();
+    structure::named(language, root, source, || jvm::collect(root, source))
 }
 
 fn inspect_web(language: &str, source: &[u8]) -> Option<Vec<structure::Hint>> {
@@ -123,7 +146,7 @@ fn inspect_web(language: &str, source: &[u8]) -> Option<Vec<structure::Hint>> {
 }
 
 pub fn systems() -> io::Result<ExitCode> {
-    standalone(parse_systems, inspect_go)
+    standalone(parse_systems, inspect_systems)
 }
 
 pub fn web() -> io::Result<ExitCode> {
@@ -131,7 +154,7 @@ pub fn web() -> io::Result<ExitCode> {
 }
 
 pub fn kotlin() -> io::Result<ExitCode> {
-    standalone(parse_kotlin, |_, _| None)
+    standalone(parse_kotlin, inspect_kotlin)
 }
 
 pub(super) fn is_mode(mode: &std::ffi::OsStr) -> bool {
@@ -199,16 +222,20 @@ fn go(root: Node<'_>, source: &[u8]) -> Option<Vec<Function>> {
     Some(functions)
 }
 
+fn inspect(language: &str, source: &[u8]) -> Option<Vec<structure::Hint>> {
+    match language {
+        "kotlin" => inspect_kotlin(language, source),
+        "js" | "ts" | "tsx" => inspect_web(language, source),
+        _ => inspect_systems(language, source),
+    }
+}
+
 pub fn run(mode: &str, language: &str) -> io::Result<ExitCode> {
     execute(
         mode,
         language,
         parse,
-        if language == "go" {
-            inspect_go
-        } else {
-            inspect_web
-        },
+        inspect,
         io::stdin().lock(),
         io::stdout().lock(),
     )
@@ -283,7 +310,7 @@ mod tests {
             "functions-batch-v1",
             language,
             parser,
-            inspect_go,
+            inspect_systems,
             input,
             &mut output,
         )

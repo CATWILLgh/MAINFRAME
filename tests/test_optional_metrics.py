@@ -14,9 +14,11 @@ from installer.core import transact
 from installer.native_bundle import Bundle, read_build
 
 
-OPTIONAL = {"systems": ("bash", "structure-go"),
-            "web": ("css", "structure-js", "structure-ts", "structure-tsx")}
-REQUESTED = {"go", "ts", *OPTIONAL["systems"], *OPTIONAL["web"]}
+OPTIONAL = {"systems": ("bash", "structure-go", "structure-rust", "structure-java", "structure-php"),
+            "web": ("css", "structure-js", "structure-ts", "structure-tsx"),
+            "kotlin": ("structure-kotlin",)}
+REQUESTED = {"go", "ts", *OPTIONAL["systems"], *OPTIONAL["web"], *OPTIONAL["kotlin"]}
+REPEATED = "paint();" * 16
 
 
 class TransportTests(unittest.TestCase):
@@ -108,11 +110,15 @@ class TransportTests(unittest.TestCase):
         fixture.setUp()
         fixture.info.update(bash_function_metrics_sha256=fixture.parts["systems"],
                             css_function_metrics_sha256=fixture.parts["systems"],
+                            rust_structure_sha256=fixture.parts["kotlin"],
+                            java_structure_sha256=fixture.parts["systems"],
+                            kotlin_structure_sha256=fixture.parts["kotlin"],
                             ts_structure_sha256=fixture.parts["web"])
         fixture.write()
         fixture.paths["web"].write_bytes(b"edited")
         self.assertEqual(metrics.resolve(REQUESTED),
                          {"go": fixture.paths["systems"], "bash": fixture.paths["systems"],
+                          "structure-java": fixture.paths["systems"], "structure-kotlin": fixture.paths["kotlin"],
                           "ts": None, "structure-ts": None})
 
     def test_structure_protocol(self):
@@ -167,12 +173,18 @@ class DeliveryTests(unittest.TestCase):
         directory = Path(test_native_bundle.DIRECTORY)
         _, parts = read_build(directory)
         build = Bundle(directory, test_native_bundle.bundle_hash(parts))
-        repeated = "paint();" * 12
-        header = ("function alpha() { beta() }\nfunction beta() {" + repeated +
-                  "}\nfunction gamma() { delta() }\nfunction delta() {" + repeated +
+        header = ("function alpha() { beta() }\nfunction beta() {" + REPEATED +
+                  "}\nfunction gamma() { delta() }\nfunction delta() {" + REPEATED +
                   "}\nfunction drawPanel() {")
         self.fixture.check_growth("scene.ts", b"drawPanel", header, "    finish();", "}", build=build,
                                   tips=(b"matching bodies at 2/4", b"shared state at 1/3"))
+
+    @unittest.skipUnless(test_native_dispatch.BINARY, "requires explicitly selected native binary")
+    def test_clone_registered_callbacks(self):
+        header = ("<?php\nfunction alpha() {" + REPEATED + "}\n\nfunction beta() {" + REPEATED +
+                  "}\nfunction drawPanel() {")
+        self.fixture.check_growth("scene.php", b"drawPanel", header, "    finish();", "}",
+                                  tips=(b"matching bodies at 2/4",))
 
     def check_delivery(self, product, build):
         adapter = self.fixture.adapter(product)
@@ -195,19 +207,27 @@ class DeliveryTests(unittest.TestCase):
                 self.assertEqual(adapter.plan()[1]["changes"], [])
             self.fixture.apply(adapter, dispatch_build=build)
             with patch.object(hashlib, "file_digest", wraps=hashlib.file_digest) as hashed:
-                paths = metrics.resolve(REQUESTED)
-                self.assertEqual(set(paths), REQUESTED)
-                self.assertEqual(hashed.call_count, 1 if product == "codex" else 2)
+                paths = metrics.resolve(REQUESTED | {"kotlin"})
+                self.assertEqual(set(paths), REQUESTED | {"kotlin"})
+                self.assertEqual(hashed.call_count, 1 if product == "codex" else 3)
             batch = metrics.resolve(batch_keys)
             self.assertEqual(set(batch), batch_keys)
             self.assertTrue(all(batch.values()))
             self.assertEqual(metrics.batch_spans(batch["batch-ts"], "ts",
                                                 ["function f() {}", "function bad(", "\nfunction g() {}"],
                                                 run=run), [[["f", 1, 1]], None, [["g", 2, 1]]])
-            for core, group in (("go", "systems"), ("ts", "web")):
+            for core, group in (("go", "systems"), ("ts", "web"), ("kotlin", "kotlin")):
                 self.assertIsNotNone(paths[core])
                 for key in OPTIONAL[group]:
                     self.assertEqual(paths[key], paths[core])
+            for lang, prefix, keyword, suffix, first in (
+                    ("rust", "", "fn", "", 1), ("kotlin", "", "fun", "", 1),
+                    ("java", "class Panel {\n", "void", "}", 2), ("php", "<?php\n", "function", "", 2)):
+                with self.subTest(lang=lang):
+                    source = (f"{prefix}{keyword} alpha() {{{REPEATED}}}\n\n"
+                              f"{keyword} beta() {{{REPEATED}}}\n{suffix}")
+                    self.assertEqual(metrics.structure(paths[f"structure-{lang}"], lang, source, run=run),
+                                     [["clone", first, first + 2]])
             with patch("installer.native_dispatch._probe_metrics", side_effect=AssertionError):
                 self.assertEqual(adapter.plan()[1]["changes"], [])
             if product == "zcode":
@@ -216,3 +236,4 @@ class DeliveryTests(unittest.TestCase):
             else:
                 self.fixture.apply(adapter, python_hooks=True)
             self.assertTrue(set(metrics.ALL_PINS.values()).isdisjoint(adapter.receipt()))
+            self.assertEqual(metrics.resolve(REQUESTED | batch_keys), {})

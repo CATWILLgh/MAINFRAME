@@ -1,6 +1,65 @@
 use super::{analyze, Hint};
 use crate::functions::tree;
 
+fn combined(language: &str, text: &str) -> Option<Vec<Hint>> {
+    crate::functions::inspect(language, text.as_bytes())
+}
+
+#[test]
+fn declared_clones_keep_literals_and_skip_ambiguous_names() {
+    let body = "tick(); ".repeat(16);
+    for (lang, start, decl, end, line) in [
+        ("rust", "", "fn", "", 1),
+        ("rust", "impl Store {\n", "fn", "\n}", 2),
+        ("php", "<?php\n", "function", "", 2),
+        ("php", "<?php class Store {\n", "function", "\n}", 2),
+        ("java", "class Store {\n", "void", "\n}", 2),
+        ("kotlin", "", "fun", "", 1),
+        ("kotlin", "class Store {\n", "fun", "\n}", 2),
+    ] {
+        let text =
+            format!("{start}{decl} a() {{ {body} }}\n{decl} b() {{ /* note */ {body} }}{end}");
+        assert_eq!(
+            combined(lang, &text),
+            Some(vec![("clone", line, line + 1)]),
+            "{lang}"
+        );
+        for negative in [
+            text.replace(&body, "tick();"),
+            text.replacen("tick()", "tick(1)", 1),
+            text.replace(" b()", " a()"),
+        ] {
+            assert_eq!(combined(lang, &negative), Some(vec![]), "{lang}");
+        }
+        assert_eq!(combined(lang, &(text + "{")), None, "{lang}");
+    }
+}
+
+#[test]
+fn nested_anonymous_and_ambiguous_bodies_do_not_supply_pairs() {
+    let body = "tick(); ".repeat(16);
+    for (lang, text) in [
+        ("php", format!("<?php\nfunction Save() {{ {body} }}\nfunction save() {{ {body} }}")),
+        ("php", format!("<?php\n$f = function () {{ {body} }};\nfunction save() {{ {body} }}")),
+        ("java", format!("class A {{\nObject x = new B() {{ void run() {{ {body} }} }};\nvoid save() {{ {body} }}\n}}")),
+        ("kotlin", format!("fun outer() {{\nfun a() {{ {body} }}\n}}\nfun b() {{ {body} }}")),
+        ("rust", format!("fn outer() {{\nfn inner() {{ {body} }}\n}}\nfn b() {{ {body} }}")),
+        ("rust", format!("fn a() {{ {body} }} fn small() {{}}\nfn b() {{ {body} }}")),
+    ] {
+        assert_eq!(combined(lang, &text), Some(vec![]), "{lang}");
+    }
+}
+
+#[test]
+fn split_inspectors_remain_language_local() {
+    use crate::functions::{inspect_kotlin, inspect_systems, inspect_web};
+    assert_eq!(inspect_systems("kotlin", b""), None);
+    assert_eq!(inspect_systems("bash", b""), None);
+    assert_eq!(inspect_kotlin("rust", b""), None);
+    assert_eq!(inspect_web("java", b""), None);
+    assert_eq!(inspect_web("css", b""), None);
+}
+
 fn inspect(language: &str, text: &str) -> Option<Vec<Hint>> {
     let grammar = match language {
         "go" => tree_sitter_go::LANGUAGE,

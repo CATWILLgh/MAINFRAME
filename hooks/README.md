@@ -505,11 +505,14 @@ For `.sh` and `.bash`, measure named functions through the end of their body.
 Skip heredoc text and unsupported interpreters. Preserve quoting, status
 and traps. ShellCheck and modern web checks keep their separate roles.
 
-For Go and JS/TS growth, the [optional native review](../docs/installation/native-hook-releases.md#local-desktop-acceleration)
-can add line pairs for matching bodies and separate groups of references
-in the first reported file. Check callers, shared state and dynamic references
-before extracting anything. These are current candidates, possibly pre-existing.
-A missing pair cannot establish uniqueness or cohesion.
+For the first file reported for growth, compare matching bodies at the
+suggested lines. [Native review](../docs/installation/native-hook-releases.md#local-desktop-acceleration)
+supports Go, JS/TS, Rust, PHP, Java and Kotlin. Go and JS/TS can also
+suggest separate reference groups. Python reuses its growth AST on bounded
+production files and compares distinct module functions or methods of one
+plain class. Only line numbers survive that comparison. These matches may
+predate the edit. Check callers, shared state and dynamic references before
+extracting anything. A missing pair cannot establish uniqueness or cohesion.
 
 For already large code, measure net growth from the first observed size or
 the last reported size. Pick the step from that baseline, subtract reductions

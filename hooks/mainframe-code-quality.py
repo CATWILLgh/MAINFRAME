@@ -1372,7 +1372,7 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
             return
         # A content-only update can retain an older transport with a closed dialect map.
         languages = set(candidates.values())
-        languages.update("structure-" + lang for lang in languages & {"go", "js", "ts", "tsx"})
+        languages.update("structure-" + lang for lang in languages - {"css", "bash"})
         pins = getattr(transport, "ALL_PINS", getattr(transport, "PINS", None))
         if isinstance(pins, dict):
             languages.update("batch-" + lang for lang, count in Counter(candidates.values()).items() if count > 1)
@@ -3212,6 +3212,31 @@ def _scan_source(
                       review_key=review_key, pending=pending)
 
 
+def _python_clone_hint(path, workspace, revision, deadline, pair):
+    if time.monotonic() < deadline and _revision_matches(path, workspace, revision):
+        return f"compare matching bodies at {pair[0]}/{pair[1]}"
+    return ""
+
+
+def _with_python_pair(scan, source, path, workspace, deadline):
+    growth = scan.growth
+    if (not growth or not growth.functions or len(growth.functions) < 2
+            or len(source.text) > 128_000 or time.monotonic() >= deadline or _test_source(path, workspace)):
+        return scan
+    if growth.lines <= FILE_LENGTH_THRESHOLD and not any(
+            row and row.lines > FUNCTION_LIMITS["Python function"] for row in growth.functions.values()):
+        return scan
+    try:
+        # Use the growth parse before releasing it. Only a line pair survives.
+        pair = _quality_module("python_structure").clone_pair(_parse_python(source.text))
+        if pair:
+            hint = partial(_python_clone_hint, path, workspace, scan.revision, deadline, pair)
+            return scan._replace(inspect=hint)
+    except Exception:  # As for optional native inspection, keep size and quality evidence.
+        pass
+    return scan
+
+
 def _read_scan(
     path: Path,
     workspace: Path,
@@ -3219,6 +3244,7 @@ def _read_scan(
     include_advisory: bool,
     deadline: float | None = None,
     node_batch=None,
+    after_edit=False,
     state: Path | None = None,
 ) -> ScanResult:
     if deadline is not None and time.monotonic() >= deadline:
@@ -3240,10 +3266,13 @@ def _read_scan(
         )
     token = _SCAN_DEADLINE.set(deadline)
     try:
-        return _scan_source(
+        scan = _scan_source(
             source, path.suffix.lower(), path, workspace, include_advisory=include_advisory,
             state=state, node_batch=node_batch,
         )
+        if after_edit and path.suffix.lower() == ".py" and deadline is not None:
+            return _with_python_pair(scan, source, path, workspace, deadline)
+        return scan
     finally:
         _SCAN_DEADLINE.reset(token)
 
@@ -3316,7 +3345,7 @@ def _scan_edits(paths, workspace, deadline, state, after_edit):
             deferred.append(path)
         else:
             scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline,
-                                     state=state, node_batch=batch)
+                                     state=state, node_batch=batch, after_edit=after_edit)
             if len(paths) > 1 and path.suffix.lower() in _PYTHON_EXTENSIONS:
                 _PYTHON_PARSER.get().cache_clear()
     web_deadline = min(deadline, time.monotonic() + _WEB_SCAN_BUDGET_SECONDS)

@@ -143,6 +143,11 @@ class NativeDispatchTests(unittest.TestCase):
 
     def test_database_companions_in_registered_desktop_callbacks(self):
         cases = {
+            "pair.py": ("".join(
+                f"def {name}(data):\n    value = data.strip().lower()\n    if not value:\n"
+                "        raise ValueError('empty')\n    parts = value.split('-')\n"
+                "    prefix = parts[0].strip()\n    return prefix + ':' + str(len(parts))\n"
+                for name in ("left", "right")) + "# padding\n" * 400, "matching bodies at 1/8"),
             "drain.ts": ("let queue = [...items];\nwhile (queue.length) { consume(queue[0]); "
                          "queue = queue.slice(1); }\n", "Node memory:"),
             "sample.ts": ("import { Pool } from 'pg';\nconst pool = new Pool();\n"

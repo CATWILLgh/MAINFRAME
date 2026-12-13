@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 mod groups;
+mod named;
+pub(super) use named::named;
 
 pub(super) type Hint = (&'static str, usize, usize);
 const MAX_DEPTH: usize = 96;
@@ -142,25 +144,29 @@ fn encode<'a>(
     Some(tokens)
 }
 
-pub(super) fn analyze(root: Node<'_>, source: &[u8]) -> Option<Vec<Hint>> {
-    if root.descendant_count() > 100_000 {
-        return None;
-    }
-    let definitions = collect(root, source)?;
+fn clones<'a>(bodies: impl Iterator<Item = (usize, Node<'a>)>, source: &[u8]) -> Option<Vec<Hint>> {
     let mut hints = Vec::new();
-    let mut first = HashMap::with_capacity(definitions.len());
-    for def in &definitions {
+    let mut first = HashMap::with_capacity(bodies.size_hint().0);
+    for (line, body) in bodies {
         let mut key = Vec::new();
-        if encode(def.body, source, &mut key, 0)? < 40 {
+        if encode(body, source, &mut key, 0)? < 40 {
             continue;
         }
-        let line = def.line();
         let other = *first.entry(key).or_insert(line);
         let hint = ("clone", other, line);
         if other != line && hints.len() < 4 && !hints.contains(&hint) {
             hints.push(hint);
         }
     }
+    Some(hints)
+}
+
+pub(super) fn analyze(root: Node<'_>, source: &[u8]) -> Option<Vec<Hint>> {
+    if root.descendant_count() > 100_000 {
+        return None;
+    }
+    let definitions = collect(root, source)?;
+    let mut hints = clones(definitions.iter().map(|def| (def.line(), def.body)), source)?;
     if let Some(pair) = groups::find(&definitions, source) {
         hints.truncate(3);
         hints.push(pair);

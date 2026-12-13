@@ -25,6 +25,21 @@ def preserve_bounded_transport(adapter, previous, artifacts):
     artifacts[path] = (data, mode, component, retain)
 
 
+def _structure_sample(language):
+    if language in {"go", "js", "ts", "tsx"}:
+        web = b"function a() { b() }\nfunction b() {}\nfunction c() { d() }\nfunction d() {}\n"
+        if language == "go":
+            return b"package p\n" + web.replace(b"function", b"func"), b'[["groups",2,4]]'
+        return web, b'[["groups",1,3]]'
+    prefix, keyword, end = {
+        "rust": (b"", b"fn", b""), "kotlin": (b"", b"fun", b""),
+        "php": (b"<?php\n", b"function", b""), "java": (b"class C {\n", b"void", b"}\n"),
+    }[language]
+    body = b"() { " + b"tick(); " * 16 + b"}\n"
+    source = prefix + b"".join(keyword + name + body for name in (b" a", b" b")) + end
+    return source, b'[["clone",2,3]]' if prefix else b'[["clone",1,2]]'
+
+
 def _probe_metrics(probe, checksum, languages=ALL_PINS):
     samples = {
         "go": (b"package p\nfunc F() {}\n", "F", 2),
@@ -38,15 +53,13 @@ def _probe_metrics(probe, checksum, languages=ALL_PINS):
         "bash": (b"F() { :; }\n", "F", 1),
         "css": (b".x {}", "f8682417ecc49e31", 1),
     }
-    web = b"function a() { b() }\nfunction b() {}\nfunction c() { d() }\nfunction d() {}\n"
     pins = {}
     # Keep receipt bytes stable when the next plan retains this build.
     for key in languages:
         if key.startswith("structure-"):
             language = key.removeprefix("structure-")
             protocol = "structure-v1"
-            source = b"package p\n" + web.replace(b"function", b"func") if language == "go" else web
-            expected = b'[["groups",2,4]]' if language == "go" else b'[["groups",1,3]]'
+            source, expected = _structure_sample(language)
         else:
             language = key.removeprefix("batch-")
             protocol = "functions-v1"

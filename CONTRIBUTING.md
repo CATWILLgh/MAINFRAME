@@ -335,6 +335,9 @@ Exercise mixed PHP/HTML, Java overloads, Kotlin `suspend` extensions and
 cannot displace blocking checks and JVM scans preserve earlier priorities.
 Check CSS and Shell growth, matching bodies, separate reference groups,
 old receipts and timeouts in `test_structure` and `test_optional_metrics`.
+Verify growth-only Python clone locations and stale revisions in `test_clone_growth`
+and `test_python_clones`. In `test_optional_metrics`, check matching Rust, PHP,
+Java and Kotlin bodies, separate protocol pins, older binaries and rollback.
 See the [parser comparison and measured costs](.docs/hooks/function-metrics.md).
 
 With the analyzers below on PATH, run

@@ -1,6 +1,6 @@
-"""Conservative connected-component review for plain Python classes."""
+"""Conservative review of Python function bodies and plain class boundaries."""
 import ast
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 
 _METHOD = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -87,9 +87,13 @@ def _substantive(method):
                for stmt in body)
 
 
+def _plain_class(cls):
+    return not (cls.bases or cls.keywords or cls.decorator_list or cls.name.startswith("Test")
+                or cls.name.endswith(("Test", "Tests", "TestCase")))
+
+
 def _split_class(cls):
-    if (cls.bases or cls.keywords or cls.decorator_list or cls.name.startswith("Test")
-            or cls.name.endswith(("Test", "Tests", "TestCase"))):
+    if not _plain_class(cls):
         return False
     methods = [stmt for stmt in cls.body if isinstance(stmt, _METHOD)]
     if len(methods) < _MIN_METHODS:
@@ -114,3 +118,51 @@ def findings(tree: ast.Module):
     for stmt in tree.body:
         if isinstance(stmt, ast.ClassDef) and _split_class(stmt):
             yield stmt.lineno, "Python structure: review class boundaries for disconnected method groups"
+
+
+def _body_key(function):
+    if function.name.startswith("test_") or not _substantive(function) or len(function.body) < 3:
+        return None
+    size = 0
+    for step in function.body:
+        for node in ast.walk(step):
+            size += 1
+            if size > 1_024 or isinstance(node, (*_METHOD, ast.ClassDef, ast.Lambda)):
+                return None
+    if size < 40:
+        return None
+    # Preserve names, literals and statement order. Ignore only source positions.
+    body = tuple(ast.dump(step) for step in function.body)
+    # Docstrings and no-ops cannot turn a repeated one-liner into a clone.
+    actions = {key for step, key in zip(function.body, body)
+               if not isinstance(step, ast.Pass)
+               and not (isinstance(step, ast.Expr) and isinstance(step.value, ast.Constant))}
+    if len(actions) >= 3:
+        return type(function), body
+
+
+def _owner_pair(owner):
+    definitions = [s for s in owner.body if isinstance(s, (*_METHOD, ast.ClassDef))]
+    names = Counter(s.name for s in definitions)
+    seen = {}
+    for stmt in definitions:
+        if names[stmt.name] != 1:
+            continue
+        if isinstance(stmt, ast.ClassDef):
+            if isinstance(owner, ast.Module) and _plain_class(stmt):
+                if pair := _owner_pair(stmt):
+                    return pair
+            continue
+        if isinstance(owner, ast.ClassDef):
+            args = stmt.args.posonlyargs or stmt.args.args
+            if not args or args[0].arg != "self":
+                continue
+        if key := _body_key(stmt):
+            if key in seen:
+                return seen[key], stmt.lineno
+            seen[key] = stmt.lineno
+
+
+def clone_pair(tree: ast.Module) -> tuple[int, int] | None:
+    """Return one pair of exact bodies within a module or one plain class."""
+    return _owner_pair(tree)
