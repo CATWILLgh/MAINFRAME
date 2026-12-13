@@ -105,7 +105,10 @@ Fallow advice, Stop blocking and repair, and the commit checkpoint through the
 The registered wrapper checks the binary digest with `/usr/bin/openssl`.
 Missing or mismatched bytes leave stdin for Python. Rust skips Python only
 for recognized neutral Bash, TODO, Codex skill-reminder and Fallow events
-with matching sources. Ambiguity, source changes and possible stale detector
+with matching sources. For Bash, `tests/dispatch.py` compares literal
+`git status`, `git diff` and `git log` path lists after `--` and plain
+`rg --files` with Python, including fallback on risky flags and operands.
+Ambiguity, source changes and possible stale detector
 bytecode route through the original bridge. Rebuild and repeat the opt-in
 after a policy change to restore matching shortcuts. ZCode Bash with an
 existing session database goes directly to Python to refresh the root TTL.

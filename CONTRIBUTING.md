@@ -280,7 +280,8 @@ p95 and p99 (p99 equals the maximum through 50 calls). Peak child RSS includes
 setup and cannot establish aggregate memory use. Use `--case clean` for the
 negative control. Hook discovery runs `test_node_overlap` for concurrent
 analysis, deadlines and fallback and `test_quality_cleanup` for bounded state
-sweeps and replacement races. Test discovery runs `test_quality_budget`. Compare identical cases
+sweeps and replacement races. Use `test_marker_runs` for line and offset parity
+across language profiles. Test discovery runs `test_quality_budget`. Compare identical cases
 and concurrency across revisions. Omit `--git` for directories outside Git.
 
 ```sh

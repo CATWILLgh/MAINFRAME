@@ -150,6 +150,16 @@ def shell_cases(layout):
         layout.compare("truncated event stays silent", hook, b'{"hook_event_name":', expected="")
         layout.compare("invalid UTF-8 stays silent", hook, b"\xff", expected="")
     for name, command, expected in (
+        ("status with paths", "git status --short -- src README.md", ""),
+        ("diff with paths", "git diff --cached --stat -- src/main.rs", ""),
+        ("recent commits", "git log -n 5 --oneline", ""),
+        ("list files", "rg --files src tests", ""),
+    ):
+        layout.compare(name, BEFORE, layout.bash(command), delegated=False, expected=expected)
+    for name, command, expected in (
+        ("replacement option after files", "rg --files -nr foo .", '"additionalContext"'),
+        ("command after paths", "git diff -- src && git reset --hard", '"permissionDecision": "deny"'),
+        ("quoted path", "git status -- 'README.md'", ""),
         ("stdin is not a guard option", "git reset --hard < -h", '"permissionDecision": "deny"'),
         ("comment preserves direct output", "mainframe-secret get FIXTURE # note", '"permissionDecision": "deny"'),
         ("skipped continuation", "false &&\n git reset --hard", ""),
@@ -165,6 +175,8 @@ def shell_cases(layout):
                        expected="")
         layout.compare("a captured session root retains the bridge", BEFORE,
                        layout.bash("git status --short"), delegated=True, expected="", seed_root=True)
+        layout.compare("file listing still refreshes captured root", BEFORE,
+                       layout.bash("rg --files src"), delegated=True, expected="", seed_root=True)
     else:
         layout.compare("cwd override keeps neutral status cheap", SHELL,
                        layout.bash("git status --short", cwd=str(layout.project / ".docs")),
@@ -203,6 +215,9 @@ def skill_cases(layout):
                        delegated=False, expected="")
     layout.compare("pre-tool plain read is silent", SKILL, layout.bash("cat README.md"),
                    delegated=False, expected="")
+    layout.compare("file listing retains post-tool read handling", SKILL,
+                   layout.bash("rg --files src", event="PostToolUse", tool_response={"exit_code": 0}),
+                   delegated=True, expected="")
     post_read = layout.bash("cat README.md", event="PostToolUse", tool_response={"exit_code": 0})
     layout.compare("post-tool read without attribution", SKILL, post_read,
                    delegated=True, expected="")

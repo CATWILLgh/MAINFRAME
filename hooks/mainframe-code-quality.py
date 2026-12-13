@@ -178,7 +178,18 @@ def _profile(
     heredoc: bool = False,
     exotic: str | None = None,
 ) -> dict[str, object]:
+    # Skip runs that cannot start a token. Include escapes outside literals.
+    starts = set(strings) | {"\\"} | {delimiter[0] for delimiter in line}
+    if block:
+        starts.add(block[0][0])
+    if char:
+        starts.add("'")
+    if backtick:
+        starts.add("`")
+    if heredoc:
+        starts.add("<")
     return {
+        "delimiter": re.compile("[" + re.escape("".join(sorted(starts))) + "]"),
         "line": line,
         "block": block,
         "nests": nests,
@@ -305,7 +316,15 @@ def _generic_code_and_comments(
     no_escape = profile["no_escape"]
     pending_heredoc: tuple[str, str] | None = None
 
+    search = profile["delimiter"].search
     while index < size:
+        if not pending_heredoc:
+            match = search(text, index)
+            if not match:
+                break
+            if match.start() > index:
+                line += text.count("\n", index, match.start())
+                index = match.start()
         char = text[index]
         if text.startswith(line_delimiters, index):
             end = text.find("\n", index)

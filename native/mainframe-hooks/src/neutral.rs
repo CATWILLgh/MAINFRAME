@@ -83,6 +83,10 @@ fn literal_path(word: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._/-".contains(&byte))
 }
 
+fn digits(part: &str) -> bool {
+    !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 fn sed_print_range(word: &str) -> bool {
     let Some(range) = word
         .strip_prefix('\'')
@@ -90,20 +94,67 @@ fn sed_print_range(word: &str) -> bool {
     else {
         return false;
     };
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
     match range.split_once(',') {
         Some((first, last)) => digits(first) && digits(last),
         None => digits(range),
     }
 }
 
+fn ordinary_git(subcommand: &str, args: &[&str]) -> bool {
+    let mut args = args.iter().copied();
+    while let Some(flag) = args.next() {
+        if flag == "--" {
+            return args.next().is_some_and(literal_path) && args.all(literal_path);
+        }
+        let recognized = match subcommand {
+            "status" => matches!(
+                flag,
+                "-s" | "-b"
+                    | "-sb"
+                    | "-bs"
+                    | "-uno"
+                    | "--short"
+                    | "--branch"
+                    | "--porcelain"
+                    | "--porcelain=v1"
+                    | "--porcelain=v2"
+                    | "--untracked-files=no"
+            ),
+            "diff" => matches!(
+                flag,
+                "--stat"
+                    | "--shortstat"
+                    | "--numstat"
+                    | "--name-only"
+                    | "--name-status"
+                    | "--check"
+                    | "--cached"
+                    | "--staged"
+            ),
+            "log" => match flag {
+                "--oneline" | "--decorate" | "--stat" => true,
+                "-n" => args.next().is_some_and(digits),
+                _ => flag.strip_prefix('-').is_some_and(digits),
+            },
+            _ => return false,
+        };
+        if !recognized {
+            return false;
+        }
+    }
+    true
+}
+
 fn ordinary_shell(command: &str) -> bool {
     // Exclude separate shell segments, expansion, wrappers and quoting other
     // than sed's numeric print range. The suffixes can match Python's rm and
     // commit hints even when they appear in operands.
+    if command.len() > 4096 {
+        return false;
+    }
     let command = command.trim_end_matches('\n');
     let command = command.trim_matches([' ', '\t']);
-    if command.is_empty() || command.len() > 4096 || command.contains('\n') {
+    if command.is_empty() || command.contains('\n') {
         return false;
     }
     let words: Vec<_> = command
@@ -117,34 +168,10 @@ fn ordinary_shell(command: &str) -> bool {
         return false;
     }
     match words.as_slice() {
-        ["git", "status", flags @ ..] => flags.iter().all(|flag| {
-            matches!(
-                *flag,
-                "-s" | "-b"
-                    | "-sb"
-                    | "-bs"
-                    | "-uno"
-                    | "--short"
-                    | "--branch"
-                    | "--porcelain"
-                    | "--porcelain=v1"
-                    | "--porcelain=v2"
-                    | "--untracked-files=no"
-            )
-        }),
-        ["git", "diff", flags @ ..] => flags.iter().all(|flag| {
-            matches!(
-                *flag,
-                "--stat"
-                    | "--shortstat"
-                    | "--numstat"
-                    | "--name-only"
-                    | "--name-status"
-                    | "--check"
-                    | "--cached"
-                    | "--staged"
-            )
-        }),
+        ["git", subcommand @ ("status" | "diff" | "log"), args @ ..] => {
+            ordinary_git(subcommand, args)
+        }
+        ["rg", "--files", paths @ ..] => paths.iter().copied().all(literal_path),
         ["pwd"] => true,
         ["ls", args @ ..] => args.iter().all(|arg| {
             literal_path(arg) || matches!(*arg, "-a" | "-l" | "-la" | "-al" | "-A" | "-lh")
@@ -153,9 +180,7 @@ fn ordinary_shell(command: &str) -> bool {
             literal_path(first) && rest.iter().all(|word| literal_path(word))
         }
         ["head" | "tail", "-n", count, first, rest @ ..] => {
-            count.bytes().all(|byte| byte.is_ascii_digit())
-                && literal_path(first)
-                && rest.iter().all(|word| literal_path(word))
+            digits(count) && literal_path(first) && rest.iter().all(|word| literal_path(word))
         }
         ["head" | "tail", first, rest @ ..] => {
             literal_path(first) && rest.iter().all(|word| literal_path(word))
@@ -253,7 +278,15 @@ mod tests {
     fn ordinary_commands_skip_pre_shell_and_reminders() {
         for command in [
             "git status --short",
+            "git status -sb -- src/file.rs README.md",
             "git diff --stat",
+            "git diff -- src/file.rs",
+            "git diff --cached --stat -- a/b c",
+            "git log",
+            "git log -n 10 --oneline",
+            "git log --oneline -5 -- README.md",
+            "rg --files",
+            "rg --files src tests",
             "cat README.md",
             "sed -n '1,120p' src/main.rs",
             "head -n 40 src/file.py",
@@ -281,6 +314,21 @@ mod tests {
     fn ambiguous_commands_and_recognized_operations_use_python() {
         for command in [
             "git commit -n",
+            "git push -- src",
+            "git status -- ./rm",
+            "git diff -- git commit",
+            "git status -- 'README.md'",
+            "git diff -- --output=changes",
+            "git diff --",
+            "git diff -- src; git reset --hard",
+            "git log -n",
+            "git log -n $N",
+            "git log -2 | head",
+            "git log --format=%s",
+            "rg --files -nr replacement",
+            "rg --files -r",
+            "rg --files *.rs",
+            "rg --files src && mainframe-secret get KEY",
             "git reset --hard",
             "pwd; git reset --hard",
             "pwd\ngit reset --hard",
@@ -307,6 +355,10 @@ mod tests {
                 "{command}"
             );
         }
+        assert!(!ordinary_shell(&format!(
+            "{}git diff -- commit.txt",
+            " ".repeat(100_000)
+        )));
     }
 
     #[test]
