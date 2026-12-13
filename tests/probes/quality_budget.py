@@ -19,6 +19,9 @@ CASES = {
     "combined": (b"TLS verification disabled", b"Node DB resource:", b"Node concurrency:"),
     "security": (b"TLS verification disabled",),
     "complexity": (b"complexity:",),
+    "update": (b"no-async-promise-executor",),
+    "update-complexity": (b"complexity:",),
+    "update-threshold": (b"complexity:",),
     "batch": (b"no-async-promise-executor",) + ((b"work7", b"100 -> 101") if BINARY else ()),
 }
 
@@ -49,6 +52,29 @@ def edit(product, root, index, case):
         return batch_edit(root, index)
     name = f"{root.name}-service{index}.ts"
     path = root / name
+    data = dict(session_id="shared", tool_use_id=name, cwd=str(root))
+    if case.startswith("update"):
+        old = f"  return {index};"
+        new = f"  return new Promise(async resolve => resolve({index}));"
+        before = f"export function work{index}() {{\n{old}\n}}\n"
+        if case == "update-complexity":
+            new = "  " + "".join(f"if (v === {i}) return {i}; " for i in range(35)) + "return -1;"
+            before = (f"export function inherited{index}(v) {{\n{new.replace('===', '>')}\n}}\n"
+                      f"export function work{index}(v) {{\n{old}\n}}\n")
+        if case == "update-threshold":
+            before = (f"export function work{index}(v) {{\n"
+                      + "".join(f"  if (v === {i}) return {i};\n" for i in range(15))
+                      + old + "\n}\n")
+            new = f"  return v === 15 ? 15 : {index};"
+        path.write_text(before)
+        if product == "codex":
+            change = f"*** Begin Patch\n*** Update File: {name}\n@@\n-{old}\n+{new}\n*** End Patch\n"
+            data.update(agent_id=name, tool_name="apply_patch", tool_input={"command": change})
+            response = {"ok": True}
+        else:
+            data.update(tool_name="Edit", tool_input=dict(file_path=str(path), old_string=old, new_string=new))
+            response = dict(filePath=str(path), originalFile=before, oldString=old, newString=new, replaceAll=False)
+        return {path: before.replace(old, new)}, data, response
     if case == "complexity":
         source = (f"export function work{index}(value) {{\n"
                   + "".join(f"  if (value === {i}) return {i};\n" for i in range(35))
@@ -57,7 +83,6 @@ def edit(product, root, index, case):
         source = TLS
     else:
         source = JS + TLS + f"await Promise.all(urls{index}.map(url => fetch(url)));\n"
-    data = dict(session_id="shared", tool_use_id=name, cwd=str(root))
     if product == "codex":
         lines = "".join("+" + line for line in source.splitlines(True))
         change = f"*** Begin Patch\n*** Add File: {name}\n{lines}*** End Patch\n"
@@ -79,17 +104,22 @@ def measure(product, commands, home, workers, git, case):
     root.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(HOME=str(home), PYTHONPATH="", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    tracked = case.startswith("update")
+    if tracked:
+        events = [edit(product, root, i, case) for i in range(workers)]
     if git:
         for args in (["init", "-q", "--template="],
+                     ["add", "."],
                      ["-c", "user.name=probe", "-c", "user.email=probe@example.invalid",
                       "commit", "-q", "--allow-empty", "-m", "fixture"]):
             subprocess.run(["git", *args], cwd=root, env=env, check=True, timeout=5)
 
-    events = [edit(product, root, i, case) for i in range(workers)]
+    if not tracked:
+        events = [edit(product, root, i, case) for i in range(workers)]
     labels = CASES[case]
     barrier = threading.Barrier(workers, timeout=20)
 
-    def invoke(event):
+    def invoke(index, event):
         changes, data, response = event
         payload = dict(data, hook_event_name=phase)
         if phase == "PostToolUse":
@@ -106,6 +136,13 @@ def measure(product, commands, home, workers, git, case):
         out = result.stdout
         problems = []
         if step == 1:
+            if case in ("update-complexity", "update-threshold"):
+                name = next(iter(changes)).name
+                line = 4 if case == "update-complexity" else 1
+                if b"inherited" in out or f"complexity: {name}:{line} `work{index}`".encode() not in out:
+                    problems.append("wrong complexity attribution")
+            if case == "update" and b"Fallow" in out:
+                problems.append("unexpected Fallow advice")
             for label in labels:
                 count = out.count(label)
                 if count != 1:
@@ -124,7 +161,7 @@ def measure(product, commands, home, workers, git, case):
         for step, phase in enumerate(("PreToolUse", "PostToolUse", "PostToolUse", "Stop")):
             command = commands(phase)
             start_cpu = child_cpu()
-            rows = list(pool.map(invoke, events))
+            rows = list(pool.map(invoke, range(workers), events))
             cpu = (child_cpu() - start_cpu) * 1000 / workers
             durations = sorted(dt for dt, _ in rows)
             passed = sum(not problems for _, problems in rows)
@@ -146,6 +183,8 @@ def main():
     parser.add_argument("--git", action="store_true", help="use a disposable repository with a commit")
     parser.add_argument("--case", choices=CASES, default="combined")
     args = parser.parse_args()
+    if args.case.startswith("update") and not args.git:
+        parser.error("update cases require --git for tracked preimages")
     fixture = NativeDispatchTests()
     fixture.setUp()
     try:
@@ -154,6 +193,10 @@ def main():
              patch.object(runtime, "_managed_python", side_effect=missing):
             fixture.assertTrue(runtime.ensure(fixture.home, ("semgrep", "oxlint", "fallow"))["ready"])
         print("case", args.case, "git", args.git, "native metrics", bool(BINARY))
+        if args.case.startswith("update"):
+            launcher = runtime.runtime_bin(fixture.home) / "fallow"
+            print("Fallow screen capable", b"MAINFRAME_FALLOW_SCREEN" in launcher.read_bytes()
+                  and not (os.getenv("FALLOW_VERIFY_LOG") or os.getenv("FALLOW_SKIP_BINARY_VERIFY")))
         print("product workers phase passed median_ms max_ms child_cpu_ms_per_call p95_ms passed_under_5s")
         failures = 0
         # ZCode Write and Edit identify a single file per event.

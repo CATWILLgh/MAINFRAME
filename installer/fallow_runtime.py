@@ -56,6 +56,13 @@ def fast_commands(entry: Path, version: str | None, platform: tuple[str, str]) -
     binary={shlex.quote(str(binary))}
     if [ -z "${{FALLOW_SKIP_BINARY_VERIFY-}}${{FALLOW_VERIFY_LOG-}}" ] && [ -x "$binary" ] &&
        pinned; then
+      if [ "${{MAINFRAME_FALLOW_SCREEN-}}" = 1 ] && [ "$#" = 12 ] &&
+         [ "$1 $2 $3 $4 $5 $6" = 'audit --base HEAD --gate new-only --root' ] &&
+         [ "$8 $9 ${{10}} ${{11}} ${{12}}" = '--diff-stdin --format json --quiet --no-cache' ]; then
+        unset MAINFRAME_FALLOW_SCREEN
+        shift 5
+        set -- audit --base HEAD --gate all "$@"
+      fi
       exec "$binary" "$@"
     fi
     ;;

@@ -210,3 +210,47 @@ also lacked TLS advice. The final 20-worker run passed with maxima of
 1417 and 1583 ms. No consistent single-file latency gain or guaranteed
 upper bound follows from these samples. Keep separate timing and coverage
 checks for the single-file and multiple-file cases.
+
+## Tracked edits against `30c56ef`
+
+In [Fallow 2.92.1](https://github.com/fallow-rs/fallow/blob/v2.92.1/crates/cli/src/audit.rs#L1053-L1146)
+both gates use the same head analysis. The
+[JSON writer](https://github.com/fallow-rs/fallow/blob/v2.92.1/crates/cli/src/audit_output.rs#L351-L428)
+adds attribution for `new-only`. On one tracked line replacement, a complete
+negative screen avoided the temporary base worktree and reduced traced Git
+built-ins from 22 to 14. With a candidate the two passes used 36. Never
+reuse another edit's Git state. Preserve explicit
+[optional-lock settings](https://git-scm.com/docs/git#Documentation/git.txt-GITOPTIONALLOCKS).
+
+Paired macOS ARM64 runs used release binaries and disposable Desktop homes.
+Each worker replaced one line in its own committed TS file. Both adapters
+ran 1, 2, 10, 20 and 50 workers with replay and Stop. Times below are
+milliseconds per PostToolUse callback at 50 workers. Child CPU is a mean.
+
+| Fixture | Adapter | Median before → after | Max before → after | CPU before → after | Complete before → after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Update | Codex | 2590 → 1765 | 3843 → 2541 | 643 → 415 | 50 → 50 |
+| Update | ZCode | 3062 → 1948 | 4289 → 2717 | 708 → 460 | 50 → 50 |
+| Large complexity edit | Codex | 2217 → 2360 | 3178 → 3483 | 539 → 561 | 49 → 49 |
+| Large complexity edit | ZCode | 2539 → 2145 | 3235 → 3185 | 548 → 545 | 50 → 50 |
+
+Load varied. An earlier update comparison showed smaller median gains
+(1825 → 1686 and 1986 → 1893). Before the 1 KiB cap, screening a single
+line containing 35 branches cost about 20% more CPU. Whole-file edits
+and larger diffs now retain one audit. A short edit with a candidate,
+including inherited complexity, still costs another launch within the same
+seven seconds. In the threshold case both adapters reported all 50 expected
+functions, with maxima of 4814 and 5404 ms. Only 31 ZCode calls finished
+under five seconds. The scanner deadline does not bound PostToolUse.
+Concurrent full audits can still race. A separate trace of 350 audits
+showed one failed Git worktree add while reading another registration's
+`commondir`. The two missing Codex reports above were unavailable. Their
+exact cause is unknown. A traced repeat passed 50/50 per adapter with
+maxima of 6533 and 6518 ms. Private temporary directories left stale Git
+registrations in stress tests.
+
+Despite [upstream 3.x gains](https://github.com/fallow-rs/fallow/releases/tag/v3.55.0#performance),
+five rotating warm samples of the bare CLI on a 500-file fixture gave
+median `new-only` times of 162 ms on 2.92.1 and 174 ms on 3.57.0. Median
+child CPU rose from 345 to 622 ms. Recheck on representative projects
+before changing the dependency.

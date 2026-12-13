@@ -37,6 +37,7 @@ JS_EXTENSIONS = frozenset(
     {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"}
 )
 MAX_DIFF_BYTES = 2_000_000
+MAX_SCREEN_BYTES = 1024  # One line can contain a whole function.
 MAX_PATHS = 64
 MAX_MESSAGE_ROWS = 6
 MAX_ROW_CHARS = 240
@@ -116,8 +117,21 @@ def _introduced(rows: object) -> list[dict[str, object]]:
     ]
 
 
-def _supported_report(report: object) -> bool:
+def _gate(report: object):
+    attribution = report.get("attribution") if isinstance(report, dict) else None
+    return attribution.get("gate") if isinstance(attribution, dict) else None
+
+
+def _supported_report(report: object, *, required_gate: str | None = None) -> bool:
     if not isinstance(report, dict) or report.get("kind") != "audit" or report.get("error") is True:
+        return False
+    if required_gate:
+        count = report.get("changed_files_count")
+        if (_gate(report) != required_gate or "error" in report or report.get("command") != "audit"
+                or report.get("version") != "2.92.1" or report.get("schema_version") != 7
+                or report.get("base_ref") != "HEAD" or type(count) is not int or count < 1):
+            return False
+    elif _gate(report) == "all":
         return False
     collections = {
         "dead_code": (
@@ -129,18 +143,22 @@ def _supported_report(report: object) -> bool:
     }
     for key, names in collections.items():
         section = report.get(key)
-        if section is None:
+        if section is None and not required_gate:
             continue
         if not isinstance(section, dict):
             return False
         for name in names:
             rows = section.get(name)
-            if rows is None:
+            if rows is None and not required_gate:
                 continue
-            if not isinstance(rows, list) or any(
-                not isinstance(row, dict) or not isinstance(row.get("introduced"), bool)
-                for row in rows
-            ):
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                return False
+            if required_gate == "all":
+                # Both gates run identical head checks in 2.92.1. A partial
+                # edit cannot own an unused file. Any other row needs attribution.
+                if rows and name != "unused_files":
+                    return False
+            elif any(not isinstance(row.get("introduced"), bool) for row in rows):
                 return False
     return True
 
@@ -309,6 +327,23 @@ def _outside_git(created: Path, environment: dict[str, str]) -> bool:
     return True
 
 
+def _screen_update(root: Path, path: Path, diff: str) -> bool:
+    relative = path.relative_to(root).as_posix()
+    # Larger patches are more likely to pay for both passes. Limit the
+    # shortcut to a single line replacement in an adapter-generated hunk.
+    if (not diff.startswith(f"--- a/{relative}\n+++ b/{relative}\n@@ ")
+            or diff.count("\n-") != 1 or diff.count("\n+") != 2 or "\ndiff --git " in diff):
+        return False
+    # An opted-in Impact store records every audit, including the screen.
+    try:
+        (root / ".fallow/impact.json").lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def _audit_environment(env: dict[str, str], stack: ExitStack, remaining: float) -> dict[str, str]:
     """Resolve Apple's Git dispatcher once for the many child calls in one audit."""
     if (sys.platform != "darwin" or remaining <= 0
@@ -357,12 +392,15 @@ def analyze(
             return _unavailable()
         if not diff_text:
             return FallowResult()
-        if len(diff_text.encode("utf-8", errors="replace")) > MAX_DIFF_BYTES:
+        diff_bytes = len(diff_text.encode("utf-8", errors="replace"))
+        if diff_bytes > MAX_DIFF_BYTES:
             return _unavailable()
         binary = shutil.which(executable or "fallow")
         if not binary:
             return _unavailable()
         environment = os.environ.copy()
+        environment.pop("MAINFRAME_FALLOW_SCREEN", None)
+        environment.setdefault("GIT_OPTIONAL_LOCKS", "0")
         environment["FALLOW_TELEMETRY"] = "off"
         environment["FALLOW_TELEMETRY_DISABLED"] = "1"
         environment["FALLOW_UPDATE_CHECK"] = "off"
@@ -396,10 +434,22 @@ def analyze(
         if not direct:
             with ExitStack() as stack:
                 env = _audit_environment(environment, stack, timeout - (time.monotonic() - started))
-                process = run("audit", "--base", "HEAD", "--gate", "new-only", env=env)
-            report = json.loads(process.stdout)
+                audit = ("audit", "--base", "HEAD", "--gate", "new-only")
+                screen = (diff_bytes <= MAX_SCREEN_BYTES and executable is None
+                          and not wholly_owned and len(affected) == 1
+                          and _screen_update(root, next(iter(relevant)), diff_text))
+                # Only the verified launcher understands the hint. Other tools
+                # execute new-only immediately, without a second invocation.
+                process = run(*audit, env={**env, "MAINFRAME_FALLOW_SCREEN": "1"} if screen else env)
+                report = json.loads(process.stdout)
+                screened = screen and process.returncode in (0, 1) and _gate(report) == "all"
+                if screened:
+                    if _supported_report(report, required_gate="all"):
+                        return FallowResult()
+                    process = run(*audit, env=env)
+                    report = json.loads(process.stdout)
             if process.returncode in (0, 1):
-                if not _supported_report(report):
+                if not _supported_report(report, required_gate="new-only" if screened else None):
                     return _unavailable()
                 return FallowResult(advisory=build_advisory(
                     report, root, relevant, wholly_owned_paths=wholly_owned,

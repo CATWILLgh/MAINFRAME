@@ -853,6 +853,14 @@ verified file creation with a `/dev/null` before path. If Fallow cannot resolve
 same timeout. Go straight to this complexity check for one verified creation
 clearly outside Git. Keep audit first for uncertain discovery or Git overrides.
 With a Git baseline, audit preserves import graphs and clone comparisons.
+For one line replaced in a diff of at most 1 KiB, without whole-file ownership
+or a Fallow Impact store, the verified 2.92.1 launcher can check the current tree first
+with `--gate all`. Only a complete report with no candidate in any relevant
+category can end the check early. Ignore unused files on partial edits.
+Never emit findings from this pass. Candidates need a full `new-only` audit
+within the remaining time. Keep both passes under one deadline and treat
+failed attribution as unavailable. Other launchers keep the original audit.
+Default `GIT_OPTIONAL_LOCKS` to `0` for analyzer children.
 On macOS, resolve system Git once per audit with `xcrun --find git`. Only
 Fallow and its children see the temporary Git link. Preserve custom Git paths.
 

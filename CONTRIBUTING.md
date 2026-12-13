@@ -283,8 +283,19 @@ and concurrency across revisions. Omit `--git` for directories outside Git.
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --workers 1 2 50 --git
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case security --workers 1 2 50 --git
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case complexity
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case update --git --workers 1 2 10 20 50
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case update-complexity --git --workers 1 2 10
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case update-threshold --git --workers 1 2 10
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case batch --git --workers 1 2 10
 ```
+
+Update cases commit the original files before Codex Update or ZCode
+Edit. Expect only Oxlint for `update`. Check the exact file, line and function
+for a large single-line edit beside inherited complexity (`update-complexity`)
+and a short edit crossing the cognitive threshold (`update-threshold`).
+Check the reported launcher
+capability before comparing runtimes. Hook discovery includes
+`test_fallow_screen` for fallback, malformed output and timeout behavior.
 
 The batch fixture updates eight TypeScript files in one Codex patch.
 Expect one Oxlint warning and, with `MAINFRAME_TEST_NATIVE_BINARY`, one

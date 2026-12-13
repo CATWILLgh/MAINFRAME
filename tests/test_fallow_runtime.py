@@ -49,6 +49,25 @@ class FallowRuntimeTests(unittest.TestCase):
         expected = f"native {command} two words\ndiff" if native else f"npm 2.92.1 {command}\n"
         self.assertEqual(result.stdout, expected)
 
+    def test_screen_hint_only_changes_a_pinned_hook_audit(self):
+        self.binary.write_text('#!/bin/sh\necho "$@"\ncat\n')
+        with patch.dict("installer.fallow_runtime.RELEASE", {"darwin-arm64": digest(self.binary.read_bytes())}):
+            self.prepare()
+        args = ["audit", "--base", "HEAD", "--gate", "new-only", "--root", "/project path",
+                "--diff-stdin", "--format", "json", "--quiet", "--no-cache"]
+
+        def launch(command):
+            return subprocess.run([self.shim, *command], input="diff", capture_output=True,
+                                  text=True, timeout=3, check=True).stdout
+
+        os.environ.pop("MAINFRAME_FALLOW_SCREEN", None)
+        self.assertEqual(launch(args), " ".join(args) + "\ndiff")
+        with patch.dict(os.environ, MAINFRAME_FALLOW_SCREEN="1"):
+            self.assertEqual(launch(args), " ".join(args).replace("new-only", "all") + "\ndiff")
+            self.assertEqual(launch(args[:5]), " ".join(args[:5]) + "\ndiff")
+            self.runner.write_text("changed")
+            self.assertEqual(launch(args), "npm 2.92.1 audit\n")
+
     def test_one_digest_process_checks_all_three_files_and_fails_closed(self):
         self.prepare()
         calls = self.home / "calls"
