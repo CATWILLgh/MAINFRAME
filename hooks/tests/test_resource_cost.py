@@ -151,7 +151,7 @@ class ResourceCostTests(unittest.TestCase):
             self.assertIs(options["stderr"], q.subprocess.PIPE)
             options["stdout"].write(b" " * q.MAX_FILE_BYTES + b'{"results":[]}')
             return q.subprocess.CompletedProcess(command, 0)
-        with patch.object(q.subprocess, "run", side_effect=oversized), \
+        with patch.object(q, "_run_semgrep", side_effect=oversized), \
              patch.object(q, "_parse_semgrep_findings") as parse:
             with self.assertRaisesRegex(ValueError, "output exceeds"):
                 q._database_findings(RUST, '.rs')

@@ -268,7 +268,10 @@ PYTHONPATH=tests:hooks/tests:. python3 -B -m unittest \
 Local and CI discovery cover resource discards, per-item and repeated reads,
 waits before and after release, import collisions, bounded parallel scans,
 CPU and buffering costs, disconnected member groups, cancellation, dispatch
-order, Node security under contention and unavailable checks. Verify registered
+order, Node security under contention and unavailable checks.
+`test_scanner_timeout` checks both Semgrep modes with an analyzer holding
+an inherited pipe. Timeouts must stop the private group even if the
+launcher has exited. Verify registered
 commands in fresh profiles using the managed Semgrep.
 Expect one combined advisory, silent replay and no block on completion.
 Check rejected edits before Git or detector startup, exact unified diffs,

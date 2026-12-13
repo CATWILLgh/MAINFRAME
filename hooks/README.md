@@ -633,7 +633,11 @@ security and advisory candidates, combine at the earlier security check. Stop
 waiting for a slot with 0.8 seconds left for native security review alone.
 Standalone JS/TS security candidates share these slots and the same reserve.
 If the native scan fails, try the standard security parser once within the
-remaining budget. Never retry a failed combined scan as two separate native scans.
+remaining budget. Run each Semgrep CLI in a private process group. On
+timeout signal the group before releasing its slot so a
+[separate core](https://github.com/semgrep/semgrep/blob/v1.164.0/cli/src/semgrep/core_runner.py#L431-L486)
+in that group cannot keep scanning. Discard timed-out output.
+Never retry a failed combined scan as two separate native scans.
 Unrecognized clients, dynamic SQL, wrappers and indirect handoffs need review.
 
 Reuse the Go slot names across upgrades. Only scanner launchers occupy

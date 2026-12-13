@@ -246,7 +246,7 @@ func work(db *s.DB, pool *p.Pool, f *Fake) (any, error) {
 
     def test_native_scan_is_clipped_to_remaining_edit_budget(self):
         source = IMPORTS + 'func work(db *s.DB) { _, _ = db.Begin() }'
-        with patch.object(q.subprocess, "run", side_effect=scanner_output('{"results":[]}')) as run:
+        with patch.object(q, "_run_semgrep", side_effect=scanner_output('{"results":[]}')) as run:
             q._go_db_findings(source)
             self.assertEqual(run.call_args.kwargs["timeout"], 2)
             token = q._SCAN_DEADLINE.set(q.time.monotonic() + 0.4)

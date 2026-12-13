@@ -1532,14 +1532,14 @@ def _line_excerpt(lines: list[str], row: int, end_row: int) -> str:
     return "\n".join(line.strip() for line in lines[start:end])[:1000]
 
 
-def _run_scanner(command, **options):
+def _run_scanner(command, *, runner=None, **options):
     deadline = _SCAN_DEADLINE.get()
     if deadline is not None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise _ScanBudgetExpired("code-quality scan budget exhausted")
         options["timeout"] = min(options["timeout"], remaining)
-    return subprocess.run(command, **options)
+    return (runner or subprocess.run)(command, **options)
 
 
 def _syntax_finding(language: str, line: int, message: str, text: str | list[str]) -> Occurrence:
@@ -2661,6 +2661,23 @@ def _semgrep_findings(
     return _parse_semgrep_findings(data, text, labels, channel)
 
 
+def _run_semgrep(command, *, timeout, **options):
+    # Both CLI modes may start a separate core. Keep the leader unreaped
+    # until its private group has been signalled, before returning the slot.
+    import signal
+
+    with subprocess.Popen(command, start_new_session=True, **options) as child:
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+
+
 def _semgrep_report(executable, inputs, extension, config, *, native):
     # The pinned native CLI avoids Python startup for database candidates.
     native_cli = ["--experimental"] if native else []
@@ -2718,7 +2735,7 @@ def _semgrep_report(executable, inputs, extension, config, *, native):
             timeout=2 if native else 12,
             cwd=root,
             env=environment,
-            check=False,
+            runner=_run_semgrep,
         )
         if completed.returncode != 0:
             raise RuntimeError("Semgrep scan failed")
