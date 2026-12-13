@@ -164,3 +164,72 @@ class DatabaseAdviceTests(unittest.TestCase):
                 slot.assert_called_once_with(work, reserve=0.8)
                 run.assert_called_once()
                 self.assertIn("--experimental", run.call_args.args[0])
+
+    def test_scoped_node_pressure_releases_after_failure_and_preserves_budget(self):
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
+            root = Path(temp).resolve()
+            work = root / "work"
+            work.mkdir()
+            path = work / "one.ts"
+            args = ("scope", work, "node")
+            q.capture_before(*args, [path], state_root=root)
+            path.write_text("debugger;\n")
+            deadline = time.monotonic() + 5
+            for _ in range(10):
+                stack.enter_context(q._node_edit_slot(root, [path], deadline))
+            self.assertEqual(len(list(root.glob("*.json.lock"))), 10)
+            # Saturation must still scan with the original deadline.
+            clock = [100.0]
+            def advance(delay):
+                clock[0] += delay
+
+            with patch.object(q.time, "monotonic", side_effect=lambda: clock[0]), \
+                 patch.object(q.time, "sleep", side_effect=advance), \
+                 patch.object(q, "_node_findings", return_value=[]), \
+                 patch.object(q, "_read_edit_scans", wraps=q._read_edit_scans) as scans:
+                note = q.record_after(*args, state_root=root)
+                self.assertIn("debugger", note.advisory or "")
+                self.assertEqual(scans.call_args.args[2], 105.0)
+                self.assertAlmostEqual(clock[0], 102.0)
+                for paths in ([work / "x.py"], [path, work / "y.ts"]):
+                    with q._node_edit_slot(root, paths, clock[0] + 5):
+                        self.assertAlmostEqual(clock[0], 102.0)
+            stack.close()
+            with self.assertRaisesRegex(RuntimeError, "scanner"):
+                with q._node_edit_slot(root, [path], deadline):
+                    raise RuntimeError("scanner")
+            self.assertFalse(list(root.glob("*.lock")))
+
+    def test_node_admission_error_allows_work_but_does_not_retry_scanner_errors(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            path = root / "one.ts"
+            deadline = time.monotonic() + 5
+            with patch.object(q, "_try_claim", side_effect=PermissionError("slot")):
+                with q._node_edit_slot(root, [path], deadline):
+                    pass
+            with self.assertRaisesRegex(OSError, "scanner"):
+                with q._node_edit_slot(root, [path], deadline):
+                    raise OSError("scanner")
+            self.assertFalse(list(root.glob("*.lock")))
+
+    def test_foreign_content_in_a_slot_cannot_discard_blocking_results(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(q, "_node_findings", return_value=[]):
+            root = Path(temp).resolve()
+            work = root / "work"
+            work.mkdir()
+            path = work / "one.ts"
+            args = ("scope", work, "node")
+            q.capture_before(*args, [path], state_root=root)
+            path.write_text("debugger;\n")
+            index = (q.os.getpid() + 1) % 10
+            name = q.hashlib.sha256(f"node-edit:{index}".encode()).hexdigest()[:32]
+            slot = root / f"{name}.json.lock"
+            slot.mkdir()
+            marker = slot / "foreign"
+            marker.touch()
+            note = q.record_after(*args, state_root=root)
+            self.assertIn("debugger", note.advisory or "")
+            self.assertTrue(marker.exists())
+            self.assertIn("debugger", q.check_completion("scope", work, state_root=root).block_reason or "")

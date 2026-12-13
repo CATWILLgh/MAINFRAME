@@ -1,5 +1,6 @@
 """Measure registered desktop callbacks with preinstalled tools in isolated homes."""
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -78,9 +79,17 @@ def measure(product, commands, home, workers, git, case):
         if phase == "PreToolUse":
             path.write_text(source)
         out = result.stdout
-        valid = (all(out.count(label) == 1 for label in labels) and b"unavailable" not in out
-                 if step == 1 else not out)
-        return elapsed, valid
+        problems = []
+        if step == 1:
+            for label in labels:
+                count = out.count(label)
+                if count != 1:
+                    problems.append(("missing " if not count else "duplicate ") + label.decode())
+            if b"unavailable" in out:
+                problems.append("unavailable")
+        elif out:
+            problems.append("unexpected output")
+        return elapsed, problems
 
     failures = 0
     with ThreadPoolExecutor(workers) as pool:
@@ -89,10 +98,16 @@ def measure(product, commands, home, workers, git, case):
             start_cpu = child_cpu()
             rows = list(pool.map(invoke, events))
             cpu = (child_cpu() - start_cpu) * 1000 / workers
-            durations = [dt for dt, _ in rows]
-            passed = sum(ok for _, ok in rows)
+            durations = sorted(dt for dt, _ in rows)
+            passed = sum(not problems for _, problems in rows)
+            # Nearest rank. Reserve the tail estimate for bursts of at least 20.
+            p95 = round(durations[workers - workers // 20 - 1]) if workers >= 20 else "-"
+            within = sum(not problems and dt < 5000 for dt, problems in rows)
             print(product, workers, "replay" if step == 2 else phase, passed,
-                  round(median(durations)), round(max(durations)), round(cpu), flush=True)
+                  round(median(durations)), round(max(durations)), round(cpu), p95, within, flush=True)
+            if passed != workers:
+                counts = Counter(issue for _, problems in rows for issue in problems)
+                print("issues", json.dumps(counts, sort_keys=True), flush=True)
             failures += workers - passed
     return failures
 
@@ -111,7 +126,7 @@ def main():
              patch.object(runtime, "_managed_python", side_effect=missing):
             fixture.assertTrue(runtime.ensure(fixture.home, ("semgrep", "oxlint", "fallow"))["ready"])
         print("case", args.case, "git", args.git, "native metrics", bool(BINARY))
-        print("product workers phase passed median_ms max_ms child_cpu_ms_per_call")
+        print("product workers phase passed median_ms max_ms child_cpu_ms_per_call p95_ms passed_under_5s")
         failures = 0
         for product in ("codex", "zcode"):
             adapter = fixture.adapter(product)

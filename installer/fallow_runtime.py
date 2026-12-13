@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import shlex
 
+from .analyzer_launch import pin_check
+
 # fallow@2.92.1 bin/fallow, scripts/run-binary.js and the CLI asset digests
 # from https://github.com/fallow-rs/fallow/releases/tag/v2.92.1
 ENTRY = "871e25151b2f6e78d0e7964e4f5af7efaf4a3ee9045406e73a6188605c564942"
@@ -47,17 +49,13 @@ def fast_commands(entry: Path, version: str | None, platform: tuple[str, str]) -
             return ""
     except (OSError, RuntimeError):
         return ""
+    pins = ((entry, ENTRY), (runner, RUNNER), (binary, sha))
     return f"""case "$1" in
   audit|health)
-    pinned() {{
-      [ -f "$1" ] && [ ! -L "$1" ] &&
-        sum=$(/usr/bin/openssl dgst -sha256 -r 2>/dev/null < "$1") && [ "${{sum%% *}}" = "$2" ]
-    }}
+    {pin_check(pins)}
     binary={shlex.quote(str(binary))}
     if [ -z "${{FALLOW_SKIP_BINARY_VERIFY-}}${{FALLOW_VERIFY_LOG-}}" ] && [ -x "$binary" ] &&
-       pinned {shlex.quote(str(entry))} {ENTRY} &&
-       pinned {shlex.quote(str(runner))} {RUNNER} &&
-       pinned "$binary" {sha}; then
+       pinned; then
       exec "$binary" "$@"
     fi
     ;;

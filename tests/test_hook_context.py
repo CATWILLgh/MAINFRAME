@@ -2,6 +2,8 @@
 import importlib.util
 import io
 import json
+import os
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
@@ -23,6 +25,53 @@ def detector(name):
 
 
 class HookContextTests(unittest.TestCase):
+    @patch.dict(os.environ)
+    def test_git_root_reused_only_for_one_event_and_unchanged_repository(self):
+        os.environ.pop("GIT_DIR", None)
+        os.environ.pop("GIT_WORK_TREE", None)
+        for bridge in (codex_hook, zcode_hook):
+            with self.subTest(bridge=bridge.__name__), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                marker = root / ".git"
+                marker.mkdir()
+                state = root / "state"
+                data = dict(hook_event_name="PostToolUse", tool_name="apply_patch" if bridge is codex_hook else "Edit",
+                            session_id="shared", tool_use_id="op", cwd=str(root))
+                success = subprocess.CompletedProcess([], 0, str(root) + "\n")
+                observed = []
+
+                def child(name, state, event, **options):
+                    result = (bridge._workspace(event) if bridge is codex_hook
+                              else bridge._project_root(event["cwd"]))
+                    observed.append(result)
+                    if marker.is_dir():
+                        (marker / f"worktree-{len(observed)}").touch()
+
+                with patch.object(bridge, "_dispatch_data", side_effect=child), \
+                     patch.object(bridge.subprocess, "run", return_value=success) as run:
+                    bridge._post_edit(data, state)
+                    self.assertEqual(observed, [str(root)] * 3)
+                    self.assertEqual(run.call_count, 1)
+                    bridge._post_edit(data, state)
+                    self.assertEqual(run.call_count, 2)
+                    run.side_effect = [subprocess.TimeoutExpired("git", 2), success]
+                    bridge._post_edit(data, state)
+                    self.assertEqual(run.call_count, 4)
+                    self.assertEqual(observed[-2:], [str(root)] * 2)
+
+                    def change(name, state, event, **options):
+                        child(name, state, event)
+                        if name == bridge.POST_EDIT_HOOKS[0]:
+                            marker.rename(root / "old")
+                            marker.write_text("gitdir: other")
+                    run.side_effect = None
+                    with patch.object(bridge, "_dispatch_data", side_effect=change):
+                        bridge._post_edit(data, state)
+                    self.assertEqual(run.call_count, 6)
+                    with patch.dict(os.environ, GIT_DIR="other"):
+                        bridge._post_edit(data, state)
+                    self.assertEqual(run.call_count, 9)
+
     def test_parallel_replay_cannot_split_a_post_edit_message(self):
         for adapter in (codex_hook, zcode_hook):
             with self.subTest(adapter=adapter.__name__), tempfile.TemporaryDirectory() as temp:

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -47,6 +48,45 @@ class FallowRuntimeTests(unittest.TestCase):
         self.assertEqual(result.returncode, int(native))
         expected = f"native {command} two words\ndiff" if native else f"npm 2.92.1 {command}\n"
         self.assertEqual(result.stdout, expected)
+
+    def test_one_digest_process_checks_all_three_files_and_fails_closed(self):
+        self.prepare()
+        calls = self.home / "calls"
+        probe = self.home / "openssl"
+        probe.write_text(
+            "#!/bin/sh\n"
+            f"echo call >> {shlex.quote(str(calls))}\n"
+            "cat >/dev/null\n"
+            '/usr/bin/openssl "$@" || exit 1\n'
+            'if [ -n "${PROBE_EXTRA:-}" ]; then echo unexpected; fi\n'
+            'exit "${PROBE_STATUS:-0}"\n'
+        )
+        probe.chmod(0o755)
+        self.shim.write_text(self.shim.read_text().replace("/usr/bin/openssl", shlex.quote(str(probe))))
+        self.invoke("audit", True)
+        self.assertEqual(calls.read_text().splitlines(), ["call"])
+        with patch.dict(os.environ, PROBE_STATUS="1"):
+            self.invoke("health")
+        with patch.dict(os.environ, PROBE_EXTRA="1"):
+            self.invoke("health")
+        self.original.write_text(self.original.read_text() + "# customized\n")
+        self.invoke("audit")
+
+    def test_disabled_entry_cannot_run_the_bundled_cli(self):
+        self.prepare()
+        self.original.chmod(0o644)
+        result = subprocess.run([self.shim, "audit"], capture_output=True, timeout=3)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(b"native", result.stdout)
+
+    def test_post_install_symlink_or_directory_preserves_npm_path(self):
+        self.prepare()
+        target = self.runner.rename(self.runner.with_suffix(".other"))
+        self.runner.symlink_to(target)
+        self.invoke("health")
+        self.runner.unlink()
+        self.runner.mkdir()
+        self.invoke("audit")
 
     def test_exact_pins_forward_stdin_arguments_and_exit_status(self):
         self.prepare()

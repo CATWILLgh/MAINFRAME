@@ -1785,6 +1785,49 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIsNone(after.block_reason)
         self.assertNotIn("Completion blocked", self.completion("scope").block_reason or "")
 
+    def test_tiny_source_and_report_read_sizes_follow_the_file(self):
+        root = self.workspace.resolve()
+        path = root / "tiny.py"
+        source, report = b"x = 1\n", b'{"results":[]}'
+        path.write_bytes(source)
+        fdopen = os.fdopen
+        reads = []
+
+        def watch(stream):
+            stream.read = mock.Mock(wraps=stream.read)
+            reads.append(stream.read)
+            return stream
+
+        with mock.patch.object(os, "fdopen", side_effect=lambda *a, **kw: watch(fdopen(*a, **kw))):
+            self.assertEqual(QUALITY._read_source(path, root).text, "x = 1\n")
+
+        def scan(command, **options):
+            watch(options["stdout"]).write(report)
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.object(QUALITY, "_run_scanner", side_effect=scan), \
+                mock.patch.object(QUALITY.shutil, "which", return_value="semgrep"):
+            self.assertEqual(QUALITY._semgrep_findings("x", ".ts", {}, {}, "test"), [])
+        source_read, report_read = reads
+        source_read.assert_called_once_with(len(source) + 1)
+        report_read.assert_called_once_with(len(report) + 1)
+
+    def test_source_can_grow_or_shrink_after_stat_within_the_byte_limit(self):
+        root = self.workspace.resolve()
+        path = root / "tiny.py"
+        fstat = os.fstat
+        for before, after in ((b"x", b"abcd"), (b"", b"abcd"), (b"x", b"abcde"), (b"abc", b"x")):
+            path.write_bytes(before)
+
+            def change_after_stat(fd):
+                info = fstat(fd)
+                path.write_bytes(after)
+                return info
+
+            with self.subTest(before=before, after=after), mock.patch.object(os, "fstat", change_after_stat):
+                result = QUALITY._read_source(path, root, max_bytes=4)
+                self.assertEqual(result.text if result else None, after.decode() if len(after) <= 4 else None)
+
     def test_fifo_source_is_unavailable_without_waiting_for_a_writer(self) -> None:
         workspace = self.workspace.resolve()
         fifo = workspace / "pipe.py"
@@ -1867,6 +1910,18 @@ assert module._read_source(path, pathlib.Path(sys.argv[3])) is None
         result = self.completion("scope")
         self.assertIn("protection unavailable", (result.advisory or "").lower())
         self.assertIsNone(result.block_reason)
+
+    def test_idle_completion_saves_once_and_keeps_replay_receipt(self):
+        path = self.workspace / "clean.py"
+        self.capture("scope", "clean", path)
+        path.write_text("answer = 42\n")
+        self.assertEqual(self.after("scope", "clean"), QUALITY.QualityResult())
+        with mock.patch.object(QUALITY, "_save", wraps=QUALITY._save) as save, \
+             mock.patch.object(QUALITY, "_cleanup_stale", wraps=QUALITY._cleanup_stale) as cleanup:
+            self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+            save.assert_called_once()
+            cleanup.assert_called_once()
+        self.assertEqual(self.after("scope", "clean"), QUALITY.QualityResult())
 
     def test_completion_does_not_consume_an_inflight_edit_snapshot(self) -> None:
         file = self.workspace / "module.py"

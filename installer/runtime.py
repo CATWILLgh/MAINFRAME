@@ -19,7 +19,7 @@ import tempfile
 from urllib.request import Request, urlopen
 from urllib.parse import urlsplit
 
-from . import fallow_runtime
+from . import analyzer_launch, fallow_runtime
 from .core import (
     Change, Conflict, atomic_write, digest, encode_json, installation_lock, observed, regular_bytes,
     restore, transact,
@@ -273,6 +273,8 @@ def _web_parser_modules(executable: Path) -> tuple[Path, Path, str]:
 
 def _analyzer_shim(name: str, executable: Path, version: str | None = None) -> bytes:
     body = "#!/bin/sh\n"
+    if name == "semgrep":
+        body += analyzer_launch.semgrep_commands(executable, version)
     if name == "fallow":
         body += fallow_runtime.fast_commands(executable, version, _release_platform())
     if name == "modern-web-guidance":
@@ -377,7 +379,7 @@ def status(home: Path, required: tuple[str, ...]) -> dict:
             continue
         if name == "openspec":
             version = _openspec_status(shim, row)
-        elif name == "fallow":
+        elif name in ("fallow", "semgrep"):
             executable = _recorded_path(row, "executable")
             try:
                 launcher, _ = _analyzer_snapshot(name, shim, row)
@@ -953,8 +955,8 @@ def _analyzer_snapshot(name: str, shim: Path, row: object):
     if snapshot[0] is None:
         return snapshot
     executable = _recorded_path(row, "executable") if isinstance(row, dict) else None
-    if name == "fallow" and executable and "launcher_sha256" in row:
-        # The npm generation may have changed since activation.
+    if name in ("fallow", "semgrep") and executable and "launcher_sha256" in row:
+        # The package generation may have changed since activation.
         target = _analyzer_shim(name, executable).removeprefix(b"#!/bin/sh\n")
         if not snapshot[0].endswith(target) or digest(snapshot[0]) != row["launcher_sha256"]:
             raise Conflict(f"Existing analyzer launcher was edited: {shim}")
@@ -1024,7 +1026,7 @@ def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...], *, refr
             changes.append(Change.from_snapshot(shim, snapshot, data, 0o755))
             rows[name] = _tool_row(root, name, executable, version=version,
                                    previous=existing.get(name), fresh=name in staged)
-            if name == "fallow":
+            if name in ("fallow", "semgrep"):
                 rows[name]["launcher_sha256"] = digest(data)
         changes.append(Change.from_snapshot(manifest_path, manifest_snapshot,
                        encode_json(_with_retirements(root, manifest, rows))))

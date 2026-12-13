@@ -53,7 +53,6 @@ import sys
 import tempfile
 import time
 import tokenize
-import tomllib
 from typing import Callable, Iterable, NamedTuple
 
 
@@ -1727,6 +1726,18 @@ def _run_review_tool(tool: str, args: list[str], text: str) -> object:
     return json.loads(_run_review_command(tool, args, text).stdout)
 
 
+def _read_bounded(handle, limit: int, *, size: int | None = None) -> bytes:
+    """Read up to limit + 1 without reserving the full budget for small files."""
+    if size is None:
+        # Scanner stdout is a seekable temporary file.
+        size = handle.seek(0, os.SEEK_END)
+        handle.seek(0)
+    data = handle.read(min(size, limit) + 1)
+    if size < len(data) <= limit:  # Grew after measuring. Keep the overflow byte.
+        data += handle.read(limit + 1 - len(data))
+    return data
+
+
 def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurrence]:
     extension = path.suffix.lower()
     if extension not in _WEB_EXTENSIONS or not text:
@@ -1783,8 +1794,7 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
         with tempfile.TemporaryFile() as output:
             completed = _run_scanner(command, stdout=output, stderr=subprocess.DEVNULL,
                                      cwd=root, env=environment, timeout=1, check=False)
-            output.seek(0)
-            data = output.read(MAX_FILE_BYTES + 1)
+            data = _read_bounded(output, MAX_FILE_BYTES)
     if completed.returncode != 0:
         raise RuntimeError("web scanner failed")
     if len(data) > MAX_FILE_BYTES:
@@ -1870,6 +1880,8 @@ def _json_findings(text: str, path: Path) -> list[Occurrence]:
 
 
 def _toml_findings(text: str) -> list[Occurrence]:
+    import tomllib
+
     try:
         tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -1931,6 +1943,8 @@ def _rustfmt_executable() -> str | None:
 
 
 def _rust_edition(path: Path, workspace: Path) -> str:
+    import tomllib
+
     edition = _RUST_EDITIONS[-1]
     inherited = False
     for parent in path.parents:
@@ -2138,6 +2152,8 @@ def _migration_metadata(path: Path, workspace: Path) -> str:
 
 
 def _postgres_migration(path: Path, workspace: Path) -> bool:
+    import tomllib
+
     relative = path.relative_to(workspace)
     if (
         relative.parts[-4:-2] == ("prisma", "migrations")
@@ -2360,23 +2376,49 @@ def _database_scan_slot(state: Path | None, *, reserve=0.0):
     if state is None or deadline is None:
         yield  # Isolated analyzer probe outside a hook.
         return
+    with _scan_slot(state, "go-db-slot", 8, deadline - reserve) as acquired:
+        if not acquired:
+            raise _ScanBudgetExpired("Database scan admission timed out")
+        yield
+
+
+@contextmanager
+def _node_edit_slot(state: Path, paths, deadline: float):
+    """Stagger bursts of single-file JS/TS edits before they start Oxlint together."""
+    if len(paths) != 1 or next(iter(paths)).suffix.lower() not in _NODE_EXTENSIONS:
+        yield
+        return
+    # Leave at least three seconds of a fresh edit budget for actual work.
+    # This is soft admission. A busy pool must never suppress a safety scan.
+    entered = False
+    try:
+        with _scan_slot(state, "node-edit", 10, deadline - 3):
+            entered = True
+            yield
+    except OSError:
+        if entered:
+            raise
+        yield
+
+
+@contextmanager
+def _scan_slot(state: Path, group: str, capacity: int, deadline: float):
     # Use the existing short-lived claim lifecycle, including stale cleanup.
     # Rotate the first choice so simultaneous edits spread across the slots.
-    slots = [state / (hashlib.sha256(f"go-db-slot:{i}".encode()).hexdigest()[:32] + ".json.lock")
-             for i in range(8)]
+    slots = [state / (hashlib.sha256(f"{group}:{i}".encode()).hexdigest()[:32] + ".json.lock")
+             for i in range(capacity)]
     offset, attempts = os.getpid(), len(slots)
-    deadline -= reserve
     while time.monotonic() < deadline:
         for _ in range(attempts):
             offset += 1
             with _try_claim(slots[offset % len(slots)], lease=False) as acquired:
                 if acquired:
-                    yield
+                    yield True
                     return
         # Sweep once, then probe a pair per tick to limit filesystem contention.
         attempts = 2
         time.sleep(min(0.025, max(0, deadline - time.monotonic())))
-    raise _ScanBudgetExpired("Database scan admission timed out")
+    yield False
 
 
 def _database_findings(text, extension, state=None, *, review=None):
@@ -2482,8 +2524,7 @@ def _semgrep_findings(
         )
         if completed.returncode != 0:
             raise RuntimeError("Semgrep scan failed")
-        output.seek(0)
-        data = output.read(MAX_FILE_BYTES + 1)
+        data = _read_bounded(output, MAX_FILE_BYTES)
     if len(data) > MAX_FILE_BYTES:
         raise ValueError("Semgrep output exceeds the bounded parser input")
     return _parse_semgrep_findings(data, text, labels, channel)
@@ -2694,7 +2735,13 @@ def _try_claim(lock: Path, *, lease=True):
         try:
             yield True
         finally:
-            lock.rmdir()
+            try:
+                lock.rmdir()
+            except OSError:
+                # A scan slot is released by closing the live flock. Preserve
+                # any foreign contents and the scan result. State leases differ.
+                if lease:
+                    raise
     finally:
         os.close(fd)
 
@@ -2821,11 +2868,11 @@ def _read_source(path: Path, workspace: Path, *, max_bytes: int = MAX_FILE_BYTES
         if resolved != path or not _inside_workspace(resolved, workspace) or path.is_symlink():
             return None
         descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(descriptor, "rb") as handle:
+        with os.fdopen(descriptor, "rb", buffering=8192) as handle:
             info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+            if not stat.S_ISREG(info.st_mode) or not 0 <= info.st_size <= max_bytes:
                 return None
-            raw = handle.read(max_bytes + 1)
+            raw = _read_bounded(handle, max_bytes, size=info.st_size)
         if len(raw) > max_bytes:
             return None
         source = SourceSnapshot(raw.decode("utf-8", errors="replace"), True)
@@ -3643,7 +3690,8 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
                 continue
             before_record = {**before_record, "verified": source.revision}
         before_records[file_path] = before_record
-    scanned = _read_edit_scans(before_records, workspace, deadline, path.parent, after_edit=True)
+    with _node_edit_slot(path.parent, before_records, deadline):
+        scanned = _read_edit_scans(before_records, workspace, deadline, path.parent, after_edit=True)
     issues.extend(issue for scan in scanned.values() for issue in scan.issues)
 
     new_rows: list[tuple[Path, Occurrence]] = []
@@ -3873,6 +3921,12 @@ def check_completion(
             active = _active_records(state)
             paths = list(active)
             _save(path, state)
+
+        if not paths and not incomplete_edits:
+            # Nothing needs out-of-lock revalidation. Keep receipt expiry,
+            # recovery and stale cleanup, without re-locking and fsyncing twice.
+            _cleanup_stale(path.parent)
+            return _unavailable("completion verification") if recovered_before or expired_before else QualityResult()
 
         scans: dict[str, ScanResult] = {}
         issues: list[ScanIssue] = []

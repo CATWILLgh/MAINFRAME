@@ -9,7 +9,7 @@ native output.
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
-import difflib
+from contextvars import ContextVar
 import fcntl
 import hashlib
 import importlib.util
@@ -279,7 +279,29 @@ def _read_payload(stream: BinaryIO, limit: int = MAX_INPUT_BYTES) -> dict | None
     return data if isinstance(data, dict) else None
 
 
+# Only reuse a successful root lookup at the worktree root, in this callback.
+# Nested cwd discovery and the checkpoint's current HEAD probe stay independent.
+_EDIT_ROOT = ContextVar("post_edit_root", default=None)
+
+
+def _root_marker(cwd):
+    if _EDIT_ROOT.get() is None or "GIT_DIR" in os.environ or "GIT_WORK_TREE" in os.environ:
+        return None
+    try:
+        info = (Path(cwd) / ".git").lstat()
+    except OSError:
+        return None
+    if stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+        # Worktree creation changes the directory mtime. A gitfile edit
+        # can redirect discovery, so retain its timestamp.
+        return str(cwd), info.st_dev, info.st_ino, info.st_mtime_ns if stat.S_ISREG(info.st_mode) else None
+    return None
+
+
 def _project_root(cwd: str) -> str:
+    marker = _root_marker(cwd)
+    if marker and _EDIT_ROOT.get() == marker:
+        return str(cwd)
     try:
         result = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
@@ -289,7 +311,10 @@ def _project_root(cwd: str) -> str:
             check=False,
         )
         if result.returncode == 0 and result.stdout.strip():
-            return str(Path(result.stdout.strip()).resolve())
+            root = str(Path(result.stdout.strip()).resolve())
+            if marker and root == str(cwd):
+                _EDIT_ROOT.set(marker)
+            return root
     except (OSError, RuntimeError, subprocess.SubprocessError):
         pass
     return cwd
@@ -529,6 +554,8 @@ def _fallow_postimage(path: Path, limit: int):
 
 
 def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
+    import difflib
+
     root = Path(workspace)
     path, before, after, created, wholly_owned = _edit_images(data, cwd, workspace, tool)
     observed = _fallow_postimage(path, FALLOW_MAX_BYTES)
@@ -679,9 +706,11 @@ def _post_edit(data: dict, state: Path) -> dict | None:
                 return None
         except (BlockingIOError, FileNotFoundError):
             return None
+        token = _EDIT_ROOT.set(())
         try:
             return _combine_post_edit(_dispatch_composite(POST_EDIT_HOOKS, data, state))
         finally:
+            _EDIT_ROOT.reset(token)
             lock.rmdir()
     finally:
         os.close(fd)

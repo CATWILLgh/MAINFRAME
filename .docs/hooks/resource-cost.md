@@ -121,3 +121,36 @@ On synthetic 100 KB TypeScript inputs, three-run median Python CPU for
 10,000 debugger markers fell from 166.6 to 24.2 ms. Parsing 1,000 simulated
 Oxlint syntax diagnostics fell from 132.2 to 2.8 ms. Both comparisons
 matched the complete original finding sequences and exclude analyzer time.
+
+## Native callback comparison against `33ab960`
+
+Same macOS host, tool versions and combined Git fixture as above. Enable
+native metrics with each revision's own release build. Run the current
+probe on the updated checkout first, then on the baseline, without other
+builds. All 83 edits per adapter per revision passed, including silent
+replay and Stop. Times in ms include callback startup.
+
+| Adapter | Workers | Median before → after | p95 before → after | Max before → after | Mean child CPU before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Codex | 2 | 366 → 317 | — | 367 → 317 | 369 → 320 |
+| Codex | 10 | 700 → 611 | — | 816 → 706 | 585 → 504 |
+| Codex | 20 | 1417 → 1131 | 1697 → 1322 | 1718 → 1324 | 660 → 535 |
+| Codex | 50 | 3279 → 2345 | 4410 → 3607 | 4422 → 3639 | 712 → 587 |
+| ZCode | 2 | 354 → 314 | — | 355 → 315 | 353 → 317 |
+| ZCode | 10 | 740 → 625 | — | 850 → 692 | 611 → 527 |
+| ZCode | 20 | 1476 → 1256 | 1652 → 1484 | 1668 → 1523 | 666 → 567 |
+| ZCode | 50 | 3714 → 2503 | 4942 → 3587 | 5001 → 3793 | 820 → 614 |
+
+The five-second target is not guaranteed. Earlier, slower 50-worker
+bursts returned all three labels for 23/50 Codex and 24/50 ZCode edits at
+baseline. With staggered starts, 50/50 and 39/50 passed, of which 33 and
+24 finished below five seconds. Maxima reached 5989 and 6767 ms. Eleven
+ZCode edits lacked all three labels, with one shared unavailable notice.
+These runs expose saturation risk. Host load was not controlled across
+runs. A single Codex callback also varied from 508 to 893 ms after the
+change. Keep failed callbacks visible when comparing timing results.
+
+For one 15-byte regular file, median peak allocation tracked by Python
+`tracemalloc` around `_read_source` fell from 2,133,244 to 10,379 bytes
+over eleven warm reads. This excludes child processes and other callback
+work. The input and analyzer output limits remain unchanged.

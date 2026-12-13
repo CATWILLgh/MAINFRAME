@@ -40,6 +40,9 @@ Isolate detector exceptions so an unavailable advisory cannot suppress a
 recognized denial from another detector. Limit combined text to 1600 characters
 and serialized output to 8 KiB, allocating space across active channels. A clean
 event emits nothing. The post-edit callback has a 20-second native timeout.
+Reuse a successful Git root lookup only inside that callback at the worktree
+root with the same repository marker. Retry discovery for overrides, nested
+paths or failures. Checkpoint still verifies its own Git identity and HEAD.
 Existing Codex split layouts retain native group/handler positions and their
 independent controls. ZCode split callbacks with native disable choices retain
 that layout and those choices. Replacing Codex hook definitions requires native
@@ -153,6 +156,13 @@ during preparation and on each direct launch. Keep the original launcher for
 version probes, explicit verification logging, changed or ambiguous packages
 and unavailable system OpenSSL. Preserve launcher ownership on upgrades.
 No extra binary is installed.
+
+For [Semgrep 1.164.0](https://github.com/semgrep/semgrep/blob/v1.164.0/cli/src/semgrep/console_scripts/entrypoint.py),
+the [managed launcher](../../../installer/analyzer_launch.py) can dispatch
+experimental OSS scans directly to the same virtual environment's core.
+Verify the pip or uv entry script and Python dispatcher together by SHA-256.
+Keep the standard CLI for unknown layouts, Python path overrides, legacy
+or Pro commands, missing system Bash or OpenSSL, and version probes.
 
 The native launchers use the shared runtime path. Plan reports missing support
 without mutation. Apply and verify check the actual executable and report its

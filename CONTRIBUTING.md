@@ -259,7 +259,7 @@ Desktop adapters. See the [measurement method and local costs](.docs/hooks/resou
 ```sh
 python3 -B -m unittest discover -s hooks/tests -p 'test_*.py'
 PYTHONPATH=tests:hooks/tests:. python3 -B -m unittest \
-  test_hook_context test_codex_hook test_zcode_hook \
+  test_hook_context test_codex_hook test_zcode_hook test_fallow_runtime test_semgrep_runtime \
   test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks \
   test_native_dispatch.NativeDispatchTests.test_database_companions_in_registered_desktop_callbacks
 ```
@@ -274,7 +274,9 @@ Expect one combined advisory, silent replay and no block on completion.
 For optional callback timings, put the original Fallow, Oxlint and Semgrep
 executables first on PATH. The [probe](tests/probes/quality_budget.py) uses
 disposable Desktop homes, refuses package installation and checks the expected
-labels, replay and Stop. Run from a quiet machine. Compare identical cases
+labels, replay and Stop. The last column counts correct responses below five
+seconds. For 20 or more calls, p95 uses nearest rank. Include slow and missing
+responses when assessing saturation. Compare identical cases
 and concurrency across revisions. Omit `--git` for directories outside Git.
 
 ```sh

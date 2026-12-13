@@ -592,9 +592,13 @@ If the native scan fails, try the standard security parser once within the
 remaining budget. Never retry a failed combined scan as two separate native scans.
 Unrecognized clients, dynamic SQL, wrappers and indirect handoffs need review.
 
-Reuse the Go slot names across upgrades. Waiting uses the edit budget and
-short-lived directory locks outside the state writer. A dead owner releases capacity.
-Expiry reports unavailable coverage once per scope.
+Reuse the Go slot names across upgrades. To stagger simultaneous Oxlint
+starts, single-file JS/TS post-edits first try ten separate slots per
+adapter state directory. Wait only until three seconds remain in the
+original five-second budget, then proceed even without a slot. Keep the
+Semgrep limit independent. Both pools use short-lived directory locks
+outside the state writer. A dead owner releases capacity. Scan expiry
+reports unavailable coverage once per scope.
 
 | Go API | Review explicit discards of |
 | --- | --- |
