@@ -318,6 +318,15 @@ with managed Semgrep on PATH. Require correct lines and channels on all
 eight edits and no residual state. Compare launches, child CPU and elapsed
 time over three bursts with slots held for 1.35 s. This isolates Semgrep.
 
+For sustained tracked edits use
+`PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_sustained.py --workers 6 --projects 2 --waves 41 --pause 15 --delayed`.
+Workers alternate between both products. Keep the same projects and recipients,
+use new operations, and require silent replay, correctly attributed findings,
+checkpoint counts, bounded receipts and clean scratch space after each wave.
+The delayed case runs Stop before resuming the first edit. Local and CI
+discovery cover the probe contracts in `test_quality_sustained` and
+`test_quality_retention`. Keep real load runs opt-in.
+
 Use `--case mixed` to alternate
 clean files, Oxlint, Semgrep and both on worker-specific lines. In a separate
 run add `--count-launches` to count analyzer starts across all four phases
