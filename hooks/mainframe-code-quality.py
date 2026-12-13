@@ -2903,7 +2903,8 @@ def _cleanup_stale(root: Path) -> None:
         # Path.iterdir can materialize the entire directory before slicing.
         with os.scandir(root) as directory:
             entries = list(islice(directory, 512))
-    except FileNotFoundError:
+    except OSError:
+        # A failed housekeeping sweep must not invalidate committed findings.
         return
     now = time.time()
     for entry in entries:
@@ -3212,29 +3213,36 @@ def _scan_source(
                       review_key=review_key, pending=pending)
 
 
-def _python_clone_hint(path, workspace, revision, deadline, pair):
-    if time.monotonic() < deadline and _revision_matches(path, workspace, revision):
-        return f"compare matching bodies at {pair[0]}/{pair[1]}"
+def _python_clone_hint(path, workspace, revision, deadline):
+    # Defer optional work until a growth notice is actually due, after
+    # releasing the writer. Never retain a source or tree in the callback.
+    try:
+        if time.monotonic() >= deadline:
+            return ""
+        source = _read_source(path, workspace)
+        if not source or source.revision != revision or "\ufffd" in source.text:
+            return ""
+        tree = _parse_python(source.text)
+        if next(islice(ast.walk(tree), 8192, None), None) is not None or time.monotonic() >= deadline:
+            return ""
+        pair = _quality_module("python_structure").clone_pair(tree)
+        if pair:
+            return f"compare matching bodies at {pair[0]}/{pair[1]}"
+    except Exception:  # As for optional native inspection, keep size and quality evidence.
+        pass
     return ""
 
 
 def _with_python_pair(scan, source, path, workspace, deadline):
     growth = scan.growth
     if (not growth or not growth.functions or len(growth.functions) < 2
-            or len(source.text) > 128_000 or time.monotonic() >= deadline or _test_source(path, workspace)):
+            or len(source.text) > 128_000 or time.monotonic() >= deadline or _test_source(path, workspace)
+            or None in growth.functions.values()):
         return scan
     if growth.lines <= FILE_LENGTH_THRESHOLD and not any(
-            row and row.lines > FUNCTION_LIMITS["Python function"] for row in growth.functions.values()):
+            row.lines > FUNCTION_LIMITS["Python function"] for row in growth.functions.values()):
         return scan
-    try:
-        # Use the growth parse before releasing it. Only a line pair survives.
-        pair = _quality_module("python_structure").clone_pair(_parse_python(source.text))
-        if pair:
-            hint = partial(_python_clone_hint, path, workspace, scan.revision, deadline, pair)
-            return scan._replace(inspect=hint)
-    except Exception:  # As for optional native inspection, keep size and quality evidence.
-        pass
-    return scan
+    return scan._replace(inspect=partial(_python_clone_hint, path, workspace, scan.revision, deadline))
 
 
 def _read_scan(
@@ -3316,20 +3324,25 @@ def _add_database_advice(scans, workspace, deadline, state):
         _SCAN_DEADLINE.reset(token)
 
 
-def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
-                     state: Path | None = None, *, after_edit=False) -> dict[Path, ScanResult]:
-    paths = list(paths)
-    if not any(path.suffix.lower() in _PYTHON_EXTENSIONS for path in paths):
-        return _scan_edits(paths, workspace, deadline, state, after_edit)
-    # Share a successful parse by exact text. Never retain a tree in ScanResult
-    # or across edits. A batch releases each tree before visiting the next file.
+@contextmanager
+def _python_parses():
+    # Keep one exact parse for this operation. Batches evict it between files.
     parse = lru_cache(maxsize=1)(ast.parse)
     token = _PYTHON_PARSER.set(parse)
     try:
-        return _scan_edits(paths, workspace, deadline, state, after_edit)
+        yield
     finally:
         _PYTHON_PARSER.reset(token)
         parse.cache_clear()
+
+
+def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
+                     state: Path | None = None, *, after_edit=False) -> dict[Path, ScanResult]:
+    paths = list(paths)
+    if _PYTHON_PARSER.get() is not None or not any(path.suffix.lower() in _PYTHON_EXTENSIONS for path in paths):
+        return _scan_edits(paths, workspace, deadline, state, after_edit)
+    with _python_parses():
+        return _scan_edits(paths, workspace, deadline, state, after_edit)
 
 
 def _scan_edits(paths, workspace, deadline, state, after_edit):
@@ -3835,6 +3848,7 @@ def record_after(
         return _unavailable("after-edit verification")
 
 
+@_python_parses()
 def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
     with _locked(path):
         state, recovered_before = _load(path)

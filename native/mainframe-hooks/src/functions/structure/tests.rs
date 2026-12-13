@@ -27,12 +27,33 @@ fn declared_clones_keep_literals_and_skip_ambiguous_names() {
         for negative in [
             text.replace(&body, "tick();"),
             text.replacen("tick()", "tick(1)", 1),
+            text.replace("tick()", r#"emit("a b")"#)
+                .replacen("a b", "a  b", 1),
             text.replace(" b()", " a()"),
         ] {
             assert_eq!(combined(lang, &negative), Some(vec![]), "{lang}");
         }
         assert_eq!(combined(lang, &(text + "{")), None, "{lang}");
     }
+}
+
+#[test]
+fn clones_preserve_php_output_and_rust_attributes() {
+    let body = "paint();".repeat(12);
+    let php = format!(
+        "<?php\nfunction a() {{ {body} ?>first<?php }}\nfunction b() {{ {body} ?>first<?php }}"
+    );
+    assert_eq!(combined("php", &php), Some(vec![("clone", 2, 3)]));
+    for output in ["second", " first", "first "] {
+        assert_eq!(
+            combined("php", &php.replacen("first", output, 1)),
+            Some(vec![])
+        );
+    }
+    let rust = format!(
+        "fn a() {{ {body} #[cfg(unix)] work(); }}\nfn b() {{ {body} #[cfg(windows)] work(); }}"
+    );
+    assert_eq!(combined("rust", &rust), Some(vec![]));
 }
 
 #[test]

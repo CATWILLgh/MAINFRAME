@@ -18,6 +18,18 @@ class QualityCleanupTests(unittest.TestCase):
         self.snapshot.touch()
         os.utime(self.snapshot, (self.old, self.old))
 
+    def test_failed_sweep_cannot_suppress_committed_advice_or_block(self):
+        path = self.root / "work.py"
+        opts = {"state_root": self.root / "state"}
+        with mock.patch.object(QUALITY, "_python_findings", return_value=[]):
+            QUALITY.capture_before("scope", self.root, "edit", [path], **opts)
+            path.write_text("# TODO: finish\n")
+            with mock.patch.object(os, "scandir", side_effect=PermissionError):
+                post = QUALITY.record_after("scope", self.root, "edit", **opts)
+                self.assertIn("TODO", post.advisory or "")
+                stop = QUALITY.check_completion("scope", self.root, **opts)
+                self.assertIn("TODO", stop.block_reason or "")
+
     def test_sweep_stops_reading_at_512_including_unrelated_entries(self):
         with os.scandir(self.root) as entries:
             snapshot = next(entries)

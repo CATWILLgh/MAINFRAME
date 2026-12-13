@@ -50,7 +50,24 @@ class CloneGrowthTests(unittest.TestCase):
         pending = scan()
         self.path.write_text(SOURCE + "# changed\n" * 400)
         self.assertFalse(pending.inspect())
-        with patch.object(q._quality_module("python_structure"), "clone_pair", side_effect=ValueError):
+        module = q._quality_module("python_structure")
+        with patch.object(module, "clone_pair", side_effect=ValueError) as inspect:
             failed = scan()
-        self.assertIsNone(failed.inspect)
+            inspect.assert_not_called()
+            self.assertFalse(failed.inspect())
+            inspect.assert_called_once()
         self.assertEqual(failed.growth.lines, 418)
+
+    def test_skip_lossy_decoding_and_redefinitions(self):
+        for extra in ("if debug:\n    def first(source): return source\n", "# \ufffd\n"):
+            self.path.write_text(SOURCE + extra + "# more\n" * 400)
+            scan = q._read_edit_scans([self.path], self.root, time.monotonic() + 5, after_edit=True)[self.path]
+            self.assertFalse(scan.inspect and scan.inspect())
+
+    def test_limit_total_tree_work(self):
+        source = "".join(f"def f{i}(data):\n" + BODY.replace("read(source)", f"read({i})") for i in range(250))
+        self.path.write_text(source)
+        scan = q._read_edit_scans([self.path], self.root, time.monotonic() + 5, after_edit=True)[self.path]
+        with patch.object(q.ast, "dump", wraps=q.ast.dump) as dump:
+            self.assertFalse(scan.inspect and scan.inspect())
+            dump.assert_not_called()

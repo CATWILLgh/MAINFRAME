@@ -508,9 +508,9 @@ and traps. ShellCheck and modern web checks keep their separate roles.
 For the first file reported for growth, compare matching bodies at the
 suggested lines. [Native review](../docs/installation/native-hook-releases.md#local-desktop-acceleration)
 supports Go, JS/TS, Rust, PHP, Java and Kotlin. Go and JS/TS can also
-suggest separate reference groups. Python reuses its growth AST on bounded
-production files and compares distinct module functions or methods of one
-plain class. Only line numbers survive that comparison. These matches may
+suggest separate reference groups. Python compares distinct module functions
+or methods of one plain class on bounded production files. Reuse the growth
+parse for single-file edits. Only line numbers survive that comparison. These matches may
 predate the edit. Check callers, shared state and dynamic references before
 extracting anything. A missing pair cannot establish uniqueness or cohesion.
 

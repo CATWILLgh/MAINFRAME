@@ -341,7 +341,19 @@ compares disjoint named declarations within a single file. Like
 minimum. Require a whole matching body with at least 40 leaves, preserving
 parse shape, identifiers, operators and literals. Comments and layout alone
 need not match. Parameters, surrounding state and effect contracts may differ.
-Keep the broader Fallow comparison independent.
+Keep the broader Fallow comparison independent. Rust, PHP, Java and Kotlin
+reuse the validated span collector and match a unique declaration to its block
+in the same tree. Skip ambiguous spans. Preserve PHP inline HTML even though
+the grammar treats it as an extra node.
+
+[Python matching](../../hooks/quality/python_structure.py) runs after the state
+writer closes and only for a growth notice. Recheck the revision and skip lossy
+text, ambiguous function metrics, test paths and files over 128,000 characters
+or 8,192 AST nodes. Within one module or plain class, require distinct names,
+40–1,024 body nodes and at least three different substantive statements.
+Compare [AST dumps](https://docs.python.org/3/library/ast.html#ast.dump)
+without source positions. Single-file edits reuse the operation's parse.
+Multi-file edits release each tree and may reparse one verified source.
 
 The [reference graph](../../native/mainframe-hooks/src/functions/structure/groups.rs)
 uses connected components, an idea shared with [LCOM4](https://www.aivosto.com/project/help/pm-oo-cohesion.html).

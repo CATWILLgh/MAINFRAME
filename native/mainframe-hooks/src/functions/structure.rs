@@ -127,10 +127,12 @@ fn encode<'a>(
     if depth > MAX_DEPTH {
         return None;
     }
-    if node.is_extra() {
+    // PHP marks ?>...<?php as extra, but every byte of the inline output matters.
+    let extra = node.is_extra();
+    if extra && node.kind() != "text_interpolation" {
         return Some(0);
     }
-    if node.child_count() == 0 {
+    if extra || node.child_count() == 0 {
         key.push(Token::Leaf(node.kind_id(), &source[node.byte_range()]));
         return Some(1);
     }
