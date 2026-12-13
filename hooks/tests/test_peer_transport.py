@@ -103,7 +103,7 @@ class TransportTests(unittest.TestCase):
         self.assertLessEqual(waited[1], 4 - peers.RESERVE)
 
     def test_leader_process_exit_returns_no_result_and_removes_pipes(self):
-        def take_and_exit(ready, key, stack):
+        def take_and_exit(ready, key, stack, targets):
             # Leave the response writer open until the simulated crash.
             script = """
 import os, sys
@@ -120,6 +120,33 @@ os._exit(17)
         with patch.object(peers, "_claim", side_effect=take_and_exit):
             self.assertIsNone(self.send(None))
         self.assertFalse(list(self.state.iterdir()))
+
+    def test_equal_snapshots_share_targets_with_bounded_fanout(self):
+        for inputs, sizes in ((["ё"] * 16, [16]), (["é", "e", "é"] * 6, [2, 16]), ([str(i) for i in range(16)], [8, 8])):
+            original = peers._claim
+            barrier = threading.Barrier(len(inputs), timeout=5)
+            groups, targets = [], []
+
+            def collect(*args):
+                barrier.wait()
+                result = original(*args)
+                if result is not None:
+                    groups.append(1 + len(result))
+                return result
+
+            def submit(items):
+                targets.append(items)
+                return [("reply" + value).encode() for value in items]
+
+            with patch.object(peers, "_claim", side_effect=collect), ThreadPoolExecutor(len(inputs)) as pool:
+                replies = list(pool.map(lambda value: self.send(submit, value, seconds=9), inputs))
+            self.assertEqual(replies, [("reply" + value).encode() for value in inputs])
+            self.assertEqual(sorted(groups), sizes)
+            self.assertEqual(len(targets), len(sizes))
+            for items in targets:
+                self.assertEqual(len(items), len(set(items)))
+                self.assertLessEqual(len(items), 8)
+            self.assertFalse(list(self.state.iterdir()))
 
     def test_failure_after_collection_wakes_every_waiter_and_cleans_up(self):
         original = peers._claim

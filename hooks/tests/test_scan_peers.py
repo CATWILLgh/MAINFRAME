@@ -65,6 +65,36 @@ class PeerScanTests(unittest.TestCase):
                 self.assertGreater(len(commands), 0)
                 self.assertLess(len(commands), len(files))
 
+    def test_identical_snapshots_match_individual_scans_and_recover_from_bad_manifest(self):
+        source = JS + TLS + "eval(arg);\n"
+        paths = [self.home / f"worker{i}.ts" for i in range(3)]
+        for path in paths:
+            path.write_text(source)
+        expected = q._read_edit_scans(paths[:1], self.home, time.monotonic() + 5)[paths[0]]
+        self.assertTrue(any(row.blocking for row in expected.rows))
+        self.assertFalse(expected.issues)
+        original = q._semgrep_report
+
+        def scan(path):
+            return q._read_edit_scans([path], self.home, deadline, self.state)[path]
+
+        def report(executable, inputs, *args, **kwargs):
+            if corrupt and q._SCAN_DEADLINE.get() < deadline:
+                return b'{"results":[],"errors":[],"paths":{"scanned":[]}}', ["/missing.ts"]
+            return original(executable, inputs, *args, **kwargs)
+
+        for corrupt in (False, True):
+            deadline = time.monotonic() + 5
+            with self.rendezvous(6), patch.object(q, "_semgrep_report", side_effect=report) as semgrep, \
+                    patch.object(q, "_run_oxlint", wraps=q._run_oxlint) as lint, ThreadPoolExecutor(3) as pool:
+                self.assertEqual(list(pool.map(scan, paths)), [expected] * 3)
+            self.assertEqual(lint.call_count, 1)
+            self.assertEqual(list(lint.call_args.args[0].values()), [source])
+            self.assertEqual(semgrep.call_count, 4 if corrupt else 1)
+            for call in semgrep.call_args_list:
+                self.assertEqual(call.args[1], [source])
+            self.assertFalse(list(self.state.iterdir()))
+
     def test_equal_groups_share_one_lint_but_changed_group_gets_its_own_report(self):
         groups = []
         for i in range(3):
@@ -109,13 +139,13 @@ class PeerScanTests(unittest.TestCase):
         self.assertEqual(len(list(self.state.glob("*.json"))), 4)
         self.assertEqual(slot.call_count, 1)
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(len(run.call_args.args[1]), 4)
+        self.assertEqual(run.call_args.args[1], [function(LOOP)])
         self.assertFalse(list(self.state.glob("*.lock")))
 
     def test_failed_shared_scan_rechecks_every_source_under_original_deadline(self):
         paths = [self.home / f"worker{i}.ts" for i in range(2)]
-        for path in paths:
-            path.write_text(JS + TLS)
+        for index, path in enumerate(paths):
+            path.write_text("\n" * index + JS + TLS)
         deadlines = []
         original = q._semgrep_report
         deadline = time.monotonic() + 5

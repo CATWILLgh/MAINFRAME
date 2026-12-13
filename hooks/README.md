@@ -559,8 +559,10 @@ each snapshot before reuse. Retry ambiguous output individually within
 the original deadline.
 
 Concurrent edits in one private adapter profile and workspace may
-[share a scanner launch](quality/scan_peers.py). Group up to eight
-single-file inputs of at most 8 KiB each. Match pre/post phase, launcher,
+[share a scanner launch](quality/scan_peers.py). Stop collecting at eight
+distinct targets or 16 callers, whichever comes first. Scan exact duplicates
+once and return the validated result to each caller. Single-file inputs
+are limited to 8 KiB each. Match pre/post phase, launcher,
 runtime search paths, suffix and full ordered rule configuration. Keep
 Oxlint test rules separate. For existing two-to-eight-file JS/TS patches,
 share an Oxlint batch only when its ordered generated names and all

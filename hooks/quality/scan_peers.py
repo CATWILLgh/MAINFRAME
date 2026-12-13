@@ -19,6 +19,7 @@ import time
 
 MAX_INPUT = 8192
 MAX_FILES = 8
+MAX_CALLBACKS = 16
 MAX_REPLY = 16384
 WINDOW = 0.028
 BATCH_TIME = 2.0
@@ -102,7 +103,7 @@ def _take(ready, stack):
         os.close(source)
 
 
-def _claim(ready, key, stack):
+def _claim(ready, key, stack, targets):
     # Serialize election only. Bound contention and never hold this lock
     # while waiting for results, a scanner slot or an analyzer.
     fd = os.open(ready.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -135,8 +136,11 @@ def _claim(ready, key, stack):
                     if info.st_mtime < stale:
                         _remove(Path(entry))
                     elif candidate:
-                        peers.append(_take(Path(entry), stack))
-                        if len(peers) == MAX_FILES - 1:
+                        item, writer = _take(Path(entry), stack)
+                        peers.append((item, writer))
+                        targets.setdefault(item, len(targets))
+                        # Leave further requests available for another leader.
+                        if len(targets) == MAX_FILES or len(peers) == MAX_CALLBACKS - 1:
                             break
                 except (OSError, ValueError):
                     continue
@@ -173,15 +177,18 @@ def _exchange(folder, key, text, data, deadline, submit):
         source.rename(ready)
         stack.callback(_remove, ready)
         time.sleep(WINDOW)
-        peers = _claim(ready, key, stack)
+        # Only exact matches inside the same tool, rule and workspace profile.
+        targets = {text: 0}
+        peers = _claim(ready, key, stack, targets)
         if peers is None:
             return _receive(output, data, deadline)
         if not peers or deadline - time.monotonic() < RESERVE + 0.25:
             return None
-        results = submit([text, *(item for item, _ in peers)])
-        if len(results) != len(peers) + 1 or not all(isinstance(r, bytes) for r in results):
+        results = submit(list(targets))
+        if len(results) != len(targets) or not all(isinstance(r, bytes) for r in results):
             return None
-        for (item, fd), result in zip(peers, results[1:]):
+        for item, fd in peers:
+            result = results[targets[item]]
             if 0 < len(result) <= MAX_REPLY:
                 with suppress(OSError):
                     os.write(fd, _stamp(item.encode(), result))

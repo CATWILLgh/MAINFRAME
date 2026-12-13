@@ -283,3 +283,17 @@ produced 1, 0, 1 unused files. Even an exact edit and HEAD cannot identify
 the live graph. A shared checkout is also unsafe because the same commit
 can produce [path-dependent filter output](../../tests/test_fallow_snapshot.py).
 Keep Git object sharing, private snapshots and process-local discovery.
+
+## Repeated scanner inputs
+
+Compared with 4b6152e using `--git --count-launches --workers 20 50`.
+At 50 workers the same TLS example in different files (`--case security`)
+used 19 → 7 Oxlint and 12 → 8 Semgrep launches on Codex, 16 → 10 and
+12 → 10 on ZCode. For distinct `mixed` edits the respective counts were
+13 → 9 and 11 → 10, 10 → 11 and 9 → 10. For Codex `batch`, Oxlint used
+22 → 23 launches across both passes. Scheduling changes group sizes.
+These observations do not establish a general speedup. All bursts passed
+content and ownership checks. [Transport tests](../../hooks/tests/test_peer_transport.py)
+synchronize publication to check both bounds independently of analyzer
+startup. [Scanner tests](../../hooks/tests/test_scan_peers.py) compare
+individual output and force incomplete-manifest recovery for duplicates.
