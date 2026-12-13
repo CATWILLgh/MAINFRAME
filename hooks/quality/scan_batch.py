@@ -32,33 +32,7 @@ def split_oxlint(report, names):
     return results
 
 
-def group_oxlint(sources, labels, check_tests, *, timeout, run, exchange, config):
-    # Existing multi-path edits already fill a batch. Share only identical
-    # ordered invocations, including every generated name and source byte.
-    digest = hashlib.sha256(json.dumps(list(sources.items())).encode()).hexdigest()
-    profile = ("oxlint-group", digest, config, labels, check_tests)
-
-    def submit(inputs):
-        if any(value != digest for value in inputs):
-            raise ValueError("different Oxlint group")
-        report = run(sources, labels, check_tests, timeout=min(timeout, 1))
-        split_oxlint(report, {name: name for name in sources})
-        return [json.dumps(report).encode()] * len(inputs)
-
-    data = exchange(shutil.which("oxlint"), profile, digest, submit)
-    if data is not None:
-        try:
-            report = json.loads(data)
-            if isinstance(report, dict) and isinstance(report.get("diagnostics"), list):
-                return report  # Batch.diagnostics validates count and exact names.
-        except ValueError:
-            pass
-    return run(sources, labels, check_tests, timeout=timeout)
-
-
 class Batch:
-    group_oxlint = staticmethod(group_oxlint)
-
     def __init__(self, groups, workspace, deadline, read_source):
         self.workspace = workspace
         self.deadline = deadline
@@ -109,12 +83,39 @@ class Batch:
         self.pending.update((p, (sources[p], rows)) for p, rows in results.items() if p != path)
         return results[path]
 
+    def _lint_timeout(self, limit):
+        # Recompute after election or a missed reply, preserving individual fallback.
+        timeout = min(limit, self.deadline - time.monotonic() - 0.8)
+        if timeout < 0.25:
+            raise TimeoutError
+        return timeout
+
+    def group_oxlint(self, sources, labels, check_tests, *, timeout, run, exchange, config):
+        # Existing multi-path edits already fill a batch. Share only identical
+        # ordered invocations, including every generated name and source byte.
+        digest = hashlib.sha256(json.dumps(list(sources.items())).encode()).hexdigest()
+        profile = ("oxlint-group", digest, config, labels, check_tests)
+
+        def submit(inputs):
+            if any(value != digest for value in inputs):
+                raise ValueError("different Oxlint group")
+            report = run(sources, labels, check_tests, timeout=self._lint_timeout(min(timeout, 1)))
+            split_oxlint(report, {name: name for name in sources})
+            return [json.dumps(report).encode()] * len(inputs)
+
+        data = exchange(shutil.which("oxlint"), profile, digest, submit)
+        if data is not None:
+            try:
+                report = json.loads(data)
+                if isinstance(report, dict) and isinstance(report.get("diagnostics"), list):
+                    return report  # Batch.diagnostics validates count and exact names.
+            except ValueError:
+                pass
+        return run(sources, labels, check_tests, timeout=self._lint_timeout(timeout))
+
     def diagnostics(self, path, text, run, labels, check_tests):
         def submit(sources):
-            # Leave time in the original deadline for the first individual scan.
-            timeout = min(2, self.deadline - time.monotonic() - 0.8)
-            if timeout < 0.25:
-                raise TimeoutError
+            timeout = self._lint_timeout(2)
             names = {f"source{i}{p.suffix.lower()}": p for i, p in enumerate(sources)}
             report = run({name: sources[p] for name, p in names.items()}, labels, check_tests, timeout=timeout)
             return split_oxlint(report, names)

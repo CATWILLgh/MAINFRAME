@@ -570,8 +570,12 @@ contents match. Keep Fallow audits and completion checks independent.
 
 Use temporary owner-only FIFOs. Wait 28 ms for peers, release the election
 lock before scanning and cap shared work at two seconds, reserving 2.85
-seconds for individual checks and security recovery. Reject missing or
-foreign targets, partial replies and changed launchers. Require the exact
+seconds for individual checks and security recovery. Late leaders leave
+unclaimed requests for peers. During the reserve, followers can consume
+an already buffered reply without waiting. Recompute the Oxlint batch
+timeout after a missed exchange to preserve 0.8 seconds for individual
+fallback. Reject missing or foreign targets, partial replies and changed
+launchers. Require the exact
 [Semgrep target manifest](quality/semgrep_batch.py). On failure or limited
 capacity use normal scanning within the original deadline. Each caller
 interprets its own diagnostics, verifies revisions and owns its receipts,

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -102,8 +103,54 @@ class TransportTests(unittest.TestCase):
         self.assertLessEqual(waited[0], 5 - peers.RESERVE)
         self.assertLessEqual(waited[1], 4 - peers.RESERVE)
 
+    def test_descheduled_leader_leaves_younger_requests_available(self):
+        # The candidate had time at publication but lost it before election.
+        clock = [100.0]
+        with peers._directory(self.state) as folder, ExitStack() as stack:
+            key = "a" * 64
+            prefix = key + "." + "b" * 32
+            ready = folder / (prefix + ".ready")
+            peers._pipe(stack, folder / (prefix + ".out"))
+            peers._pipe(stack, ready)
+            writer = peers._open(ready, os.O_WRONLY)
+            stack.callback(os.close, writer)
+            os.write(writer, b"younger")
+
+            def deschedule(_):
+                clock[0] += 2
+
+            with patch.object(peers, "time", SimpleNamespace(
+                    monotonic=lambda: clock[0], sleep=deschedule, time=time.time)):
+                result = peers._exchange(folder, key, "old", b"old", 105, self.fail)
+            self.assertIsNone(result)
+            self.assertTrue(ready.exists())
+            submitted = []
+
+            def submit(items):
+                submitted.extend(items)
+                return [b"[]" for _ in items]
+
+            self.assertEqual(peers._exchange(folder, key, "new", b"new", time.monotonic() + 5, submit), b"[]")
+            self.assertEqual(submitted, ["new", "younger"])
+
+    def test_late_follower_consumes_only_ready_valid_output_without_waiting(self):
+        with ExitStack() as stack:
+            reader, writer = os.pipe()
+            stack.callback(os.close, reader)
+            stack.callback(os.close, writer)
+            remaining = time.monotonic() + 1
+            with patch.object(peers.select, "select", wraps=peers.select.select) as poll:
+                self.assertIsNone(peers._receive(reader, b"target", remaining))
+                os.write(writer, peers._stamp(b"other", b"[]"))
+                self.assertIsNone(peers._receive(reader, b"target", remaining))
+                os.write(writer, peers._stamp(b"target", b"[]"))
+                self.assertEqual(peers._receive(reader, b"target", remaining), b"[]")
+                self.assertTrue(all(call.args[-1] == 0 for call in poll.call_args_list))
+                os.write(writer, peers._stamp(b"target", b"[]"))
+                self.assertIsNone(peers._receive(reader, b"target", time.monotonic() - 1))
+
     def test_leader_process_exit_returns_no_result_and_removes_pipes(self):
-        def take_and_exit(ready, key, stack, targets):
+        def take_and_exit(ready, key, stack, targets, cutoff):
             # Leave the response writer open until the simulated crash.
             script = """
 import os, sys

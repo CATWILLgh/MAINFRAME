@@ -89,6 +89,33 @@ class NodeBatchTests(unittest.TestCase):
                 self.assertTrue(result[paths[0]].rows[0].blocking)
                 self.assertFalse(result[paths[1]].rows)
 
+    def test_slow_peer_does_not_spend_individual_fallback_on_local_batch(self):
+        paths = self.files({"a.ts": "eval(input);", "b.ts": "const safe = 1;"})
+        clock = [0.0]
+        calls = []
+        run = q.subprocess.run
+
+        def delayed(*args):
+            clock[0] = 3.5
+            return None
+
+        def stall(command, **kwargs):
+            calls.append(kwargs["timeout"])
+            if len(calls) == 1:
+                clock[0] += kwargs["timeout"]
+                raise q.subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return run(command, **kwargs)
+
+        with patch.object(q.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(q, "_peer_result", side_effect=delayed), \
+                patch.object(q.subprocess, "run", side_effect=stall):
+            scans = q._read_edit_scans(paths, self.root, 5, self.root)
+        self.assertAlmostEqual(calls[0], 0.7)
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(scans[paths[0]].rows[0].blocking)
+        self.assertFalse(scans[paths[1]].rows)
+        self.assertFalse(any(scan.issues for scan in scans.values()))
+
     def test_slow_batch_reserves_time_for_individual_scan_and_stops_batching(self):
         paths = self.files({f"p{i}.ts": "eval(input);" for i in range(10)})
         clock = [0.0]

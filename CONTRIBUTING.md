@@ -304,7 +304,10 @@ for directories outside Git.
 For [concurrent scanner launches](hooks/quality/scan_peers.py), hook discovery
 runs `test_peer_transport`, `test_scan_peers` and `test_semgrep_batch`. Require
 individual-scan parity, isolated receipts, bounded admission, exact manifests,
-fallback after interruption and cleanup. Use `--case mixed` to alternate
+fallback after interruption and cleanup. Delayed leaders must leave younger
+requests available. Delayed followers may take validated queued replies
+without waiting. `test_node_batch` checks the remaining fallback budget
+after a missed exchange. Use `--case mixed` to alternate
 clean files, Oxlint, Semgrep and both on worker-specific lines. In a separate
 run add `--count-launches` to count analyzer starts across all four phases
 via temporary shims. This adds overhead. Compare [registered callback

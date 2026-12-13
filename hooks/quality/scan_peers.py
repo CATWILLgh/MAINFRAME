@@ -103,7 +103,7 @@ def _take(ready, stack):
         os.close(source)
 
 
-def _claim(ready, key, stack, targets):
+def _claim(ready, key, stack, targets, cutoff):
     # Serialize election only. Bound contention and never hold this lock
     # while waiting for results, a scanner slot or an analyzer.
     fd = os.open(ready.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -122,6 +122,9 @@ def _claim(ready, key, stack, targets):
             ready.unlink()
         except FileNotFoundError:
             return None  # Another callback owns this request.
+        # A descheduled leader must leave younger requests for the next group.
+        if time.monotonic() >= cutoff:
+            return []
         peers = []
         stale = time.time() - 60
         with os.scandir(ready.parent) as entries:
@@ -136,6 +139,8 @@ def _claim(ready, key, stack, targets):
                     if info.st_mtime < stale:
                         _remove(Path(entry))
                     elif candidate:
+                        if time.monotonic() >= cutoff:
+                            break
                         item, writer = _take(Path(entry), stack)
                         peers.append((item, writer))
                         targets.setdefault(item, len(targets))
@@ -154,8 +159,10 @@ def _stamp(data, result):
 
 
 def _receive(fd, data, deadline):
-    remaining = deadline - time.monotonic() - RESERVE
-    if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+    remaining = deadline - time.monotonic()
+    # A reply may already be buffered when the follower gets CPU again.
+    # Inside the fallback reserve, poll once without waiting.
+    if remaining <= 0 or not select.select([fd], [], [], max(0, remaining - RESERVE))[0]:
         return None
     packet = os.read(fd, MAX_REPLY + 37)
     result = packet[36:]
@@ -179,10 +186,11 @@ def _exchange(folder, key, text, data, deadline, submit):
         time.sleep(WINDOW)
         # Only exact matches inside the same tool, rule and workspace profile.
         targets = {text: 0}
-        peers = _claim(ready, key, stack, targets)
+        cutoff = deadline - RESERVE - 0.25
+        peers = _claim(ready, key, stack, targets, cutoff)
         if peers is None:
             return _receive(output, data, deadline)
-        if not peers or deadline - time.monotonic() < RESERVE + 0.25:
+        if not peers or time.monotonic() >= cutoff:
             return None
         results = submit(list(targets))
         if len(results) != len(targets) or not all(isinstance(r, bytes) for r in results):
