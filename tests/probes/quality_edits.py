@@ -37,18 +37,28 @@ def edit(product, root, index, case):
         old = f"  return {base};"
         new = f"  return new Promise(async resolve => resolve({index}));"
         before = f"export function work{base}() {{\n{old}\n}}\n"
+        if case == "update-pair":
+            old = "  const value = 0;\n" + old
+            new = "  const value = 1;\n" + new
+            before = f"export function work{index}() {{\n{old}\n}}\n"
         if case == "update-complexity":
             new = "  " + "".join(f"if (v === {i}) return {i}; " for i in range(35)) + "return -1;"
             before = (f"export function inherited{index}(v) {{\n{new.replace('===', '>')}\n}}\n"
                       f"export function work{index}(v) {{\n{old}\n}}\n")
-        if case == "update-threshold":
+        if case in ("update-threshold", "update-pair-threshold"):
+            if case == "update-pair-threshold":
+                old = "  const value = 0;\n" + old
             before = (f"export function work{index}(v) {{\n"
                       + "".join(f"  if (v === {i}) return {i};\n" for i in range(15))
                       + old + "\n}\n")
             new = f"  return v === 15 ? 15 : {index};"
+            if case == "update-pair-threshold":
+                new = "  const value = 1;\n" + new
         path.write_text(before)
         if product == "codex":
-            change = f"*** Begin Patch\n*** Update File: {name}\n@@\n-{old}\n+{new}\n*** End Patch\n"
+            removed = old.replace("\n", "\n-")
+            added = new.replace("\n", "\n+")
+            change = f"*** Begin Patch\n*** Update File: {name}\n@@\n-{removed}\n+{added}\n*** End Patch\n"
             data.update(agent_id=operation, tool_name="apply_patch", tool_input={"command": change})
             response = {"ok": True}
         else:

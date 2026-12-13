@@ -336,6 +336,11 @@ clean files, Oxlint, Semgrep and both on worker-specific lines. In a separate
 run add `--count-launches` to count analyzer starts across all four phases
 via temporary shims. This adds overhead. Compare [registered callback
 measurements](.docs/hooks/callback-latency.md) without counters.
+For Fallow use `--git --check-snapshot` with `update-pair` and
+`update-pair-threshold` as separate cases. Require zero checkouts for the
+empty screen and one private checkout for positive attribution on each
+adapter. Hook discovery runs `test_fallow_screen` for incomplete screens,
+ownership, interruptions and deadline sharing.
 
 ```sh
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --workers 1 2 50 --git

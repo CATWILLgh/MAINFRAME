@@ -147,7 +147,8 @@ class QualityBudgetTests(unittest.TestCase):
 
     def test_concurrent_complexity_requires_exact_owned_clone_only_with_git(self):
         paths = [Path("service0.ts")]
-        for case, line, size in (("complexity", 1, 37), ("update-complexity", 4, 6), ("update-threshold", 1, 17)):
+        for case, line, size in (("complexity", 1, 37), ("update-complexity", 4, 6), ("update-threshold", 1, 17),
+                                 ("update-pair-threshold", 1, 18)):
             with self.subTest(case=case):
                 complexity = f"  - complexity: service0.ts:{line} `work0` (cyclomatic 17)"
                 warning = ("  - unused file: service0.ts\n" if case == "complexity" else "") + complexity

@@ -25,6 +25,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import stat
@@ -394,10 +395,18 @@ def edit_diff(before: list[str], after: list[str], *, fromfile: str, tofile: str
 
 def _screen_update(root: Path, path: Path, diff: str) -> bool:
     relative = path.relative_to(root).as_posix()
-    # Larger patches are more likely to pay for both passes. Limit the
-    # shortcut to a single line replacement in an adapter-generated hunk.
-    if (not diff.startswith(f"--- a/{relative}\n+++ b/{relative}\n@@ ")
-            or diff.count("\n-") != 1 or diff.count("\n+") != 2 or "\ndiff --git " in diff):
+    # One short, balanced replacement with the exact adapter hunk counts.
+    prefix = f"--- a/{relative}\n+++ b/{relative}\n"
+    if not diff.startswith(prefix) or not diff.endswith("\n"):
+        return False
+    header, _, body = diff[len(prefix):-1].partition("\n")
+    match = re.fullmatch(r"@@ -([1-9][0-9]*(?:,([1-9][0-9]*))?) \+\1 @@", header)
+    if not match:
+        return False
+    lines = body.split("\n")
+    signs = "".join(line[:1] for line in lines)
+    if (len(signs) != len(lines) or signs.strip(" ") not in ("-+", "--++")
+            or len(lines) - signs.count("+") != int(match[2] or 1)):
         return False
     # An opted-in Impact store records every audit, including the screen.
     try:
@@ -457,11 +466,15 @@ def _run_snapshot(args, root, env, diff, remaining):
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         try:
             stdout, stderr = child.communicate(diff, timeout=remaining)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        except BaseException:
+            # The private checkout must outlive the group. Never signal an
+            # ID that may already have been reused after a launcher exit.
+            if child.returncode is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
             raise
         return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
 

@@ -25,10 +25,12 @@ CASES = {
     "combined": ("TLS verification disabled", "Node DB resource:", "Node concurrency:"),
     "security": ("TLS verification disabled",),
     "complexity": ("complexity:",),
+    "update-pair": ("no-async-promise-executor",),
     "update-overlap": ("no-async-promise-executor",),
     "update": ("no-async-promise-executor",),
     "update-complexity": ("complexity:",),
     "update-threshold": ("complexity:",),
+    "update-pair-threshold": ("complexity:",),
     "batch": ("no-async-promise-executor",) + (("work7", "100 -> 101") if BINARY else ()),
 }
 
@@ -100,13 +102,13 @@ def _location(case, label, paths, index):
     if case == "batch" and label in ("work7", "100 -> 101"):
         return f"  - TypeScript function: {paths[7].name}:1 `work7` "
     line = ({"TLS verification disabled": 6, "Node DB resource:": 4, "Node concurrency:": 7}[label]
-            if case == "combined" else {"security": 1, "update": 2, "batch": 100}[case])
+            if case == "combined" else {"security": 1, "update": 2, "update-pair": 3, "batch": 100}[case])
     return f"  - {paths[0].name}:{line} — "
 
 
 def _consume_clones(case, workers, paths, rows):
     # Concurrent workers introduce the same branches in distinct files.
-    sizes = {"complexity": 37, "update-complexity": 6, "update-threshold": 17}
+    sizes = {"complexity": 37, "update-complexity": 6, "update-threshold": 17, "update-pair-threshold": 18}
     if case == "batch" and workers == 1:
         clones = {f"  - duplication: {path.name}:2 (99 lines)" for path in paths}
         clone = next((row for row in rows if row in clones), None)
@@ -162,7 +164,7 @@ def finding_issues(message, case, index, paths, git, *, workers=1):
                    "growth review", "Modern web review", "protection unavailable")
         reasons = [key for key in reasons if key in message]
         problems.append("unavailable " + ", ".join(reasons) if reasons else "unavailable")
-    if case == "update" and "Fallow" in message:
+    if case in ("update", "update-pair") and "Fallow" in message:
         problems.append("unexpected Fallow advice")
 
     return problems
@@ -239,7 +241,7 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False, p
                 calls = trace.read_bytes() if trace.is_file() else b""
                 if b"built-in: git worktree " in calls:
                     problems.append("registered Git worktree command")
-                if calls.count(b"built-in: git read-tree ") != int(case != "update"):
+                if calls.count(b"built-in: git read-tree ") != int(case not in ("update", "update-pair")):
                     problems.append("unexpected HEAD snapshot count")
                 if b"built-in: git diff --name-only HEAD" not in calls:
                     problems.append("missing changed-path discovery")

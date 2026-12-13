@@ -908,7 +908,8 @@ verified file creation with a `/dev/null` before path. If Fallow cannot resolve
 same timeout. Go straight to this complexity check for one verified creation
 clearly outside Git. Keep audit first for uncertain discovery or Git overrides.
 With a Git baseline, audit preserves import graphs and clone comparisons.
-For one line replaced in a diff of at most 1 KiB, without whole-file ownership
+For one or two consecutive lines replaced by the same number of lines
+in a single hunk of at most 1 KiB including headers, without whole-file ownership
 or a Fallow Impact store, the verified 2.92.1 launcher can check the current tree first
 with `--gate all`. Only a complete report with no candidate in any relevant
 category can end the check early. Ignore unused files on partial edits.

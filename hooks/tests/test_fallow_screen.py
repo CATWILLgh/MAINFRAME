@@ -93,3 +93,34 @@ class FallowScreenTests(unittest.TestCase):
             result, calls = self.invoke(report(), **options)
             self.assertIn("import cycle", result.advisory or "")
             self.assertNotIn("MAINFRAME_FALLOW_SCREEN", calls[0]["env"])
+
+    def test_paired_replacement_screens_only_one_balanced_hunk(self):
+        pair = DIFF.replace("-1 +1", "-1,2 +1,2").replace("-a\n+b", "-a\n-c\n+b\n+d")
+        result, calls = self.invoke(SCREEN, patch=pair)
+        self.assertEqual(result, FALLOW.FallowResult())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["env"]["MAINFRAME_FALLOW_SCREEN"], "1")
+        candidate = {**SCREEN, "complexity": {"findings": [{"path": "src/new.ts"}]}}
+        result, calls = self.invoke(candidate, ATTRIBUTED, patch=pair)
+        self.assertIn("import cycle", result.advisory or "")
+        self.assertEqual(len(calls), 2)
+        for invalid in (pair + DIFF, pair.replace("-1,2", "-1,3"), pair.replace("+1,2", "+1"), pair + "+extra\n",
+                        pair.replace("-c", "@@"), pair.replace("-c", "-c\n-x")):
+            result, calls = self.invoke(ATTRIBUTED, patch=invalid)
+            self.assertNotIn("MAINFRAME_FALLOW_SCREEN", calls[0]["env"])
+            self.assertIn("import cycle", result.advisory or "")
+
+    def test_snapshot_interruption_does_not_leave_live_group_or_signal_reaped_pid(self):
+        for status in (None, 0):
+            child = mock.MagicMock(pid=321, returncode=status)
+            child.__enter__.return_value = child
+            child.communicate.side_effect = KeyboardInterrupt
+            with mock.patch.object(subprocess, "Popen", return_value=child), \
+                    mock.patch.object(FALLOW.os, "killpg") as stop:
+                with self.assertRaises(KeyboardInterrupt):
+                    FALLOW._run_snapshot(["fallow"], self.root, {}, DIFF, 1)
+            if status is None:
+                stop.assert_called_once_with(child.pid, FALLOW.signal.SIGKILL)
+                child.wait.assert_called_once_with()
+            else:
+                stop.assert_not_called()
