@@ -34,7 +34,8 @@ Use the simplest operation that protects the rule under that sequence.
 ## Bound contention and prove progress
 
 Acquire only necessary locks in a consistent order. Keep the protected work
-short. Move slow preparation outside and revalidate mutable inputs inside.
+short. Measure acquisition to release across slow paths. Move preparation
+outside when safe and recheck mutable inputs after acquiring or reacquiring.
 Release connections and locks before quota waits, retries or network calls
 unless a required protocol justifies the measured capacity cost. Bound pool,
 lock and statement waits within the caller's deadline. Ensure cancellation

@@ -29,6 +29,9 @@ Choose helper boundaries that preserve borrows and drop order. Avoid cloning
 or extending lock lifetimes just to shorten a function.
 
 For competing database operations check [transactions](../mainframe-testing/references/transactions.md).
+Check [query counts and pool waits](../mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking)
+for per-item or repeated fetches. SQLx rolls back an unfinished transaction
+on drop. Check the commit result before acknowledging success.
 For shared or dependent API work check [provider queues](../mainframe-testing/references/provider-queues.md).
 Use the shared [migration method](../mainframe-testing/references/migrations.md)
 with the crate's database client and runner for schema, migration, index

@@ -150,10 +150,10 @@ The native launchers use the shared runtime path. Plan reports missing support
 without mutation. Apply and verify check the actual executable and report its
 version. Preparation and verification check executable versions and required
 modules; newer stable candidates also pass bounded compatibility samples.
-Both Desktop installers ship [Go database and lock rules](../../../hooks/quality/go_database.py)
-under `detectors/quality/` with the code-quality hook. They reuse managed
-Semgrep without a Go SDK, Rust acceleration or repository dependencies.
-Probe resource discards, repeated reads and waits, including a released lock.
+Both Desktop installers ship the [database and lock rules](../../../hooks/README.md#database-and-lock-advice)
+under `detectors/quality/` with the code-quality hook. They reuse Python and
+managed Semgrep without project dependencies, SDKs or Rust acceleration.
+Probe the shipped Semgrep parsers and preserve standalone Node security review.
 Keep hook execution bounded with isolated scanner configuration and disabled
 telemetry. Check a new tool release against the full hook suite before raising
 the tested minimum or changing the provisioned release.

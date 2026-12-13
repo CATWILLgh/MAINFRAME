@@ -122,7 +122,7 @@ if err := {CALL.replace("&name", "&second")}; err != nil {{ return err }}
             f'for rows.Next() {{ rows.Scan(&other); {CALL} }}',
             f'for _, id := range ids {{ callbacks = append(callbacks, func() {{ {CALL} }}) }}',
             f'for _, id := range ids {{ return {CALL} }}',
-            f'for _, id := range ids {{ pool.Exec(ctx, "UPDATE t SET value = 0 WHERE id=$1", id) }}',
+            'for _, id := range ids { pool.Exec(ctx, "UPDATE t SET value = 0 WHERE id=$1", id) }',
         ]
         self.assertEqual(scan(function('\n'.join(cases))), [])
 
@@ -147,7 +147,7 @@ if err := {CALL.replace("&name", "&second")}; err != nil {{ return err }}
                 (state / f"{name}.json.lock").mkdir(mode=0o700)
             deadline = q._SCAN_DEADLINE.set(time.monotonic() + 0.3)
             try:
-                with q._go_scan_slot(state):
+                with q._database_scan_slot(state):
                     pass
             finally:
                 q._SCAN_DEADLINE.reset(deadline)

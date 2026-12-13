@@ -1358,6 +1358,7 @@ class CodeQualityTests(unittest.TestCase):
         )
         command = run.call_args.args[0]
         self.assertIn("--disable-nested-config", command)
+        self.assertIn("--threads=1", command)
         self.assertIn("--no-ignore", command)
 
     def test_semgrep_prefilter_and_scanner_are_bounded_and_telemetry_free(self) -> None:

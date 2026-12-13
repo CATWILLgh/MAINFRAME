@@ -19,18 +19,20 @@ MAPPED_ROLES = READ_ONLY_ROLES | {
 }
 
 
+DATABASE_RULES = tuple(f"quality/{name}_database.py" for name in ("go", "node", "python", "rust", "statement"))
+
+
 def quality_support(root: Path, hooks: Path) -> dict:
-    """Ship the same private quality companions with both Desktop bridges."""
-    rules = regular_bytes(root / "hooks/quality/go_database.py")
-    if not rules:
-        raise Conflict("Missing Go database rules for the code-quality hook.")
-    detectors = hooks / "detectors"
+    """Ship only the named, regular companions with both Desktop bridges."""
+    files = {"function_metrics.py": Path(__file__).with_name("function_metrics.py").read_bytes()}
+    for relative in DATABASE_RULES:
+        rules = regular_bytes(root / "hooks" / relative)
+        if not rules:
+            raise Conflict(f"Missing database rules for the code-quality hook: {relative}")
+        files[relative] = rules
     return {
-        detectors / relative: (data, 0o600, "hooks.mainframe-code-quality", False)
-        for relative, data in (
-            ("quality/go_database.py", rules),
-            ("function_metrics.py", Path(__file__).with_name("function_metrics.py").read_bytes()),
-        )
+        hooks / "detectors" / relative: (data, 0o600, "hooks.mainframe-code-quality", False)
+        for relative, data in files.items()
     }
 
 

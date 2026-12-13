@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from installer import runtime
+from installer.shared import DATABASE_RULES
 from installer.codex import Codex, CURRENT_DESKTOP_RUNTIME as CODEX
 from installer.zcode import ZCode, CURRENT_DESKTOP_RUNTIME as ZCODE, hook_registration, TODO_HOOK
 from installer.core import Conflict, digest, transact
@@ -139,6 +140,47 @@ class NativeDispatchTests(unittest.TestCase):
             return shlex.split(hook["command"]) if product == "codex" else [hook["command"], *hook["args"]]
 
         return command
+
+    def test_database_companions_in_registered_desktop_callbacks(self):
+        cases = {
+            "store.py": ("import sqlite3\nsqlite3.connect(path)\n", "Python DB resource:"),
+            "store.ts": ("import { Pool } from 'pg';\nconst pool = new Pool();\n"
+                         "async function load() { await pool.connect(); }\n", "Node DB resource:"),
+            "store.rs": ("async fn run(pool: &sqlx::PgPool) -> Result<(), Error> {\n"
+                         "let _ = pool.begin().await?;\nOk(())\n}\n", "Rust DB resource:"),
+            "Store.java": ("import java.sql.DriverManager;\nclass Store { void open() throws Exception {\n"
+                           "DriverManager.getConnection(url);\n} }\n", "JDBC DB resource:"),
+            "store.kt": ("import java.sql.DriverManager\nfun open() {\n"
+                         "DriverManager.getConnection(url)\n}\n", "JDBC DB resource:"),
+            "store.php": ("<?php\nfunction load(PDO $db) { $db->beginTransaction(); sleep(2); }\n",
+                          "PDO DB wait:"),
+        }
+        with patch.object(runtime, "_managed_python", side_effect=AssertionError("install Semgrep before tests")):
+            self.assertTrue(runtime.ensure(self.home, ("semgrep",))["ready"])
+        for product in ("codex", "zcode"):
+            adapter = self.adapter(product)
+            self.apply(adapter)
+            command = self.quality_commands(adapter, product)
+            work = self.home / product
+            work.mkdir()
+            env = dict(os.environ, HOME=str(self.home), PYTHONPATH="")
+            for name, (source, label) in cases.items():
+                with self.subTest(product=product, file=name):
+                    path = work / name
+                    data = dict(session_id="test", tool_use_id=name, cwd=str(work))
+                    if product == "codex":
+                        change = (f"*** Begin Patch\n*** Add File: {name}\n"
+                                  + "".join("+" + line for line in source.splitlines(True)) + "*** End Patch\n")
+                        data.update(tool_name="apply_patch", tool_input={"command": change})
+                    else:
+                        data.update(tool_name="Write", tool_input={"file_path": str(path), "content": source})
+                    run(command("PreToolUse"), dict(data, hook_event_name="PreToolUse"), cwd=work, env=env)
+                    path.write_text(source)
+                    post = dict(data, hook_event_name="PostToolUse", tool_response={"ok": True})
+                    out = run(command("PostToolUse"), post, cwd=work, env=env)
+                    self.assertIn(label.encode(), out)
+                    self.assertFalse(run(command("PostToolUse"), post, cwd=work, env=env))
+                    self.assertFalse(run(command("Stop"), dict(data, hook_event_name="Stop"), cwd=work, env=env))
 
     def test_go_read_rules_ship_with_standard_desktop_callbacks(self):
         # Prepare the real shared shim, then remove Semgrep from the caller's PATH.
@@ -444,15 +486,16 @@ class NativeDispatchTests(unittest.TestCase):
         self.apply(adapter)
         adapter.version = "4.2.0.11320"
         self.apply(adapter)
-        # First scoped upgrade from a receipt predating both companions.
+        # First scoped upgrade from a receipt predating the quality companions.
         metrics = adapter.hooks / "detectors/function_metrics.py"
         rules = adapter.hooks / "detectors/quality/go_database.py"
+        companions = [metrics, *(adapter.hooks / "detectors" / name for name in DATABASE_RULES)]
         previous = adapter.receipt()
-        for companion in (metrics, rules):
+        for companion in companions:
             del previous["files"][str(companion)]
         previous["directories"].remove(str(rules.parent))
         adapter.receipt_path.write_text(json.dumps(previous))
-        for companion in (metrics, rules):
+        for companion in companions:
             invoke("plan", *flags, fails=True)  # Existing unowned support must be preserved.
             companion.unlink()
         rules.parent.rmdir()
@@ -469,7 +512,10 @@ class NativeDispatchTests(unittest.TestCase):
         detector.write_bytes(detector.read_bytes() + b"\n")
         handoff = invoke("apply", *flags)["native_acceptance"]
         self.assertIn(str(rules.parent), adapter.receipt()["directories"])
-        self.assertEqual(rules.read_bytes(), (self.root / "hooks/quality/go_database.py").read_bytes())
+        for name in DATABASE_RULES:
+            path = adapter.hooks / "detectors" / name
+            self.assertEqual(path.read_bytes(), (self.root / "hooks" / name).read_bytes())
+            self.assertTrue(adapter.receipt()["files"][str(path)]["owned"])
         for event in ("Bash", "TODO", "Stop", "Edit", "Fallow"):
             self.assertIn(event, handoff)
         self.assertEqual((adapter.hooks / "detectors" / detector.name).read_bytes(), detector.read_bytes())

@@ -1610,6 +1610,7 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
             "-A",
             "all",
             "--disable-nested-config",
+            "--threads=1",
             "--no-ignore",
             "--format=json",
         ]
@@ -2215,19 +2216,49 @@ def _semgrep_security_findings(
     return _semgrep_findings(text, extension, _SEMGREP_CONFIG, _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL)
 
 
-@lru_cache(maxsize=1)
-def _go_database_rules():
-    path = Path(__file__).parent / "quality/go_database.py"
+_DB_CHANNEL = "database-advice"
+_DB_OWNERS = {
+    ".go": "go", ".py": "python", ".rs": "rust",
+    **dict.fromkeys(_NODE_EXTENSIONS, "node"),
+    **dict.fromkeys(_PHP_EXTENSIONS, "php"),
+    ".java": "jdbc", ".kt": "jdbc", ".kts": "jdbc",
+}
+_DB_SUFFIXES = {".mts": ".ts", ".cts": ".ts", ".mjs": ".js", ".cjs": ".js",
+                ".kts": ".kt", ".phtml": ".php"}
+
+
+def _database_candidate(text, extension):
+    owner = _DB_OWNERS.get(extension)
+    if owner == "go":
+        return ("database/sql" in text or "github.com/jackc/pgx/v5" in text or
+                ("sync" in text and "Lock" in text and ("net/http" in text or "time" in text)))
+    if owner == "python":
+        return ("sqlite3" in text or "psycopg" in text or "asyncpg" in text or
+                ("Lock" in text and ("threading" in text or "asyncio" in text)))
+    if owner == "node":
+        return "'pg'" in text or '"pg"' in text or "@prisma/client" in text
+    if owner == "rust":
+        return "sqlx" in text or "Mutex" in text or "RwLock" in text
+    if owner == "jdbc":
+        return "java.sql" in text or "javax.sql" in text
+    if owner == "php":
+        return "PDO" in text
+    return False
+
+
+@lru_cache(maxsize=len(_DB_OWNERS))
+def _database_module(owner):
+    path = Path(__file__).parent / "quality" / f"{owner}_database.py"
     if path.parent.is_symlink() or path.is_symlink():
-        raise RuntimeError("linked Go rules")
-    spec = importlib.util.spec_from_file_location("mainframe_go_database", path)
+        raise RuntimeError("linked database rules")
+    spec = importlib.util.spec_from_file_location(f"mainframe_{owner}_database", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.rules_for
+    return module
 
 
 @contextmanager
-def _go_scan_slot(state: Path | None):
+def _database_scan_slot(state: Path | None, *, reserve=0.0):
     """Bound concurrent native scans per private adapter state, across processes."""
     deadline = _SCAN_DEADLINE.get()
     if state is None or deadline is None:
@@ -2238,6 +2269,7 @@ def _go_scan_slot(state: Path | None):
     slots = [state / (hashlib.sha256(f"go-db-slot:{i}".encode()).hexdigest()[:32] + ".json.lock")
              for i in range(8)]
     offset, attempts = os.getpid(), len(slots)
+    deadline -= reserve
     while time.monotonic() < deadline:
         for _ in range(attempts):
             offset += 1
@@ -2248,17 +2280,37 @@ def _go_scan_slot(state: Path | None):
         # Sweep once, then probe a pair per tick to limit filesystem contention.
         attempts = 2
         time.sleep(min(0.025, max(0, deadline - time.monotonic())))
-    raise _ScanBudgetExpired("Go database scan admission timed out")
+    raise _ScanBudgetExpired("Database scan admission timed out")
+
+
+def _database_findings(text, extension, state=None):
+    if extension == ".go":
+        return _go_db_findings(text, state)
+    owner = _DB_OWNERS[extension]
+    module = _database_module("statement" if owner in ("jdbc", "php") else owner)
+    if owner == "python":
+        lines = text.splitlines()
+        return [_occurrence(label, line, "scanner", _line_excerpt(lines, line, line),
+                            channel=_DB_CHANNEL, blocking=False)
+                for line, label in module.findings(text)]
+
+    suffix = _DB_SUFFIXES.get(extension, extension)
+    rules, labels = module.rules_for(text, suffix) if owner in ("jdbc", "php") else module.rules_for(text)
+    security = owner == "node" and _semgrep_candidate(text)
+    if security:
+        rules = rules + _SEMGREP_CONFIG["rules"]
+        labels = {**labels, **_SEMGREP_LABELS}
+    if not rules:
+        return []
+    with _database_scan_slot(state, reserve=0.8 if security else 0.0):
+        return _semgrep_findings(text, suffix, {"rules": rules}, labels, _DB_CHANNEL, native=True)
 
 
 def _go_db_findings(text: str, state: Path | None = None) -> list[Occurrence]:
-    try:
-        rules, labels = _go_database_rules()(text)
-    except (ImportError, SyntaxError) as error:
-        raise RuntimeError("invalid Go rules") from error
+    rules, labels = _database_module("go").rules_for(text)
     if not rules:
         return []
-    with _go_scan_slot(state):
+    with _database_scan_slot(state):
         return _semgrep_findings(text, ".go", {"rules": rules}, labels, _SEMGREP_GO_CHANNEL, native=True)
 
 
@@ -2269,7 +2321,7 @@ def _semgrep_findings(
     executable = shutil.which("semgrep")
     if executable is None:
         raise RuntimeError("semgrep unavailable")
-    # The pinned native CLI avoids Python startup for this narrow Go check.
+    # The pinned native CLI avoids Python startup for database candidates.
     native_cli = ["--experimental"] if native else []
     with tempfile.TemporaryDirectory(prefix="mainframe-semgrep-") as directory:
         root = Path(directory)
@@ -2360,7 +2412,8 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
                 row,
                 "scanner",
                 _line_excerpt(lines, row, end_row),
-                channel=(_GO_HOLD_CHANNEL if rule_id.startswith("mainframe.go.hold-") else
+                channel=(_SEMGREP_SECURITY_CHANNEL if rule_id in _SEMGREP_LABELS else
+                         _GO_HOLD_CHANNEL if rule_id.startswith("mainframe.go.hold-") else
                          _GO_READ_CHANNEL if channel == _SEMGREP_GO_CHANNEL
                          and rule_id.endswith(("-loop", "-repeat")) else channel),
                 blocking=False,
@@ -2472,14 +2525,18 @@ def _try_claim(lock: Path, *, lease=True):
     try:
         lock.mkdir(mode=0o700)
     except FileExistsError:
-        try:
-            stale = lock.lstat()
-            if lease and time.time() - stale.st_mtime <= LOCK_MAX_AGE_SECONDS:
+        # Only state leases depend on the previously observed inode. For
+        # scan slots the live flock and current path identity alone decide
+        # ownership, including cleanup of a just-recreated directory.
+        if lease:
+            try:
+                stale = lock.lstat()
+            except FileNotFoundError:
                 yield False
                 return
-        except FileNotFoundError:
-            yield False
-            return
+            if time.time() - stale.st_mtime <= LOCK_MAX_AGE_SECONDS:
+                yield False
+                return
     try:
         fd = os.open(lock, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError:
@@ -2697,12 +2754,14 @@ def _scan_source(
     workspace: Path,
     *,
     include_advisory: bool,
+    state: Path | None = None,
 ) -> ScanResult:
     text = source.text
     rows: list[Occurrence] = []
     channels: set[str] = set()
     issues: list[ScanIssue] = []
 
+    db_candidate = include_advisory and _database_candidate(text, extension)
     marker_rows = _scan_text(text, extension)
     if marker_rows is None:
         issues.append(
@@ -2755,16 +2814,29 @@ def _scan_source(
                 )
             )
         if include_advisory:
-            try:
-                rows.extend(_semgrep_security_findings(text, extension))
-                channels.add(_SEMGREP_SECURITY_CHANNEL)
-            except Exception:
-                issues.append(
-                    ScanIssue(
-                        "scanner:semgrep-security",
-                        "Semgrep security advice is unavailable for a candidate change.",
-                    )
-                )
+            admission_timeout = False
+            if db_candidate and _semgrep_candidate(text):
+                # Brief contention should not launch a standalone process per
+                # caller. Reserve time for security if the combined pass fails.
+                try:
+                    rows.extend(_database_findings(text, extension, state))
+                    channels.update((_SEMGREP_SECURITY_CHANNEL, _DB_CHANNEL))
+                except Exception as error:
+                    admission_timeout = isinstance(error, _ScanBudgetExpired)
+                    issues.append(ScanIssue("scanner:database-node", "Node database review unavailable."))
+            if _SEMGREP_SECURITY_CHANNEL not in channels:
+                try:
+                    if admission_timeout:
+                        rows.extend(_semgrep_findings(
+                            text, _DB_SUFFIXES.get(extension, extension), _SEMGREP_CONFIG,
+                            _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL, native=True,
+                        ))
+                    else:
+                        rows.extend(_semgrep_security_findings(text, extension))
+                    channels.add(_SEMGREP_SECURITY_CHANNEL)
+                except Exception:
+                    issues.append(ScanIssue("scanner:semgrep-security",
+                                            "Semgrep security advice is unavailable for a candidate change."))
 
     if include_advisory:
         if extension in _CONFIG_EXTENSIONS or extension in _SDK_SYNTAX_TOOLS:
@@ -2773,9 +2845,8 @@ def _scan_source(
             channels.update(syntax_channels)
             if issue:
                 issues.append(issue)
-        if (extension == ".go" and "database/sql" not in text and "github.com/jackc/pgx/v5" not in text
-                and not ("sync" in text and "Lock" in text and ("net/http" in text or "time" in text))):
-            channels.update(_GO_CHANNELS)
+        if extension in _DB_OWNERS and not db_candidate:
+            channels.update(_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL})
         channel, findings, issue = _scan_file_advice(text, extension, path, workspace)
         if channel:
             channels.add(channel)
@@ -2798,6 +2869,7 @@ def _read_scan(
     *,
     include_advisory: bool,
     deadline: float | None = None,
+    state: Path | None = None,
 ) -> ScanResult:
     if deadline is not None and time.monotonic() >= deadline:
         return ScanResult([], frozenset(), (ScanIssue(
@@ -2819,7 +2891,7 @@ def _read_scan(
     token = _SCAN_DEADLINE.set(deadline)
     try:
         return _scan_source(
-            source, path.suffix.lower(), path, workspace, include_advisory=include_advisory,
+            source, path.suffix.lower(), path, workspace, include_advisory=include_advisory, state=state,
         )
     finally:
         _SCAN_DEADLINE.reset(token)
@@ -2832,24 +2904,32 @@ def _revision_matches(path: Path, workspace: Path, revision: str | None) -> bool
     return source is not None and source.revision == revision
 
 
-def _add_go_advice(scans, workspace, deadline, state):
+def _add_database_advice(scans, workspace, deadline, state):
     # Finish core checks for every file before waiting for a shared scan slot.
     token = _SCAN_DEADLINE.set(deadline)
     try:
         for path, scan in scans.items():
-            if path.suffix.lower() != ".go" or scan.revision is None or _SEMGREP_GO_CHANNEL in scan.channels:
+            extension = path.suffix.lower()
+            if extension not in _DB_OWNERS or scan.revision is None:
+                continue
+            channels = _GO_CHANNELS if extension == ".go" else {_DB_CHANNEL}
+            if channels.issubset(scan.channels) or any(i.key == "scanner:database-node" for i in scan.issues):
                 continue
             try:
                 if time.monotonic() >= deadline:
-                    raise _ScanBudgetExpired("Go review has no remaining edit budget")
+                    raise _ScanBudgetExpired("database review has no remaining edit budget")
                 source = _read_source(path, workspace)
                 if source is None or source.revision != scan.revision:
-                    raise ValueError("Go review snapshot changed after core scanning")
-                rows = _go_db_findings(source.text, state)
-                scans[path] = scan._replace(rows=scan.rows + rows,
-                                            channels=scan.channels | _GO_CHANNELS)
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                issue = ScanIssue("scanner:semgrep-go", "Semgrep Go database and lock review was unavailable.")
+                    raise ValueError("review snapshot changed after core scanning")
+                rows = _database_findings(source.text, extension, state)
+                scans[path] = scan._replace(rows=scan.rows + rows, channels=scan.channels | channels)
+            except (OSError, ValueError, ImportError, SyntaxError, AttributeError, RecursionError,
+                    TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+                owner = _DB_OWNERS[extension]
+                key = "semgrep-go" if owner == "go" else f"database-{owner}"
+                message = ("Semgrep Go database and lock review unavailable." if owner == "go"
+                           else f"Database review unavailable for {extension}.")
+                issue = ScanIssue(f"scanner:{key}", message)
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
     finally:
         _SCAN_DEADLINE.reset(token)
@@ -2864,7 +2944,7 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
         if path.suffix.lower() in _GROWTH_ONLY_EXTENSIONS:
             deferred.append(path)
         else:
-            scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline)
+            scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline, state=state)
     web_deadline = min(deadline, time.monotonic() + _WEB_SCAN_BUDGET_SECONDS)
     token = _SCAN_DEADLINE.set(web_deadline)
     try:
@@ -2887,9 +2967,9 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
     finally:
         _SCAN_DEADLINE.reset(token)
-    _add_go_advice(scans, workspace, deadline, state)
     for path in deferred:
-        scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline)
+        scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline, state=state)
+    _add_database_advice(scans, workspace, deadline, state)
     _add_native_growth(scans, workspace, deadline)
     return scans
 
@@ -3219,7 +3299,7 @@ def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> st
     locations = []
     grouped = {}
     for path, row in rows:
-        if row.channel in {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL} and row.line is not None:
+        if row.channel in {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL, _DB_CHANNEL} and row.line is not None:
             grouped.setdefault((path, row.label), set()).add(row.line)
         else:
             locations.append(_finding_location(path, row, workspace))

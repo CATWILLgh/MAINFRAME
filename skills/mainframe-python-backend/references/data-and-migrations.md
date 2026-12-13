@@ -6,9 +6,11 @@ Keep a unit of work bounded to one request, job, or explicit operation unless th
 
 Make atomicity explicit. Keep related writes and state transitions in the intended transaction, and schedule irreversible side effects only at the correct commit boundary. Use constraints and atomic operations for invariants that concurrent writers can violate. Application checks alone may race.
 
-Release transactions and pool slots before waiting for a queue, quota, or
-upstream response whenever the protocol permits. For contention, measure the
-holder, waiter, and affected request progress on the actual engine.
+Distinguish transaction exit from connection release. A SQLite connection
+context commits or rolls back without closing. Pair asyncpg checkouts with
+`async with` or release in `finally`, including cancellation. Where possible,
+release before queue, quota or network waits and recheck mutable inputs after
+reacquiring. Measure holder, waiter and request progress on the actual engine.
 
 Review loading strategy and query count at the affected path. Avoid accidental lazy I/O after a session closes, implicit I/O in async code, unbounded reads, per-row queries, and serialization that changes query behavior.
 

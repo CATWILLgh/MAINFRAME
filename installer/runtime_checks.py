@@ -81,7 +81,19 @@ def _analyzer(root: Path, workspace: Path, tool: str) -> bool:
         findings = quality._go_db_findings(go)
         if len(findings) != 6:
             return False
+        # A newer analyzer must support the shipped parsers, including the
+        # combined Node security and DB pass. Never execute these samples.
+        db = quality._database_findings
+        node = db(tls + "import { Pool } from 'pg';\nconst pool = new Pool();\n"
+                  "async function run() { await pool.connect(); }\n", ".ts")
+        rust = db("async fn work(pool: &sqlx::PgPool) { let _ = pool.begin().await; }", ".rs")
+        php = db("<?php function run(PDO $db) { $db->beginTransaction(); sleep(2); }", ".php")
+        java = db("import java.sql.DriverManager;\nclass C { void f() { DriverManager.getConnection(url); } }", ".java")
+        kotlin = db("import java.sql.DriverManager\nfun f() { DriverManager.getConnection(url) }", ".kt")
         checks = (
+            (node, "JavaScript security review:", 1), (node, "Node DB resource:", 4),
+            (rust, "Rust DB resource:", 1), (php, "PDO DB wait:", 1),
+            (java, "JDBC DB resource:", 2), (kotlin, "JDBC DB resource:", 2),
             (quality._semgrep_security_findings(tls, ".mts"), "JavaScript security review:", 1),
             (findings, "Go pgxpool.Query:", 5),
             (findings, "Go sql.BeginTx:", 6),

@@ -320,7 +320,7 @@ Treat `mainframe-code-quality.py` as one component with these fixed effects:
   error styling, and missing integrity/CORS on supported external resources;
 - a post-edit advisory for newly introduced errors in shell scripts, GitHub
   Actions workflows, Kubernetes workloads, or recognized PostgreSQL migrations;
-- a post-edit advisory for discarded Go database resources, per-item and
+- a post-edit advisory for discarded database resources, per-item and
   adjacent repeat reads, and waits inside transactions or locks;
 - context-dependent Semgrep review advice that never blocks completion;
 - a `new-growth-pressure` structure advisory on first crossing or substantial
@@ -560,15 +560,34 @@ new files, without project configuration. Report only newly introduced
 findings. Completion revalidation keeps the security rules and leaves the
 correctness rules advisory.
 
-Run Semgrep only on candidate files. JavaScript and TypeScript retain their
-embedded checks for dynamic child-process execution and disabled TLS
-verification. For Go, select typed rules from the edited file's imports and
-calls. Run one native Semgrep process per candidate snapshot with a two-second
-limit inside the shared five-second scan budget. Compare before and after on
-matching channels. At most eight Go scans run concurrently per private adapter
-state directory. Run core checks across files first and verify the source
-revision before scanning. Waiting uses the edit budget and short-lived
-directory locks outside the state writer. A dead owner releases capacity.
+Keep Semgrep advice for dynamic child-process commands and disabled TLS
+verification on JavaScript and TypeScript candidates.
+
+### Database and lock advice
+
+Compare only completed channels on the same edited path. Group new locations
+by file and message. Report a potential cost or ownership issue. Verify the
+actual path before changing release, batching or transaction boundaries.
+
+| Owner | Direct evidence in the edited snapshot |
+| --- | --- |
+| [Python](quality/python_database.py) | SQLite, Psycopg and asyncpg connections, pool checkouts and bound lookups. HTTP or sleep in explicit Psycopg/asyncpg transaction or threading/asyncio lock contexts. |
+| [JavaScript and TypeScript](quality/node_database.py) | Visible pg pool/client or Prisma construction. Lost pg checkouts, serial for-of or repeated awaited lookups, fetch or promise timers in explicit transactions. |
+| [Rust](quality/rust_database.py) | Ignored SQLx begin or commit results, bound fetches and direct waits in SQLx transactions or with Tokio guards. Automatic rollback alone implies no leak. |
+| [Java, Kotlin and PHP](quality/statement_database.py) | Dropped JDBC connections or PDO prepares, prepared point reads, selected synchronous calls after a JDBC write with autocommit disabled or a PDO transaction start. |
+| [Go](quality/go_database.py) | See the resource, read and wait patterns below. |
+
+Python uses the standard AST on candidates up to 128,000 characters and
+8,000 lines. Other stacks share eight native Semgrep slots per private
+adapter state directory. Use one process per candidate snapshot with a
+two-second limit inside the five-second edit budget. Defer DB work until
+core checks finish and verify the source revision. For simultaneous JS/TS
+security and DB candidates, combine at the earlier security check. Stop
+waiting for a slot with 0.8 seconds left for native security review alone.
+Unrecognized clients, dynamic SQL, wrappers and indirect handoffs need review.
+
+Reuse the Go slot names across upgrades. Waiting uses the edit budget and
+short-lived directory locks outside the state writer. A dead owner releases capacity.
 Expiry reports unavailable coverage once per scope.
 
 | Go API | Review explicit discards of |
@@ -582,13 +601,13 @@ uncertain. Skip ambiguous import names, dot imports and unknown types. Bare call
 constructor inference, transfers across files and cleanup on arbitrary paths
 are outside this check. A finding cannot establish pool saturation or query cost.
 
-The [Go rules](quality/go_database.py) also flag potential N+1 reads when a
+The Go rules also flag potential N+1 reads when a
 range element, field, indexed value or scanned row key feeds a typed lookup.
 Check adjacent `QueryRow` / `QueryRowContext` scans for the same simple key
 and literal lookup outside loops. Require a narrow SELECT with parameterized
 equality predicates. Skip dynamic SQL, locks, pagination, prepared statements
-without visible SQL and unknown receivers. Group new locations by file and
-message. Neither equal inputs at runtime nor safe caching follows from syntax.
+without visible SQL and unknown receivers. Neither equal inputs at runtime
+nor safe caching follows from syntax.
 Verify query count and freshness with the [database cost method](../skills/mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking).
 
 In the same scan, flag synchronous [HTTP](https://pkg.go.dev/net/http) calls
@@ -605,6 +624,8 @@ locking nor excessive latency.
 Semgrep runs the selected embedded rules locally with one job, bounded file
 and memory limits, disposable settings, version checks disabled, and metrics
 off. Findings are review advice and stay outside completion revalidation.
+
+### File-specific checks
 
 Run the file-specific analyzers against the exact before and after source text
 in an isolated temporary directory. Use the analyzer-specific limits above

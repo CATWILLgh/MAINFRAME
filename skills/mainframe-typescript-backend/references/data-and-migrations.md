@@ -9,7 +9,8 @@
 - Use the transaction client throughout when operations need atomic commit, a consistent snapshot or shared locks. Verify isolation, callback, nesting, retry, timeout and connection behavior on the installed client.
 - Make concurrency ownership explicit. A read followed by a write is not atomic unless the database contract makes it so.
 - Own pools and clients once per intended process or request lifecycle. Prevent connection multiplication in hot-reload, serverless, worker, and test environments.
-- Release transactions and pool slots before waiting for a queue, quota, or upstream response whenever the protocol permits. Measure the lock holder, waiter, and request progress on the actual engine when changing contention.
+- Return a checked-out `pg` client in `finally`. Release transactions and pool slots before queue, quota or network waits where possible, including Prisma callbacks. Measure holder, waiter and request progress on the actual engine.
+- Check emitted queries before rewriting awaited loops. Prisma can batch compatible lookups in the same tick. Unbounded `Promise.all` can saturate the pool.
 
 For query cost or blocking use [diagnosis](../../mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking).
 For index decisions use [index checks](../../mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
