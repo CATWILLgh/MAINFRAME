@@ -106,6 +106,20 @@ for _, id := range ids { client := &h.Client{Transport: &h.Transport{}}; return 
         for body in ('go client.Do(req)', 'for _, req := range reqs { client.Do(req) }', 'db.Begin()'):
             self.assertFalse(go_cost.candidate(HEADER + body))
 
+    def test_cpu_ignores_setup_before_and_sort_after_loop(self):
+        source = '''package p
+import ("regexp"; "slices")
+func gather(keys []string) {
+    re := regexp.MustCompile("abc")
+    for _, key := range keys {
+        out = append(out, re.FindString(key))
+    }
+    slices.Sort(out)
+}
+'''
+        self.assertFalse(go_cost.candidate(source))
+        self.assertFalse(q._database_findings(source, ".go"))
+
     def test_literal_regexp_compilation_only(self):
         header = 'package p\nimport re "regexp"\n'
         self.assertEqual(scan("""for _, key := range keys { r := re.MustCompile(`^[a-z]+`); use(r,key) }

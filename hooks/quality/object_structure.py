@@ -1,5 +1,5 @@
 """Bounded direct receiver graphs from the same Semgrep scan as cost checks."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import re
 
 # Only complete, narrow receiver forms. Semgrep OSS returns interpolated
@@ -12,6 +12,7 @@ _FORMS = {
     '.php': ('php', 'class $C { ... }', 'function $F(...) { ... }', '$this->$X', 'this'),
 }
 _WEB = ('typescript', 'class $C { ... }', '$F(...) { ... }', 'this.$X', 'this')
+_GO_RECEIVER = re.compile(r'\bfunc\s*\(\s*\w+(?:\s*\*\s*|\s+)(\w+)\s*\)\s*\w+\s*\(')
 _METHOD = 'mainframe.object.method'
 _MEMBER = 'mainframe.object.member'
 _NAME = re.compile(r'[a-zA-Z_]\w{0,95}', re.ASCII)
@@ -23,7 +24,11 @@ def candidate(text, suffix):
     if not 8 <= text.count('{') <= 512 or text.count('.') + text.count('->') > 1024:
         return False
     if suffix == '.go':
-        return text.count('func') >= 8 and text.count('.') >= 8
+        if text.count('func') < 8 or text.count('.') < 8:
+            return False
+        # A file of free functions or several small receivers cannot qualify.
+        owners = Counter(m[1] for m in _GO_RECEIVER.finditer(text))
+        return any(count >= 8 for count in owners.values())
     if suffix == '.rs':
         return text.count('fn ') >= 8 and text.count('self.') >= 8 and text.count('impl ') == 1
     if text.count('class ') != 1 or text.count('this') < 8:

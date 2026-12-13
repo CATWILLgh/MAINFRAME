@@ -18,7 +18,9 @@ _SPLIT = "Node dispatch: check shared quotas and intent for repeated requests"
 
 
 def _dispatch(text):
-    return "import" in text and ("p-limit" in text or "p-queue" in text)
+    return ("import" in text and ("p-limit" in text or "p-queue" in text)
+            and ("Promise" in text and "all" in text
+                 or re.search(r"\(\s*(?:globalThis\.)?fetch\s*\(", text)))
 
 
 def _dispatch_rules(text, db, site):
@@ -66,15 +68,18 @@ def _dispatch_rules(text, db, site):
 
 
 def _race(text):
-    return "Promise" in text and "race" in text and "setTimeout" in text
+    return "setTimeout" in text and "race" in text and re.search(r"\bPromise\s*\.\s*race\s*\(", text)
 
 
 def _retry(text):
-    return "catch" in text and "while" in text and re.search(r"\bwhile\s*\(\s*true\s*\)", text)
+    return ("catch" in text and "while" in text
+            and re.search(r"\bwhile\s*\(\s*true\s*\)\s*\{\s*try\s*\{\s*return\s+await\s+"
+                          r"(?:globalThis\.)?fetch\s*\(", text))
 
 
 def _signal(text):
-    return "AbortSignal" in text and re.search(r"(?m)(?:^|[;{}])\s*AbortSignal\.timeout\s*\(", text)
+    # Do not rescan all following blank lines from every multiline anchor.
+    return "AbortSignal" in text and re.search(r"(?m)(?:^|[;{}])[ \t]*AbortSignal\.timeout\s*\(", text)
 
 
 def _resilience(text, db, site):
@@ -104,13 +109,17 @@ def _resilience(text, db, site):
 
 
 def _copies(text):
-    return "fs/promises" in text and "readFile" in text and "writeFile" in text
+    return ("fs/promises" in text and "readFile" in text and "writeFile" in text
+            and re.search(r"\.writeFile\s*\([^();]{1,192},\s*await\s+\w+\s*\.\s*readFile\s*\(", text))
 
 
 def _grows(text):
     return (("[]" in text or "Buffer.alloc(0)" in text)
             and ("[..." in text or ".concat" in text)
-            and ("reduce" in text or "let " in text and "for " in text))
+            and ("reduce" in text or "let " in text and "for " in text)
+            and re.search(r"(?:\.reduce\s*\([^;]{0,192}=>\s*(?:\{\s*return\s+)?"
+                          r"|\bfor\s*(?:await\s*)?\([^()]{1,128}\)\s*\{\s*\w+\s*=\s*)"
+                          r"(?:\[\s*\.\.\.|\w+\.concat\s*\()", text))
 
 
 def _shadowed(text, name):
@@ -159,11 +168,14 @@ def _memory(text, db):
 def _search(text):
     return ("=>" in text and ("filter" in text or "map" in text)
             and any(name in text for name in ("includes", "indexOf", "find"))
-            and ("[..." in text or "Array.from" in text or "function" in text and "[]" in text))
+            and ("[..." in text or "Array.from" in text or "function" in text and "[]" in text)
+            and re.search(r"\b(\w+)\s*\.\s*(?:filter|map)\s*\([^;]{0,256}=>\s*(?:\{\s*return\s+)?"
+                          r"\1\s*\.\s*(?:indexOf|includes|find)\s*\(", text))
 
 
 def _sort(text):
-    return "push" in text and "sort" in text and "for" in text and "[]" in text
+    return ("push" in text and "sort" in text and "for" in text and "[]" in text
+            and re.search(r"\.push\s*\(\s*\w+\s*\)(?:\s*;)?\s*\w+\s*\.\s*sort\s*\(", text))
 
 
 def _cpu(text, db):
@@ -197,7 +209,11 @@ def _cpu(text, db):
 
 def _parallel(text):
     return ("Promise" in text and "map" in text and "=>" in text
-            and re.search(r"\bPromise\s*\.\s*all(?:Settled)?\s*\(", text) is not None)
+            and re.search(r"\bPromise\s*\.\s*all(?:Settled)?\s*\(\s*\w+\s*\.\s*map\s*\(", text) is not None)
+
+
+def _fetch(text):
+    return "fetch" in text and re.search(r"\bfetch\s*\(", text)
 
 
 def _pg(text):
@@ -206,18 +222,25 @@ def _pg(text):
 
 def _construction(text):
     return ("for" in text and ("connect" in text or "query" in text)
-            and re.search(r"\bfor\s*\(\s*const\b[^)]*\)\s*\{\s*const\s+\w+\s*=\s*new\b", text) is not None)
+            and re.search(r"\bfor\s*\(\s*const\b[^()]*\)\s*\{\s*const\s+\w+\s*=\s*new\b", text) is not None)
+
+
+def _two_checkouts(text):
+    if text.count("connect") < 2:
+        return False
+    calls = re.finditer(r"\.\s*connect\s*\(\s*\)", text)
+    return next(calls, None) is not None and next(calls, None) is not None
 
 
 def candidate(text):
     if _search(text) or _sort(text) or _copies(text) or _grows(text):
         return True
-    if "fetch" in text and (_parallel(text) or _race(text) or _retry(text) or _signal(text) or _dispatch(text)):
+    if _fetch(text) and (_parallel(text) or _race(text) or _retry(text) or _signal(text) or _dispatch(text)):
         return True
     if not _pg(text):
         return False
     return _construction(text) or ("Pool" in text and (
-        text.count("connect") >= 2 or "query" in text and _parallel(text)))
+        _two_checkouts(text) or "query" in text and _parallel(text)))
 
 
 def _map(db, call):
@@ -234,7 +257,7 @@ def _map(db, call):
 def _checks(text, db):
     yield from _memory(text, db)
     yield from _cpu(text, db)
-    if "fetch" in text:
+    if _fetch(text):
         yield from _fetch_checks(text, db)
     if not _pg(text):
         return
@@ -265,7 +288,7 @@ def _pg_checks(text, db):
             db._matches("$SQL", r"""^(?:[A-Za-z_]\w*|'[^']*'|"[^"]*")$"""),
             {"focus-metavariable": "$POOL"},
         ]
-    if "Pool" in text and text.count("connect") >= 2:
+    if "Pool" in text and _two_checkouts(text):
         first = "const $A = await $POOL.connect();\n"
         second = "const $B = await $POOL.connect();"
         yield "pg-nested", _NESTED, [
@@ -294,8 +317,6 @@ def _pg_checks(text, db):
 
 
 def rules_for(text, db):
-    if not candidate(text):
-        return [], {}
     rules = [
         {"id": "mainframe.cost.node-" + key, "languages": ["javascript", "typescript"],
          "severity": "WARNING", "message": label, "patterns": patterns,

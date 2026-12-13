@@ -83,3 +83,47 @@ class ResourceCostTests(unittest.TestCase):
                 q.capture_before(*args, [path], **state)
             path.write_text(path.read_text() + '\n')
             self.assertNotIn('concurrency:', q.record_after(*args, **state).advisory or '')
+
+    def test_out_of_budget_cost_is_silent_and_never_credits_an_unchecked_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(q, '_python_findings', return_value=[]):
+            work = Path(tmp).resolve()
+            path = work / 'job.py'
+            code = 'ids = list(items)\nfor i in ids: n = ids.count(i)\n'
+            self.assertTrue(q._database_findings(code, '.py'))
+            for padding in ('\n' * 8_000, '#' + 'x' * 128_000):
+                path.write_text(code + padding)
+                scan = q._read_edit_scans([path], work, time.monotonic() + 5)[path]
+                self.assertFalse(scan.issues)
+                self.assertIn(q._DB_CHANNEL, scan.channels)
+                self.assertNotIn(q._COST_CHANNEL, scan.channels)
+                args = ('scope', work, str(len(padding)))
+                state = dict(state_root=work / 'state')
+                q.capture_before(*args, [path], **state)
+                path.write_text(code)
+                self.assertNotIn('Python CPU:', q.record_after(*args, **state).advisory or '')
+
+    def test_cost_admission_once_and_only_relevant_rules(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(q, '_node_findings', return_value=[]):
+            work = Path(tmp).resolve()
+            path = work / 'job.ts'
+            path.write_text('await Promise.all(urls.map(url => fetch(url)));\n')
+            cost = q._quality_module('node_cost')
+            with patch.object(cost, 'candidate', wraps=cost.candidate) as check, \
+                 patch.object(q._database_module('node'), 'rules_for', return_value=([], {})) as db, \
+                 patch.object(q, '_semgrep_findings', return_value=[]) as run:
+                scan = q._read_edit_scans([path], work, time.monotonic() + 5)[path]
+            self.assertFalse(scan.issues)
+            run.assert_called_once()
+            check.assert_called_once()
+            db.assert_not_called()
+
+    def test_native_results_over_budget_are_rejected_before_parsing(self):
+        def oversized(command, **options):
+            self.assertIs(options["stderr"], q.subprocess.PIPE)
+            options["stdout"].write(b" " * q.MAX_FILE_BYTES + b'{"results":[]}')
+            return q.subprocess.CompletedProcess(command, 0)
+        with patch.object(q.subprocess, "run", side_effect=oversized), \
+             patch.object(q, "_parse_semgrep_findings") as parse:
+            with self.assertRaisesRegex(ValueError, "output exceeds"):
+                q._database_findings(RUST, '.rs')
+            parse.assert_not_called()

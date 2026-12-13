@@ -25,6 +25,13 @@ def inspect_snapshot(text):
         return q._read_edit_scans([path], Path("."), q.time.monotonic() + 5)[path]
 
 
+def scanner_output(data):
+    def run(command, **options):
+        options["stdout"].write(data.encode())
+        return subprocess.CompletedProcess(command, 0)
+    return run
+
+
 def scan(text):
     result = inspect_snapshot(text)
     if result.issues:
@@ -157,8 +164,7 @@ func cleanup(t *testing.T, db *s.DB) error {
         for position in (1, {}, {"line": {}}, {"line": True}, {"line": 999}):
             output = json.dumps({"results": [{"check_id": "mainframe.go.sql-begin",
                                               "start": position, "end": {"line": 7}}]})
-            process = subprocess.CompletedProcess([], 0, output, "")
-            with self.subTest(position=position), patch.object(q, "_run_scanner", return_value=process):
+            with self.subTest(position=position), patch.object(q, "_run_scanner", side_effect=scanner_output(output)):
                 result = inspect_snapshot(text)
                 self.assertEqual([issue.key for issue in result.issues], ["scanner:semgrep-go"])
                 self.assertNotIn(q._SEMGREP_GO_CHANNEL, result.channels)
@@ -240,8 +246,7 @@ func work(db *s.DB, pool *p.Pool, f *Fake) (any, error) {
 
     def test_native_scan_is_clipped_to_remaining_edit_budget(self):
         source = IMPORTS + 'func work(db *s.DB) { _, _ = db.Begin() }'
-        process = subprocess.CompletedProcess([], 0, '{"results":[]}', "")
-        with patch.object(q.subprocess, "run", return_value=process) as run:
+        with patch.object(q.subprocess, "run", side_effect=scanner_output('{"results":[]}')) as run:
             q._go_db_findings(source)
             self.assertEqual(run.call_args.kwargs["timeout"], 2)
             token = q._SCAN_DEADLINE.set(q.time.monotonic() + 0.4)

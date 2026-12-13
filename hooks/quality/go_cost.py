@@ -34,6 +34,11 @@ def _dispatch_candidate(text):
             and ("NewLimiter" in text or "NewWeighted" in text or "chan" in text and "<-" in text))
 
 
+# Only first-statement work in a simple range body can qualify. Keep
+# top-level regexp initialization and one final sort out of the scan.
+_CPU_BODY = r"\brange\s+\w+\s*\{[^{}]*\.\s*"
+
+
 def candidate(text):
     if _dispatch_candidate(text):
         return True
@@ -42,8 +47,8 @@ def candidate(text):
     if _copy_candidate(text) or _concat_candidate(text):
         return True
     if "range" in text and (
-        "regexp" in text and re.search(r'\.\s*(?:Must)?Compile\s*\(\s*["`]', text)
-        or "slices" in text and re.search(r"\.\s*(?:Index|Sort)\s*\(", text)
+        "regexp" in text and re.search(_CPU_BODY + r'(?:Must)?Compile\s*\(\s*["`]', text)
+        or "slices" in text and re.search(_CPU_BODY + r"(?:Index|Sort)\s*\(", text)
     ):
         return True
     if not any(path in text for path in (*_POOLS, _HTTP)):

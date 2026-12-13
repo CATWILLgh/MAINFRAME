@@ -197,9 +197,12 @@ class NativeDispatchTests(unittest.TestCase):
                         data.update(tool_name="Write", tool_input={"file_path": str(path), "content": source})
                     run(command("PreToolUse"), dict(data, hook_event_name="PreToolUse"), cwd=work, env=env)
                     path.write_text(source)
-                    post = dict(data, hook_event_name="PostToolUse", tool_response={"ok": True})
+                    response = ({"filePath": str(path), "originalFile": None, "content": source, "type": "create"}
+                                if product == "zcode" else {"ok": True})
+                    post = dict(data, hook_event_name="PostToolUse", tool_response=response)
                     out = run(command("PostToolUse"), post, cwd=work, env=env)
-                    self.assertIn(label.encode(), out)
+                    self.assertNotIn(b"Native edit attribution failed", out)
+                    self.assertEqual(out.count(label.encode()), 1, out)
                     self.assertFalse(run(command("PostToolUse"), post, cwd=work, env=env))
                     self.assertFalse(run(command("Stop"), dict(data, hook_event_name="Stop"), cwd=work, env=env))
 

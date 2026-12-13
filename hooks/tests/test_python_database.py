@@ -1,5 +1,7 @@
 """Small import-aware Python database and lock advisories."""
+import ast
 import unittest
+from unittest.mock import patch
 
 from test_code_quality import QUALITY as q
 
@@ -204,3 +206,28 @@ class Worker:
         sqlite3.connect(path)
         psycopg.connect(path)
 """), [(6, "Python DB resource")])
+
+    def test_cost_only_skips_database_walk_and_still_checks_limits(self):
+        db = q._database_module("python")
+        text = "import sqlite3\nsqlite3.connect(path)\nout = []\nfor x in values: out = out + [x]"
+        cost = q._cost_module(text, ".py")
+        with patch.object(db, "_last_bindings", side_effect=AssertionError("unexpected DB walk")):
+            rows = list(db.findings(text, cost, database=False))
+            self.assertEqual([(is_cost, line) for is_cost, line, _ in rows], [(True, 4)])
+            with self.assertRaises(ValueError):
+                list(db.findings(text + "\n#" + "x" * 128_000, cost, database=False))
+        self.assertEqual([(is_cost, line) for is_cost, line, _ in db.findings(text)], [(False, 2)])
+
+    def test_only_relevant_imports_survive_for_child_scopes(self):
+        db = q._database_module("python")
+        text = """import sqlite3 as sql, vendor as sql
+from fake import adapter
+import postgres as custom
+from psycopg2.extensions import cursor as cur
+import time, threading
+from . import requests
+"""
+        names = {}
+        self.assertEqual(list(db._block(ast.parse(text).body, names, True)), [])
+        self.assertEqual(names, {"cur": "psycopg2.extensions.cursor", "time": "time", "threading": "threading"})
+        self.assertEqual(scan(text + "sql.connect(path)\n"), [])

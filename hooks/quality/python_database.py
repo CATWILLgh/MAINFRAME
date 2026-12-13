@@ -20,6 +20,7 @@ _LOCKS = {"threading.Lock", "threading.RLock", "asyncio.Lock"}
 _OWNERS = _LOCKS | {"asyncpg.Connection", "psycopg.Connection"}
 _HTTP = {f"{lib}.{method}" for lib in ("requests", "httpx")
          for method in ("get", "put", "post", "patch", "delete", "head", "request")}
+_IMPORT_ROOTS = {path.partition(".")[0] for path in (*_CONNECT, *_CURSOR, *_LOCKS, *_HTTP, "time.sleep")}
 _POINT = re.compile(
     r'\s*select\s+(?:[\w.*,"]+\s+|count\(\*\)\s+)+from\s+[\w."]+(?:\s+\w+)?'
     r'\s+where\s+[\w."]+\s*=\s*(?:\?|%s|\$\d+)'
@@ -151,9 +152,15 @@ def _block(body, names, unused, key="", hold="", *, last=None, enclosing=None):
             for item in stmt.names:
                 if isinstance(stmt, ast.Import):
                     base = item.name.split(".")[0]
-                    names[item.asname or base] = item.name if item.asname else base
+                    name, path = item.asname or base, item.name if item.asname else base
                 else:
-                    names[item.asname or item.name] = "" if stmt.level else f"{stmt.module}.{item.name}"
+                    name = item.asname or item.name
+                    path = "" if stmt.level else f"{stmt.module}.{item.name}"
+                if path.partition(".")[0] in _IMPORT_ROOTS:
+                    names[name] = path
+                else:
+                    # An alias may bind twice in one import statement.
+                    names.pop(name, None)
             continue
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.pop(stmt.name, None)
@@ -240,18 +247,20 @@ def _block(body, names, unused, key="", hold="", *, last=None, enclosing=None):
             names[output] = kind
 
 
-def findings(text, cost=None):
-    if not cost and not any(marker in text for marker in (
-            "connect", "create_pool", "acquire", "execute", "fetch", "sleep", "requests", "httpx")):
+def findings(text, cost=None, *, database=True):
+    database = database and any(marker in text for marker in (
+        "connect", "create_pool", "acquire", "execute", "fetch", "sleep", "requests", "httpx"))
+    if not database and not cost:
         return
     if len(text) > 128_000 or text.count("\n") >= 8_000:
         raise ValueError("Python database analysis limit")
     try:
         tree = ast.parse(text)
-        unused = not any(isinstance(n, ast.Name) and n.id == "_" and isinstance(n.ctx, ast.Load)
-                         for n in ast.walk(tree))
-        for line, label in _block(tree.body, {}, unused, last=_last_bindings(tree.body)):
-            yield False, line, label
+        if database:
+            unused = not any(isinstance(n, ast.Name) and n.id == "_" and isinstance(n.ctx, ast.Load)
+                             for n in ast.walk(tree))
+            for line, label in _block(tree.body, {}, unused, last=_last_bindings(tree.body)):
+                yield False, line, label
         if cost:
             for line, label in cost.findings(tree):
                 yield True, line, label

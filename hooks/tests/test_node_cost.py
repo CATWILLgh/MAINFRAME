@@ -25,6 +25,43 @@ def sites(source, extension=".ts"):
 
 
 class NodeCostTests(unittest.TestCase):
+    def test_unrelated_operations_do_not_start_semgrep(self):
+        examples = (
+            "function render(items: Item[]) { return items.filter(x => x.name.includes(query)); }",
+            "const result = await fetch(req); while (true) { try { read(); } catch { break; } }",
+            "const trace = Promise.resolve(fetch(req)); setTimeout(report, 10);",
+            "const api = {fetch: fn}; Promise.all(tasks.map(run => run()));",
+            "const rows = [...input]; rows.filter(item => allowed.includes(item));",
+            "const ids = []; for (const row of rows) { ids.push(row); } ids.sort();",
+            "let a = []; for (const row of rows) { send([...a, row]); }",
+            "import p from 'p-limit'; const limit = p(3); await limit(() => fetch(url));",
+            "import fs from 'node:fs/promises'; const d = await fs.readFile(x); await fs.writeFile(y, d);",
+            PG.replace("new Pool()", "new Pool({connectionString})") + "const c = await pool.connect(); c.release();",
+            "async function run(url) {" + "\n" * 8000 + "return fetch(url, {signal: AbortSignal.timeout(1)});}",
+            PG + "pool.query(sql); /*" + "for (const x of " * 4000 + "*/",
+        )
+        for source in examples:
+            with self.subTest(source=source[:60]):
+                self.assertFalse(cost.candidate(source))
+                self.assertEqual(cost.rules_for(source, q._database_module("node")), ([], {}))
+
+    def test_multiline_operations_still_reach_semgrep(self):
+        source = """import fs from 'node:fs/promises';
+const rows = [...input];
+rows.filter((row, i) =>
+    rows.indexOf(row) === i);
+const parts = rows.reduce((acc, item) =>
+    [...acc, item], []);
+const out = [];
+for (const row of rows) {
+    out.push(row)
+    out.sort()
+}
+await fs.writeFile('dest',
+    await fs.readFile('src'));
+"""
+        self.assertEqual(sites(source), [3, 5, 10, 12])
+
     def test_shadowed_global_object_does_not_prove_native_fetch(self):
         body = """async function send(urls, url) {
   await Promise.all(urls.map(item => globalThis.fetch(item)));

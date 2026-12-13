@@ -51,7 +51,7 @@ def _rust(text, db):
 
 
 def _jvm(text, java):
-    if not re.search(r'(?m)^\s*import\s+java\.net\.http\.HttpClient\s*(?:;|$)', text):
+    if not re.search(r'(?m)^[ \t]*import\s+java\.net\.http\.HttpClient\s*(?:;|$)', text):
         return
     if re.search(r'\b(?:class|interface|object|typealias|val|var)\s+HttpClient\b', text):
         return
@@ -91,7 +91,7 @@ def _cpu(text, suffix):
         lang = 'Rust'
         loop = 'for $I in $LIST { let $R = regex::Regex::new($LIT).unwrap(); ... }'
     elif suffix == '.java':
-        if not re.search(r'(?m)^\s*import\s+java\.util\.regex\.Pattern\s*;', text):
+        if not re.search(r'(?m)^[ \t]*import\s+java\.util\.regex\.Pattern\s*;', text):
             return
         if re.search(r'\b(?:class|interface|enum|record)\s+Pattern\b|\b\w+\s+Pattern\s*[,)=;]', text):
             return
@@ -125,7 +125,7 @@ def _memory(text, suffix):
         loop = 'for $I in std::fs::read_to_string($SOURCE)?.lines() { ... }'
         constraints = []
     elif suffix == '.java':
-        if not re.search(r'(?m)^\s*import\s+java\.nio\.file\.Files\s*;', text):
+        if not re.search(r'(?m)^[ \t]*import\s+java\.nio\.file\.Files\s*;', text):
             return
         if re.search(r'\b(?:class|interface|enum|record)\s+Files\b', text):
             return
@@ -133,7 +133,7 @@ def _memory(text, suffix):
         loop = 'for ($T $I : Files.readAllLines($SOURCE)) { ... }'
         constraints = []
     else:
-        if not re.search(r'(?m)^\s*import\s+java\.io\.File\s*;?\s*$', text):
+        if not re.search(r'(?m)^[ \t]*import\s+java\.io\.File[ \t]*(?:;[ \t]*)?\r?$', text):
             return
         if re.search(r'\b(?:class|typealias|as)\s+File\b|\bfun\s+\S*readLines\b', text):
             return
@@ -158,7 +158,7 @@ def _resilience(text, suffix):
                             'catch (InterruptedException $E) { continue; } }'},
                 {'focus-metavariable': '$E'},
             ]
-    if suffix == '.kt' and re.search(r'(?m)^\s*import\s+kotlinx\.coroutines\.CancellationException\s*$', text):
+    if suffix == '.kt' and re.search(r'(?m)^[ \t]*import\s+kotlinx\.coroutines\.CancellationException\s*$', text):
         if not re.search(r'\b(?:class|typealias|as)\s+CancellationException\b', text):
             yield 'cancel', 'Kotlin resilience: check swallowed cancellation and cleanup', [
                 {'pattern-inside': 'suspend fun $F(...) { ... }'},
@@ -190,11 +190,11 @@ def _dispatch(text, suffix):
         pattern = {'pattern-either': [{'pattern': start + call + 'reqwest::get($URL).await?;'}
                                       for call in ('let $R = ', '')]}
         label = 'Rust'
-    elif suffix == '.java' and re.search(r'(?m)^\s*import\s+java\.util\.concurrent\.Semaphore\s*;', text):
+    elif suffix == '.java' and re.search(r'(?m)^[ \t]*import\s+java\.util\.concurrent\.Semaphore\s*;', text):
         pattern = {'pattern': '$T $S = new Semaphore($N); $S.acquire(); $C.send($REQ, $H);'}
         checks.append({'metavariable-type': {'metavariable': '$C', 'type': 'java.net.http.HttpClient'}})
         label = 'Java'
-    elif suffix == '.kt' and all(re.search(rf'(?m)^\s*import\s+kotlinx\.coroutines\.sync\.{name}\s*$', text)
+    elif suffix == '.kt' and all(re.search(rf'(?m)^[ \t]*import\s+kotlinx\.coroutines\.sync\.{name}\s*$', text)
                                  for name in ('Semaphore', 'withPermit')):
         pattern = {'pattern': 'return Semaphore($N).withPermit { $CLIENT.send($REQ) }'}
         label = 'Kotlin'

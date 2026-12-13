@@ -118,6 +118,13 @@ class GrowthMetrics(NamedTuple):
     functions: dict[str, FunctionMetric | None] | None
 
 
+class _Review(NamedTuple):
+    channels: frozenset[str]
+    database: bool
+    cost: object | None = None
+    structure: bool = False
+
+
 class ScanResult(NamedTuple):
     rows: list[Occurrence]
     channels: frozenset[str]
@@ -126,6 +133,7 @@ class ScanResult(NamedTuple):
     growth: GrowthMetrics | None = None
     inspect: Callable[[], str] | None = None  # Verified only for this pass. Never serialized.
     review_key: str | None = None
+    pending: _Review | None = None  # Transient admission only. Never retain source or trees.
 
     @property
     def revalidation_channels(self) -> frozenset[str]:
@@ -2286,8 +2294,21 @@ def _object_candidate(text, extension):
         text, _DB_SUFFIXES.get(extension, extension))
 
 
-def _review_channels(extension):
-    return (_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL}) | {_COST_CHANNEL, _OBJECT_CHANNEL}
+def _review(text, extension, issues, *, production=True):
+    database = _database_candidate(text, extension)
+    channels = frozenset(_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL})
+    # Never credit a skipped snapshot. Shrinking a file must not make old
+    # findings look like new edits. Existing DB and security limits still apply.
+    if len(text) <= 128_000 and (extension != ".py" or text.count("\n") < 8_000):
+        try:
+            cost = _cost_module(text, extension)
+            structure = production and _object_candidate(text, extension)
+            return _Review(channels | {_COST_CHANNEL, _OBJECT_CHANNEL}, database, cost, structure)
+        except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
+            if issues is None:
+                raise
+            issues.append(ScanIssue("scanner:cost", "Resource cost review unavailable."))
+    return _Review(channels, database)
 
 
 @contextmanager
@@ -2316,24 +2337,27 @@ def _database_scan_slot(state: Path | None, *, reserve=0.0):
     raise _ScanBudgetExpired("Database scan admission timed out")
 
 
-def _database_findings(text, extension, state=None, *, include_cost=True):
+def _database_findings(text, extension, state=None, *, review=None):
     owner = _DB_OWNERS[extension]
     module = _database_module("statement" if owner in ("jdbc", "php") else owner)
-    cost = _cost_module(text, extension) if include_cost else None
+    review = review or _review(text, extension, None)
+    cost = review.cost
     if owner == "python":
         lines = text.splitlines()
         return [_occurrence(label, line, "scanner", _line_excerpt(lines, line, line),
                             channel=_COST_CHANNEL if is_cost else _DB_CHANNEL, blocking=False)
-                for is_cost, line, label in module.findings(text, cost)]
+                for is_cost, line, label in module.findings(text, cost, database=review.database)]
 
     suffix = _DB_SUFFIXES.get(extension, extension)
-    rules, labels = module.rules_for(text, suffix) if owner in ("jdbc", "php") else module.rules_for(text)
+    rules, labels = [], {}
+    if review.database:
+        rules, labels = module.rules_for(text, suffix) if owner in ("jdbc", "php") else module.rules_for(text)
     if cost:
         extra, messages = (cost.rules_for(text, module) if owner in ("go", "node")
                            else cost.rules_for(text, suffix, module))
         rules = rules + extra
         labels = {**labels, **messages}
-    if include_cost and _object_candidate(text, extension):
+    if review.structure:
         extra = _quality_module("object_structure").rules_for(suffix)
         rules = rules + extra
         labels = {**labels, **{r["id"]: "" for r in extra}}
@@ -2361,7 +2385,7 @@ def _semgrep_findings(
         raise RuntimeError("semgrep unavailable")
     # The pinned native CLI avoids Python startup for database candidates.
     native_cli = ["--experimental"] if native else []
-    with tempfile.TemporaryDirectory(prefix="mainframe-semgrep-") as directory:
+    with tempfile.TemporaryDirectory(prefix="mainframe-semgrep-") as directory, tempfile.TemporaryFile() as output:
         root = Path(directory)
         rules = root / "rules.json"
         source = root / f"source{extension}"
@@ -2404,20 +2428,26 @@ def _semgrep_findings(
                 "120",
                 str(source),
             ],
-            capture_output=True,
-            text=True,
+            stdout=output,
+            # Keep the quiet diagnostic stream selectable. With both streams
+            # redirected Python polls waitpid, adding up to 50 ms per file.
+            stderr=subprocess.PIPE,
             # Concurrent native startups share CPU. The edit deadline still wins.
             timeout=2 if native else 12,
             cwd=root,
             env=environment,
             check=False,
         )
-    if completed.returncode != 0:
-        raise RuntimeError("Semgrep scan failed")
-    return _parse_semgrep_findings(completed.stdout, text, labels, channel)
+        if completed.returncode != 0:
+            raise RuntimeError("Semgrep scan failed")
+        output.seek(0)
+        data = output.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError("Semgrep output exceeds the bounded parser input")
+    return _parse_semgrep_findings(data, text, labels, channel)
 
 
-def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], channel: str) -> list[Occurrence]:
+def _parse_semgrep_findings(output: bytes, text: str, labels: dict[str, str], channel: str) -> list[Occurrence]:
     try:
         raw = json.loads(output)
     except json.JSONDecodeError as error:
@@ -2822,15 +2852,15 @@ def _scan_source(
     channels: set[str] = set()
     issues: list[ScanIssue] = []
 
-    db_candidate = include_advisory and _database_candidate(text, extension)
-    cost_available = True
+    pending = None
+    spans = None
     if include_advisory and extension in _DB_OWNERS:
-        try:
-            db_candidate |= _cost_module(text, extension) is not None or _object_candidate(text, extension)
-        except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
-            cost_available = False
-            issues.append(ScanIssue("scanner:cost", "Resource cost review unavailable."))
-    spans = [] if include_advisory and extension in _DB_OWNERS and len(text) <= 128_000 else None
+        pending = _review(text, extension, issues, production=not _test_source(path, workspace))
+        if _COST_CHANNEL in pending.channels:
+            spans = []
+        if not (pending.database or pending.cost or pending.structure):
+            channels.update(pending.channels)
+            pending = None
     marker_rows = _scan_text(text, extension, spans)
     review_key = _review_key(text, spans) if spans is not None and marker_rows is not None else None
     if marker_rows is None:
@@ -2885,17 +2915,17 @@ def _scan_source(
             )
         if include_advisory:
             admission_timeout = False
-            if db_candidate and _semgrep_candidate(text):
+            if pending and _semgrep_candidate(text):
                 # Brief contention should not launch a standalone process per
                 # caller. Reserve time for security if the combined pass fails.
                 try:
-                    rows.extend(_database_findings(text, extension, state, include_cost=cost_available))
-                    channels.update((_SEMGREP_SECURITY_CHANNEL, _DB_CHANNEL))
-                    if cost_available:
-                        channels.update((_COST_CHANNEL, _OBJECT_CHANNEL))
+                    rows.extend(_database_findings(text, extension, state, review=pending))
+                    channels.add(_SEMGREP_SECURITY_CHANNEL)
+                    channels.update(pending.channels)
                 except Exception as error:
                     admission_timeout = isinstance(error, _ScanBudgetExpired)
-                    issues.append(ScanIssue("scanner:database-node", "Node database review unavailable."))
+                    issues.append(ScanIssue("scanner:database-node", "Node database and resource review unavailable."))
+                pending = None
             if _SEMGREP_SECURITY_CHANNEL not in channels:
                 try:
                     if admission_timeout:
@@ -2917,10 +2947,6 @@ def _scan_source(
             channels.update(syntax_channels)
             if issue:
                 issues.append(issue)
-        if extension in _DB_OWNERS and not db_candidate:
-            channels.update(_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL})
-            if cost_available:
-                channels.update((_COST_CHANNEL, _OBJECT_CHANNEL))
         channel, findings, issue = _scan_file_advice(text, extension, path, workspace)
         if channel:
             channels.add(channel)
@@ -2929,7 +2955,7 @@ def _scan_source(
             issues.append(issue)
 
     def review_object(tree):
-        if "class " not in text:
+        if spans is None or "class " not in text or _test_source(path, workspace):
             return
         try:
             lines = text.splitlines()
@@ -2945,7 +2971,8 @@ def _scan_source(
             growth = _growth_metrics(text, extension, review=review_object)
         except Exception:
             growth = None
-    return ScanResult(rows, frozenset(channels), tuple(issues), source.revision, growth, review_key=review_key)
+    return ScanResult(rows, frozenset(channels), tuple(issues), source.revision, growth,
+                      review_key=review_key, pending=pending)
 
 
 def _read_scan(
@@ -2995,12 +3022,7 @@ def _add_database_advice(scans, workspace, deadline, state):
     try:
         for path, scan in scans.items():
             extension = path.suffix.lower()
-            if extension not in _DB_OWNERS or scan.revision is None:
-                continue
-            channels = _review_channels(extension)
-            if any(i.key == "scanner:cost" for i in scan.issues):
-                channels = channels - {_COST_CHANNEL, _OBJECT_CHANNEL}
-            if channels.issubset(scan.channels) or any(i.key == "scanner:database-node" for i in scan.issues):
+            if scan.pending is None or scan.revision is None:
                 continue
             try:
                 if time.monotonic() >= deadline:
@@ -3008,8 +3030,9 @@ def _add_database_advice(scans, workspace, deadline, state):
                 source = _read_source(path, workspace)
                 if source is None or source.revision != scan.revision:
                     raise ValueError("review snapshot changed after core scanning")
-                rows = _database_findings(source.text, extension, state, include_cost=_COST_CHANNEL in channels)
-                scans[path] = scan._replace(rows=scan.rows + rows, channels=scan.channels | channels)
+                rows = _database_findings(source.text, extension, state, review=scan.pending)
+                scans[path] = scan._replace(rows=scan.rows + rows, channels=scan.channels | scan.pending.channels,
+                                            pending=None)
             except (OSError, ValueError, ImportError, SyntaxError, AttributeError, RecursionError,
                     TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
                 owner = _DB_OWNERS[extension]

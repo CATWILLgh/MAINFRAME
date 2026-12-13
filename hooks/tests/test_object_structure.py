@@ -80,6 +80,19 @@ class ObjectStructureTests(unittest.TestCase):
                 self.assertFalse(q._database_findings(example(suffix, 2), suffix))
             run.assert_not_called()
 
+    def test_go_needs_enough_methods_on_one_receiver_before_launch(self):
+        source = example('.go')
+        free = source.replace('func (s *Service) ', 'func ')
+        mixed = source.replace('*Service', 'Other', 4)
+        with patch.object(q, '_run_scanner') as run:
+            self.assertFalse(q._object_candidate(free, '.go'))
+            self.assertFalse(q._object_candidate(mixed, '.go'))
+            self.assertFalse(q._database_findings(free, '.go'))
+            self.assertFalse(q._database_findings(mixed, '.go'))
+            run.assert_not_called()
+        self.assertTrue(q._object_candidate(source.replace('*Service', 'Service', 4), '.go'))
+        self.assertTrue(q._object_candidate(source.replace('s *Service', 's*Service'), '.go'))
+
     def test_only_new_groups_and_no_stored_identifiers(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()

@@ -1387,7 +1387,8 @@ class CodeQualityTests(unittest.TestCase):
             config = Path(command[command.index("--config") + 1])
             rule_ids = {rule["id"] for rule in json.loads(config.read_text())["rules"]}
             self.assertEqual(rule_ids, set(QUALITY._SEMGREP_LABELS))
-            return QUALITY.subprocess.CompletedProcess(command, 0, output, "")
+            _kwargs["stdout"].write(output.encode())
+            return QUALITY.subprocess.CompletedProcess(command, 0)
 
         with mock.patch.object(QUALITY.shutil, "which", return_value="semgrep"), mock.patch.object(
             QUALITY.subprocess,
