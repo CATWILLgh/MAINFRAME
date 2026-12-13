@@ -249,3 +249,37 @@ the exact additional Fallow clone (37, 6 or 17 lines for creation, large
 update or threshold crossing). All three Git cases passed on both adapters
 at 1, 2 and 10 workers, including snapshot traces on the two update cases.
 These diagnostic runs are outside the timing comparison.
+
+## Callback costs
+
+On the same host and versions, run the current probe with `--profile --git
+--workers 10 50` for `combined` and `batch`. The table shows milliseconds
+per callback at 50 workers on 4b6152e, rounded. Each cell gives wall / CPU.
+
+| Stage | Codex combined | ZCode combined | Codex eight files |
+| --- | ---: | ---: | ---: |
+| Python | 1745 / 133 | 1587 / 132 | 4358 / 161 |
+| Module loading | 283 / 55 | 274 / 56 | 251 / 53 |
+| SQLite write admission | 61 / 0.7 | 2 / 0.3 | 83 / 0.7 |
+| Fallow | 536 / 117 | 263 / 119 | 3106 / 567 |
+
+The probe observes Python through bridge return, including waits. Python CPU
+covers the process since startup. Nested spans use thread CPU. Child wall
+includes spawn through reap and CPU uses [wait4](https://docs.python.org/3/library/os.html#os.wait4)
+for each PID including reaped descendants. Stage totals overlap. Do not
+sum rows or use profile runs for release timings. Max wall is the largest
+per-callback total for that stage. Entry spans end upon admission or failure.
+A screen request does not prove which gate ran. Use `--check-snapshot` on
+tracked updates to trace Git separately.
+
+### Fallow reuse boundary
+
+With 2.92.1, commit a package whose main is `index.ts` containing `export {};`.
+Add untracked `new.ts` containing `export const item = 1;`. Feed the same
+`git diff --no-index /dev/null new.ts` to each `fallow audit --base HEAD
+--gate new-only --root "$PWD" --diff-stdin --format json --quiet --no-cache`.
+Changing only the entry point to `export {item} from "./new";` and back
+produced 1, 0, 1 unused files. Even an exact edit and HEAD cannot identify
+the live graph. A shared checkout is also unsafe because the same commit
+can produce [path-dependent filter output](../../tests/test_fallow_snapshot.py).
+Keep Git object sharing, private snapshots and process-local discovery.

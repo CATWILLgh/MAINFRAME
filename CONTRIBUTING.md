@@ -294,7 +294,11 @@ analysis, deadlines and fallback and `test_quality_cleanup` for bounded state
 sweeps and replacement races. Use `test_marker_runs` for line and offset parity
 across language profiles. `test_python_reuse` checks parse counts, changed
 revisions, invalid syntax and isolation across edits. Test discovery runs
-`test_quality_budget`. Compare identical cases and concurrency across
+`test_quality_budget` and `test_quality_profile`. In a separate POSIX CPython
+run add `--profile` for PostToolUse wall and CPU costs. It instruments a
+disposable command copy and requires all started children to be accounted for.
+See [stage definitions](.docs/hooks/callback-latency.md#callback-costs).
+Compare identical cases and concurrency across
 revisions. Omit `--git` for directories outside Git.
 
 For [concurrent scanner launches](hooks/quality/scan_peers.py), hook discovery

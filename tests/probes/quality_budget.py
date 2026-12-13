@@ -235,7 +235,7 @@ def finding_issues(message, case, index, paths, git, *, workers=1):
     return problems
 
 
-def measure(product, commands, home, workers, git, case, check_snapshot=False):
+def measure(product, commands, home, workers, git, case, check_snapshot=False, profile=False):
     root = home / f"{product}-{workers}"
     root.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -256,6 +256,10 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
 
     if case == "batch":
         events = [edit(product, root, i, case) for i in range(workers)]
+    if profile:
+        from probes import quality_profile
+        traces = home / f"{root.name}-profiles"
+        traces.mkdir(mode=0o700)
     start = 0.0
 
     def release():
@@ -276,9 +280,10 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
         raw = json.dumps(payload).encode()
         trace = home / f"{root.name}-{index}.trace"
         child_env = {**env, "GIT_TRACE": str(trace)} if check_snapshot and step == 1 else env
+        cmd = quality_profile.observe(command, traces, index) if profile and step == 1 else command
         barrier.wait()
         try:
-            result = subprocess.run(command, input=raw, cwd=root, env=child_env, capture_output=True,
+            result = subprocess.run(cmd, input=raw, cwd=root, env=child_env, capture_output=True,
                                     timeout=21, check=True)
             out, problems = result.stdout, []
         except subprocess.TimeoutExpired:
@@ -314,6 +319,8 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
             start_cpu = child_cpu()
             rows = list(pool.map(invoke, range(workers), events))
             cpu = (child_cpu() - start_cpu) * 1000 / workers
+            if step == 1 and profile:
+                quality_profile.report(traces, workers)
             if step == 1 and due and sum(checkpoints) != 1:
                 # The shared recipient is part of every worker's contract. A
                 # broken burst has no valid throughput or deadline successes.
@@ -357,6 +364,7 @@ def main():
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 2], choices=range(1, 51))
     parser.add_argument("--git", action="store_true", help="use a disposable repository with a commit")
     parser.add_argument("--case", choices=CASES, default="combined")
+    parser.add_argument("--profile", action="store_true", help="diagnose PostToolUse costs separately from timings")
     parser.add_argument("--count-launches", action="store_true",
                         help="count Oxlint and Semgrep invocations per burst, adds timing overhead")
     parser.add_argument("--check-snapshot", action="store_true",
@@ -389,7 +397,7 @@ def main():
             for workers in dict.fromkeys(args.workers):
                 with count_launches(fixture.home, args.count_launches):
                     failures += measure(product, fixture.quality_commands(adapter, product),
-                                        fixture.home, workers, args.git, args.case, args.check_snapshot)
+                                        fixture.home, workers, args.git, args.case, args.check_snapshot, args.profile)
         # Process-wide high water mark including setup, not aggregate burst memory.
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
         print("probe_max_child_rss_kib", peak // 1024 if sys.platform == "darwin" else peak)
