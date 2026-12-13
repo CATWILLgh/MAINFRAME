@@ -1,0 +1,107 @@
+"""In-process checks for the registered callback probe, without launching tools."""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+with patch.object(sys, "path", [*sys.path, str(Path(__file__).resolve().parents[1] / "hooks/tests")]):
+    from probes import quality_budget as probe
+
+
+def advice(message):
+    return json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PostToolUse", "additionalContext": message,
+    }}).encode()
+
+
+class QualityBudgetTests(unittest.TestCase):
+    def burst(self, post, case="update", product="codex", git=False):
+        silent = subprocess.CompletedProcess([], 0, stdout=b"")
+        result = post if isinstance(post, Exception) else subprocess.CompletedProcess([], 0, stdout=post)
+        responses = [silent] * (3 if git else 0) + [silent, result, silent, silent]
+        with tempfile.TemporaryDirectory() as home, redirect_stdout(StringIO()) as output, \
+                patch.object(probe.subprocess, "run", side_effect=responses):
+            failures = probe.measure(product, lambda phase: [phase], Path(home), 1, git, case)
+            return failures, output.getvalue()
+
+    def test_only_the_expected_finding_for_this_file_counts(self):
+        warning = "  - codex-1-service0.ts:2 — JavaScript no-async-promise-executor: rejection"
+        self.assertEqual(self.burst(advice(warning))[0], 0)
+        for invalid in (warning.replace("service0", "service1"), warning + "\n  - unrelated finding",
+                        warning + "\n" + warning, warning + "\nunavailable", ""):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.burst(advice(invalid))[0], 1)
+        self.assertEqual(self.burst(warning.encode())[0], 1)
+
+    def test_clean_control_requires_silence(self):
+        source, _, _ = probe.edit("zcode", Path("sample"), 0, "clean")
+        self.assertIn("rejectUnauthorized: true", next(iter(source.values())))
+        self.assertEqual(self.burst(b"", "clean")[0], 0)
+        self.assertEqual(self.burst(advice("unexpected advice"), "clean")[0], 1)
+
+    def test_clean_git_burst_allows_only_the_due_shared_checkpoint(self):
+        notice = advice(probe.CHECKPOINT.MESSAGE)
+        with patch.object(probe.CHECKPOINT, "EDIT_THRESHOLD", 1):
+            self.assertEqual(self.burst(notice, "clean", "zcode", True)[0], 0)
+            self.assertEqual(self.burst(b"", "clean", "zcode", True)[0], 1)
+            self.assertEqual(self.burst(notice, "clean", "zcode", False)[0], 1)
+            extra = advice(probe.CHECKPOINT.MESSAGE + "\n\nunexpected advice")
+            self.assertEqual(self.burst(extra, "clean", "zcode", True)[0], 1)
+
+    def test_combined_requires_three_distinct_findings_and_no_block(self):
+        rows = [f"  - codex-1-service0.ts:{line} — {label}"
+                for line, label in ((4, "Node DB resource:"), (6, "TLS verification disabled"),
+                                    (7, "Node concurrency:"))]
+        valid = advice("\n".join(rows))
+        self.assertEqual(self.burst(valid, "combined")[0], 0)
+        self.assertEqual(self.burst(advice(" ".join(rows)), "combined")[0], 1)
+        blocked = json.dumps({**json.loads(valid), "decision": "block"}).encode()
+        self.assertEqual(self.burst(blocked, "combined")[0], 1)
+
+    def test_git_creation_also_requires_fallow_for_the_unreferenced_file(self):
+        warning = "  - codex-1-service0.ts:1 — JavaScript security review: TLS verification disabled"
+        unused = "\n  - unused file: codex-1-service0.ts"
+        self.assertEqual(self.burst(advice(warning + unused), "security", git=True)[0], 0)
+        for extra in ("", unused.replace("service0", "service1"), unused + unused):
+            self.assertEqual(self.burst(advice(warning + extra), "security", git=True)[0], 1)
+        self.assertEqual(self.burst(advice(warning + unused), "security")[0], 1)
+
+    def test_batch_checks_the_clone_in_this_patch(self):
+        warning = "  - part0-0.ts:100 — JavaScript no-async-promise-executor: rejection"
+        if probe.BINARY:
+            warning += "\n  - TypeScript function: part0-7.ts:1 `work7` crossed 100 lines (100 -> 101)"
+        clone = "\n  - duplication: part0-0.ts:2 (99 lines)"
+        self.assertEqual(self.burst(advice(warning + clone), "batch", git=True)[0], 0)
+        for extra in ("", clone.replace("part0", "part1"), clone + clone):
+            self.assertEqual(self.burst(advice(warning + extra), "batch", git=True)[0], 1)
+
+    def test_command_failures_are_counted_and_replay_and_stop_still_run(self):
+        for error, issue in ((subprocess.TimeoutExpired("post", 21), "timeout"),
+                             (subprocess.CalledProcessError(2, "post"), "exit 2")):
+            with self.subTest(error=error):
+                failures, report = self.burst(error)
+                self.assertEqual(failures, 1)
+                self.assertIn(issue, report)
+                self.assertIn("codex 1 replay 1", report)
+                self.assertIn("codex 1 Stop 1", report)
+
+    def test_tail_includes_failures_but_deadlines_require_correct_results(self):
+        rows = [(dt, []) for dt in range(1, 17)]
+        rows.extend([(1999.9, []), (2000, []), (5000, []), (21000, ["timeout"])])
+        report = probe.summary(rows)
+        self.assertEqual(report["passed"], 19)
+        self.assertEqual(report["median_ms"], 10)
+        self.assertEqual(report["p95_ms"], 5000)
+        self.assertEqual(report["p99_ms"], 21000)
+        self.assertEqual(report["max_ms"], 21000)
+        self.assertEqual(report["passed_under_2s"], 17)
+        self.assertEqual(report["passed_under_5s"], 18)
+        failed = probe.summary([(1, ["missing finding"])])
+        self.assertEqual(failed["p95_ms"], 1)
+        self.assertEqual(failed["passed_under_2s"], 0)
+        self.assertEqual(failed["passed_under_5s"], 0)

@@ -274,9 +274,13 @@ Expect one combined advisory, silent replay and no block on completion.
 For optional callback timings, put the original Fallow, Oxlint and Semgrep
 executables first on PATH. The [probe](tests/probes/quality_budget.py) uses
 disposable Desktop homes, refuses package installation and checks the expected
-labels, replay and Stop. The last column counts correct responses below five
-seconds. For 20 or more calls, p95 uses nearest rank. Include slow and missing
-responses when assessing saturation. Compare identical cases
+locations, labels, shared checkpoints, replay and Stop. Count only correct
+responses below two and five seconds. Include all attempts in nearest-rank
+p95 and p99 (p99 equals the maximum through 50 calls). Peak child RSS includes
+setup and cannot establish aggregate memory use. Use `--case clean` for the
+negative control. Hook discovery runs `test_node_overlap` for concurrent
+analysis, deadlines and fallback and `test_quality_cleanup` for bounded state
+sweeps and replacement races. Test discovery runs `test_quality_budget`. Compare identical cases
 and concurrency across revisions. Omit `--git` for directories outside Git.
 
 ```sh

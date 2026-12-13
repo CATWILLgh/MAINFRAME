@@ -7,22 +7,25 @@ import os
 import resource
 from statistics import median
 import subprocess
+import sys
 import threading
 import time
 from unittest.mock import patch
 
+from test_commit_checkpoint import HOOK as CHECKPOINT
 from test_database_advice import JS, TLS
 from test_native_dispatch import BINARY, NativeDispatchTests, runtime
 
 
 CASES = {
-    "combined": (b"TLS verification disabled", b"Node DB resource:", b"Node concurrency:"),
-    "security": (b"TLS verification disabled",),
-    "complexity": (b"complexity:",),
-    "update": (b"no-async-promise-executor",),
-    "update-complexity": (b"complexity:",),
-    "update-threshold": (b"complexity:",),
-    "batch": (b"no-async-promise-executor",) + ((b"work7", b"100 -> 101") if BINARY else ()),
+    "clean": (),
+    "combined": ("TLS verification disabled", "Node DB resource:", "Node concurrency:"),
+    "security": ("TLS verification disabled",),
+    "complexity": ("complexity:",),
+    "update": ("no-async-promise-executor",),
+    "update-complexity": ("complexity:",),
+    "update-threshold": ("complexity:",),
+    "batch": ("no-async-promise-executor",) + (("work7", "100 -> 101") if BINARY else ()),
 }
 
 
@@ -79,6 +82,8 @@ def edit(product, root, index, case):
         source = (f"export function work{index}(value) {{\n"
                   + "".join(f"  if (value === {i}) return {i};\n" for i in range(35))
                   + "  return -1;\n}\n")
+    elif case == "clean":
+        source = TLS.replace("rejectUnauthorized: false", "rejectUnauthorized: true")
     elif case == "security":
         source = TLS
     else:
@@ -99,25 +104,123 @@ def child_cpu():
     return usage.ru_utime + usage.ru_stime
 
 
+def summary(rows, cpu=0):
+    # All attempts contribute to latency. Only correct results count towards deadlines.
+    durations = sorted(dt for dt, _ in rows)
+    n = len(rows)
+    correct = [dt for dt, problems in rows if not problems]
+    return {
+        "passed": len(correct),
+        "median_ms": round(median(durations)),
+        "max_ms": round(durations[-1]),
+        "child_cpu_ms_per_call": round(cpu),
+        # Nearest rank. At fewer than 20/100 samples these equal the observed maximum.
+        "p95_ms": round(durations[n - n // 20 - 1]),
+        "passed_under_5s": sum(dt < 5000 for dt in correct),
+        "p99_ms": round(durations[n - n // 100 - 1]),
+        "passed_under_2s": sum(dt < 2000 for dt in correct),
+    }
+
+
+def post_issues(out, case, index, changes, checkpoints, git):
+    labels = CASES[case]
+    if not out:
+        return ["missing " + label for label in labels]
+    try:
+        payload = json.loads(out)
+        message = payload["hookSpecificOutput"]["additionalContext"]
+    except (ValueError, KeyError, TypeError):
+        return ["invalid PostToolUse advice"]
+    expected = {"hookEventName": "PostToolUse", "additionalContext": message}
+    if not isinstance(message, str) or payload != {"hookSpecificOutput": expected}:
+        return ["invalid PostToolUse advice"]
+    if CHECKPOINT.MESSAGE in message:
+        if checkpoints is None or message.count(CHECKPOINT.MESSAGE) != 1:
+            return ["unexpected checkpoint"]
+        checkpoints[index] = True
+        if not labels and message == CHECKPOINT.MESSAGE:
+            return []
+    if not labels:
+        return ["unexpected output"]
+    return finding_issues(message, case, index, list(changes), git)
+
+
+def finding_issues(message, case, index, paths, git):
+    labels = CASES[case]
+    problems = []
+    rows = [line for line in message.splitlines() if line.startswith("  - ")]
+    if git and case in ("combined", "security", "complexity"):
+        # These new files have no importers. Fallow must report the owned file.
+        unused = f"  - unused file: {paths[0].name}"
+        if unused in rows:
+            rows.remove(unused)
+        else:
+            problems.append("missing unused file")
+    if git and case == "batch":
+        # Fallow reports one affected instance per clone group.
+        clones = {f"  - duplication: {path.name}:2 (99 lines)" for path in paths}
+        clone = next((row for row in rows if row in clones), None)
+        if clone:
+            rows.remove(clone)
+        else:
+            problems.append("missing batch duplication")
+    matched = set()
+    for label in labels:
+        count = message.count(label)
+        if count != 1:
+            problems.append(("missing " if not count else "duplicate ") + label)
+            continue
+        # Both parts of the growth delta belong to the eighth file of the patch.
+        path = paths[7] if case == "batch" and label in ("work7", "100 -> 101") else paths[0]
+        row = next((line for line in rows if label in line and path.name + ":" in line), None)
+        if not row:
+            problems.append("wrong attribution for " + label)
+        else:
+            matched.add(row)
+    if len(matched) < len(rows):
+        problems.append("unexpected finding")
+    if not problems and len(matched) != len(labels) - int(case == "batch" and bool(BINARY)):
+        problems.append("wrong finding count")
+    if "complexity:" in labels:
+        line = 4 if case == "update-complexity" else 1
+        if "inherited" in message or f"complexity: {paths[0].name}:{line} `work{index}`" not in message:
+            problems.append("wrong complexity attribution")
+    if "unavailable" in message:
+        reasons = ("Fallow structural review", "Fallow unavailable", "Oxlint", "Semgrep",
+                   "growth review", "Modern web review", "protection unavailable")
+        reasons = [key for key in reasons if key in message]
+        problems.append("unavailable " + ", ".join(reasons) if reasons else "unavailable")
+    if case == "update" and "Fallow" in message:
+        problems.append("unexpected Fallow advice")
+
+    return problems
+
+
 def measure(product, commands, home, workers, git, case, check_snapshot=False):
     root = home / f"{product}-{workers}"
     root.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(HOME=str(home), PYTHONPATH="", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-    tracked = case.startswith("update")
-    if tracked:
+    # Only batch creates preimages that must stay outside the fixture commit.
+    if case != "batch":
         events = [edit(product, root, i, case) for i in range(workers)]
     if git:
+        if case == "clean":
+            # Keep each new module reachable so Fallow should have nothing to report.
+            imports = [f'import "./{path.stem}";\n' for changes, _, _ in events for path in changes]
+            (root / "index.ts").write_text("".join(imports))
         for args in (["init", "-q", "--template="],
                      ["add", "."],
                      ["-c", "user.name=probe", "-c", "user.email=probe@example.invalid",
                       "commit", "-q", "--allow-empty", "-m", "fixture"]):
             subprocess.run(["git", *args], cwd=root, env=env, check=True, timeout=5)
 
-    if not tracked:
+    if case == "batch":
         events = [edit(product, root, i, case) for i in range(workers)]
-    labels = CASES[case]
     barrier = threading.Barrier(workers, timeout=20)
+    # ZCode shares one recipient. Codex has a separate agent per edit.
+    due = git and product == "zcode" and workers >= CHECKPOINT.EDIT_THRESHOLD
+    checkpoints = [False] * workers if due else None
 
     def invoke(index, event):
         changes, data, response = event
@@ -129,14 +232,20 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
         child_env = {**env, "GIT_TRACE": str(trace)} if check_snapshot and step == 1 else env
         barrier.wait()
         start = time.monotonic()
-        result = subprocess.run(command, input=raw, cwd=root, env=child_env, capture_output=True,
-                                timeout=21, check=True)
+        try:
+            result = subprocess.run(command, input=raw, cwd=root, env=child_env, capture_output=True,
+                                    timeout=21, check=True)
+            out, problems = result.stdout, []
+        except subprocess.TimeoutExpired:
+            out, problems = b"", ["timeout"]
+        except subprocess.CalledProcessError as error:
+            out, problems = b"", [f"exit {error.returncode}"]
         elapsed = (time.monotonic() - start) * 1000
         if phase == "PreToolUse":
             for path, source in changes.items():
                 path.write_text(source)
-        out = result.stdout
-        problems = []
+        if problems:
+            return elapsed, problems
         if step == 1:
             if check_snapshot:
                 calls = trace.read_bytes() if trace.is_file() else b""
@@ -146,22 +255,7 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
                     problems.append("unexpected HEAD snapshot count")
                 if b"built-in: git diff --name-only HEAD" not in calls:
                     problems.append("missing changed-path discovery")
-            if case in ("update-complexity", "update-threshold"):
-                name = next(iter(changes)).name
-                line = 4 if case == "update-complexity" else 1
-                if b"inherited" in out or f"complexity: {name}:{line} `work{index}`".encode() not in out:
-                    problems.append("wrong complexity attribution")
-            if case == "update" and b"Fallow" in out:
-                problems.append("unexpected Fallow advice")
-            for label in labels:
-                count = out.count(label)
-                if count != 1:
-                    problems.append(("missing " if not count else "duplicate ") + label.decode())
-            if b"unavailable" in out:
-                reasons = (b"Fallow structural review", b"Fallow unavailable", b"Oxlint", b"Semgrep",
-                           b"growth review", b"Modern web review", b"protection unavailable")
-                reasons = [key.decode() for key in reasons if key in out]
-                problems.append("unavailable " + ", ".join(reasons) if reasons else "unavailable")
+            problems.extend(post_issues(out, case, index, changes, checkpoints, git))
         elif out:
             problems.append("unexpected output")
         return elapsed, problems
@@ -173,17 +267,16 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
             start_cpu = child_cpu()
             rows = list(pool.map(invoke, range(workers), events))
             cpu = (child_cpu() - start_cpu) * 1000 / workers
-            durations = sorted(dt for dt, _ in rows)
-            passed = sum(not problems for _, problems in rows)
-            # Nearest rank. Reserve the tail estimate for bursts of at least 20.
-            p95 = round(durations[workers - workers // 20 - 1]) if workers >= 20 else "-"
-            within = sum(not problems and dt < 5000 for dt, problems in rows)
-            print(product, workers, "replay" if step == 2 else phase, passed,
-                  round(median(durations)), round(max(durations)), round(cpu), p95, within, flush=True)
-            if passed != workers:
+            stats = summary(rows, cpu)
+            print(product, workers, "replay" if step == 2 else phase, *stats.values(), flush=True)
+            if stats["passed"] != workers:
                 counts = Counter(issue for _, problems in rows for issue in problems)
                 print("issues", json.dumps(counts, sort_keys=True), flush=True)
-            failures += workers - passed
+            failures += workers - stats["passed"]
+            if step == 1 and due and sum(checkpoints) != 1:
+                # The threshold crossing is a burst property, with no predetermined owner.
+                print("issues", json.dumps({"expected one checkpoint, observed": sum(checkpoints)}), flush=True)
+                failures += 1
     return failures
 
 
@@ -211,7 +304,8 @@ def main():
             launcher = runtime.runtime_bin(fixture.home) / "fallow"
             print("Fallow screen capable", b"MAINFRAME_FALLOW_SCREEN" in launcher.read_bytes()
                   and not (os.getenv("FALLOW_VERIFY_LOG") or os.getenv("FALLOW_SKIP_BINARY_VERIFY")))
-        print("product workers phase passed median_ms max_ms child_cpu_ms_per_call p95_ms passed_under_5s")
+        print("product workers phase passed median_ms max_ms child_cpu_ms_per_call p95_ms passed_under_5s"
+              " p99_ms passed_under_2s")
         failures = 0
         # ZCode Write and Edit identify a single file per event.
         products = ("codex",) if args.case == "batch" else ("codex", "zcode")
@@ -221,8 +315,11 @@ def main():
             for workers in dict.fromkeys(args.workers):
                 failures += measure(product, fixture.quality_commands(adapter, product),
                                     fixture.home, workers, args.git, args.case, args.check_snapshot)
+        # Process-wide high water mark including setup, not aggregate burst memory.
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        print("probe_max_child_rss_kib", peak // 1024 if sys.platform == "darwin" else peak)
         if failures:
-            raise SystemExit(f"{failures} callbacks with missing, unavailable or duplicate advice")
+            raise SystemExit(f"{failures} callback or burst failures")
     finally:
         fixture.doCleanups()
 
