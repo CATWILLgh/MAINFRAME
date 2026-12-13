@@ -604,7 +604,9 @@ Reuse the Go slot names across upgrades. To stagger simultaneous Oxlint
 starts, single-file JS/TS post-edits first try ten separate slots per
 adapter state directory. Wait only until three seconds remain in the
 original five-second budget, then proceed even without a slot. Keep the
-Semgrep limit independent. Both pools use short-lived directory locks
+Semgrep limit independent. For a single-file security candidate, overlap
+Oxlint with Semgrep under the same deadline, then merge in Oxlint-first
+order. Fall back to serial execution if thread creation fails. Both pools use short-lived directory locks
 outside the state writer. A dead owner releases capacity. Scan expiry
 reports unavailable coverage once per scope.
 

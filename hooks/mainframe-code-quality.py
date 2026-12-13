@@ -35,7 +35,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from functools import lru_cache, partial
 from itertools import islice
 import fcntl
@@ -2847,23 +2847,34 @@ def _save(path: Path, state: dict[str, object]) -> None:
 
 def _cleanup_stale(root: Path) -> None:
     try:
-        entries = list(islice(root.iterdir(), 512))
+        # Path.iterdir can materialize the entire directory before slicing.
+        with os.scandir(root) as directory:
+            entries = list(islice(directory, 512))
     except FileNotFoundError:
         return
     now = time.time()
     for entry in entries:
+        if not re.fullmatch(r"[a-f0-9]{32}\.json(?:\.lock|\.[a-f0-9]{24}\.lock)?", entry.name):
+            continue
         try:
-            age = now - entry.lstat().st_mtime
-            if age > LOCK_MAX_AGE_SECONDS and re.fullmatch(r"[a-f0-9]{32}\.json(?:\.[a-f0-9]{24})?\.lock", entry.name):
-                with _try_claim(entry):
+            info = entry.stat(follow_symlinks=False)
+            age = now - info.st_mtime
+            if entry.name.endswith(".lock"):
+                if age <= LOCK_MAX_AGE_SECONDS or not stat.S_ISDIR(info.st_mode):
+                    continue
+                with _try_claim(Path(entry)):
                     pass
-            elif (age > STATE_MAX_AGE_SECONDS and re.fullmatch(r"[a-f0-9]{32}\.json", entry.name)
-                  and entry.is_file() and not entry.is_symlink()):
+            elif age > STATE_MAX_AGE_SECONDS and stat.S_ISREG(info.st_mode):
                 # A sibling may have replaced this snapshot since directory enumeration.
-                with _try_claim(Path(f"{entry}.lock")) as acquired:
-                    if acquired and now - entry.stat().st_mtime > STATE_MAX_AGE_SECONDS:
-                        entry.unlink()
-        except (FileNotFoundError, OSError):
+                path = Path(entry)
+                with _try_claim(Path(f"{path}.lock")) as acquired:
+                    if not acquired:
+                        continue
+                    current = path.lstat()
+                    if (stat.S_ISREG(current.st_mode) and os.path.samestat(info, current)
+                            and now - current.st_mtime > STATE_MAX_AGE_SECONDS):
+                        path.unlink()
+        except OSError:
             continue
 
 
@@ -2973,6 +2984,79 @@ def _scan_syntax_advice(
         return [], (), issue
 
 
+def _scan_oxlint(text, path, include_advisory, node_batch, check_tests, result):
+    rows, channels, issues = result
+    try:
+        rows.extend(_node_findings(text, path, include_advisory=include_advisory, batch=node_batch))
+        channels.add(_NODE_SECURITY_CHANNEL)
+        if include_advisory:
+            channels.update((_SYNTAX_CHANNEL, _NODE_CORRECTNESS_CHANNEL))
+        if check_tests:
+            channels.add(_NODE_TEST_CHANNEL)
+    except Exception:
+        message = "JavaScript security scanning is unavailable; Oxlint safety rules were not checked."
+        if include_advisory:
+            message += " JavaScript and TypeScript syntax, error-handling, and Promise rules were also unavailable."
+        if check_tests:
+            message += " Async test assertions were not checked."
+        issues.append(
+            ScanIssue(
+                "scanner:node-security",
+                message,
+            )
+        )
+
+
+def _scan_node(text, extension, path, include_advisory, node_batch, state, pending):
+    ox = [], set(), []
+    lint = partial(_scan_oxlint, text, path, include_advisory, node_batch,
+                   include_advisory and _js_test_file(path), ox)
+    worker = None
+    # Single-file Oxlint and Semgrep have independent admission limits.
+    # Preserve the enclosing deadline, batch ownership and diagnostic order.
+    if (include_advisory and state is not None and node_batch is None
+            and _SCAN_DEADLINE.get() is not None and _semgrep_candidate(text)):
+        from threading import Thread
+
+        worker = Thread(target=copy_context().run, args=(lint,))
+        try:
+            worker.start()
+        except (RuntimeError, OSError):
+            worker = None
+    if worker is None:
+        lint()
+
+    rows, channels, issues = [], set(), []
+    try:
+        if include_advisory:
+            recovery_native = None
+            if pending and _semgrep_candidate(text):
+                # Brief contention should not launch a standalone process per
+                # caller. Reserve time for security if the combined pass fails.
+                try:
+                    rows.extend(_database_findings(text, extension, state, review=pending))
+                    channels.add(_SEMGREP_SECURITY_CHANNEL)
+                    channels.update(pending.channels)
+                except Exception as error:
+                    # If admission failed no native process ran. Otherwise
+                    # recover security directly through the standard parser.
+                    recovery_native = isinstance(error, _ScanBudgetExpired)
+                    issues.append(ScanIssue("scanner:database-node", "Node database and resource review unavailable."))
+                pending = None
+            if _SEMGREP_SECURITY_CHANNEL not in channels:
+                try:
+                    rows.extend(_semgrep_security_findings(text, extension, state, recovery_native=recovery_native))
+                    channels.add(_SEMGREP_SECURITY_CHANNEL)
+                except Exception:
+                    issues.append(ScanIssue("scanner:semgrep-security",
+                                            "Semgrep security advice is unavailable for a candidate change."))
+    finally:
+        if worker is not None:
+            worker.join()
+    ox_rows, ox_channels, ox_issues = ox
+    return ox_rows + rows, ox_channels | channels, ox_issues + issues, pending
+
+
 def _scan_source(
     source: SourceSnapshot,
     extension: str,
@@ -3029,48 +3113,11 @@ def _scan_source(
             )
 
     if extension in _NODE_EXTENSIONS:
-        check_tests = include_advisory and _js_test_file(path)
-        try:
-            rows.extend(_node_findings(text, path, include_advisory=include_advisory, batch=node_batch))
-            channels.add(_NODE_SECURITY_CHANNEL)
-            if include_advisory:
-                channels.update((_SYNTAX_CHANNEL, _NODE_CORRECTNESS_CHANNEL))
-            if check_tests:
-                channels.add(_NODE_TEST_CHANNEL)
-        except Exception:
-            message = "JavaScript security scanning is unavailable; Oxlint safety rules were not checked."
-            if include_advisory:
-                message += " JavaScript and TypeScript syntax, error-handling, and Promise rules were also unavailable."
-            if check_tests:
-                message += " Async test assertions were not checked."
-            issues.append(
-                ScanIssue(
-                    "scanner:node-security",
-                    message,
-                )
-            )
-        if include_advisory:
-            recovery_native = None
-            if pending and _semgrep_candidate(text):
-                # Brief contention should not launch a standalone process per
-                # caller. Reserve time for security if the combined pass fails.
-                try:
-                    rows.extend(_database_findings(text, extension, state, review=pending))
-                    channels.add(_SEMGREP_SECURITY_CHANNEL)
-                    channels.update(pending.channels)
-                except Exception as error:
-                    # If admission failed no native process ran. Otherwise
-                    # recover security directly through the standard parser.
-                    recovery_native = isinstance(error, _ScanBudgetExpired)
-                    issues.append(ScanIssue("scanner:database-node", "Node database and resource review unavailable."))
-                pending = None
-            if _SEMGREP_SECURITY_CHANNEL not in channels:
-                try:
-                    rows.extend(_semgrep_security_findings(text, extension, state, recovery_native=recovery_native))
-                    channels.add(_SEMGREP_SECURITY_CHANNEL)
-                except Exception:
-                    issues.append(ScanIssue("scanner:semgrep-security",
-                                            "Semgrep security advice is unavailable for a candidate change."))
+        node_rows, node_channels, node_issues, pending = _scan_node(
+            text, extension, path, include_advisory, node_batch, state, pending)
+        rows.extend(node_rows)
+        channels.update(node_channels)
+        issues.extend(node_issues)
 
     if include_advisory:
         # Resolve small non-candidates on the snapshot already in hand. A later
