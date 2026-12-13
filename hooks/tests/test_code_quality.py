@@ -1924,6 +1924,40 @@ assert module._read_source(path, pathlib.Path(sys.argv[3])) is None
             cleanup.assert_called_once()
         self.assertEqual(self.after("scope", "clean"), QUALITY.QualityResult())
 
+    def test_idle_receipt_refresh_avoids_rewrite_but_persists_pruning(self):
+        path = QUALITY._state_path("scope", self.workspace, "test-adapter", self.state)
+        state = QUALITY._empty_state()
+        state["notices"] = {"operation:live": time.time()}
+        QUALITY._save(path, state)
+        before = time.time() - 600
+        QUALITY.os.utime(path, (before, before))
+        with mock.patch.object(QUALITY.os, "replace", wraps=QUALITY.os.replace) as replace:
+            self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+            replace.assert_not_called()
+        self.assertGreater(path.stat().st_mtime, before)
+        self.assertEqual(json.loads(path.read_bytes()), state)
+        state["notices"]["operation:expired"] = 1
+        QUALITY._save(path, state)
+        self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+        self.assertEqual(list(json.loads(path.read_bytes())["notices"]), ["operation:live"])
+        with mock.patch.object(QUALITY.os, "utime", side_effect=OSError), \
+                mock.patch.object(QUALITY.os, "replace", wraps=QUALITY.os.replace) as replace:
+            self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+            replace.assert_called_once()
+
+    def test_idle_receipt_cannot_refresh_another_file(self):
+        target = self.workspace / "external"
+        target.write_text("{}")
+        target.chmod(0o600)
+        link = self.workspace / "link"
+        link.symlink_to(target)
+        with mock.patch.object(QUALITY.os, "utime") as touch:
+            self.assertFalse(QUALITY._refresh_receipt(link))
+            link.unlink()
+            link.hardlink_to(target)
+            self.assertFalse(QUALITY._refresh_receipt(link))
+            touch.assert_not_called()
+
     def test_completion_does_not_consume_an_inflight_edit_snapshot(self) -> None:
         file = self.workspace / "module.py"
         file.write_text("value = 1\n", encoding="utf-8")

@@ -50,3 +50,41 @@ print(result.advisory, result.block_reason, 'tokenize' in sys.modules)
                 self.assertIsNone(dispatch(dict(data, tool_use_id="op"), self.state, "PreToolUse"))
                 root.assert_not_called()
                 load.assert_not_called()
+
+    def test_codex_checkpoint_splits_a_large_patch_only_once(self):
+        class Patch(str):
+            calls = 0
+
+            def splitlines(self, *args, **kwargs):
+                self.calls += 1
+                return super().splitlines(*args, **kwargs)
+
+        body = Patch("*** Begin Patch\n*** Update File: a.ts\n*** Move to: b.ts\n-old\n+new\n*** End Patch")
+        data = dict(session_id="test", tool_use_id="op", tool_name="apply_patch", cwd=str(self.base),
+                    tool_input={"command": body})
+        with patch.object(codex_hook, "_workspace", return_value=str(self.base)), \
+                patch.object(codex_hook, "_load_detector") as load:
+            load.return_value.observe.return_value = None
+            codex_hook._dispatch_checkpoint(data, self.state, "PostToolUse")
+            self.assertEqual(load.return_value.observe.call_args.args[3], 2)
+        self.assertEqual(body.calls, 1)
+
+    def test_zcode_edit_checks_size_before_expansion_without_reencoding_original(self):
+        class Source(str):
+            calls = 0
+
+            def encode(self, *args, **kwargs):
+                self.calls += 1
+                return super().encode(*args, **kwargs)
+
+        text = Source("éé")
+        data = dict(tool_input={"file_path": "a.ts"},
+                    tool_response=dict(filePath="a.ts", originalFile=text, oldString="é", newString="界",
+                                       replaceAll=True))
+        args = data, str(self.base), str(self.base), "Edit"
+        with patch.object(zcode_hook, "FALLOW_MAX_BYTES", 10):
+            self.assertEqual(zcode_hook._edit_images(*args)[2], "界界")
+        self.assertEqual(text.calls, 1)
+        with patch.object(zcode_hook, "FALLOW_MAX_BYTES", 9):
+            with self.assertRaises(ValueError):
+                zcode_hook._edit_images(*args)

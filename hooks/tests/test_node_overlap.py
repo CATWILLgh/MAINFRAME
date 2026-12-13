@@ -60,3 +60,33 @@ class NodeOverlapTests(unittest.TestCase):
         with patch.object(threading.Thread, "start") as start, patch.object(q, "_node_findings", return_value=[]):
             self.scan("export const scope = 1;\n")
             start.assert_not_called()
+
+    def test_cold_concurrent_peer_loads_execute_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import importlib.machinery
+        import runpy
+        quality = runpy.run_path(q.__file__)
+        loader = importlib.machinery.SourceFileLoader
+        execute = loader.exec_module
+        started = threading.Event()
+        concurrent = threading.Event()
+        calls = []
+
+        def observe(self, module):
+            if self.path.endswith("/scan_peers.py"):
+                calls.append(module)
+                started.set()
+                concurrent.wait(0.1)
+            return execute(self, module)
+
+        def second():
+            if not started.wait(2):
+                raise AssertionError("first loader did not start")
+            concurrent.set()
+            return quality["_quality_module"]("scan_peers")
+
+        with patch.object(loader, "exec_module", observe), ThreadPoolExecutor(2) as pool:
+            later = pool.submit(second)
+            first = quality["_quality_module"]("scan_peers")
+            self.assertIs(later.result(), first)
+        self.assertEqual(len(calls), 1)

@@ -295,7 +295,11 @@ setup and cannot establish aggregate memory use. Use `--case clean` for the
 negative control. Hook discovery runs `test_node_overlap` for concurrent
 analysis, deadlines and fallback and `test_quality_cleanup` for bounded state
 sweeps and replacement races. Use `test_marker_runs` for line and offset parity
-across language profiles. `test_python_reuse` checks parse counts, changed
+across languages. `test_quality_startup` checks single-pass patch parsing
+and UTF-8 bounds. `test_code_quality` checks idle receipt refresh, pruning,
+link rejection and fallback. Keep a single cold peer module load during
+overlapping scans (`test_node_overlap`).
+`test_python_reuse` checks parse counts, changed
 revisions, invalid syntax and isolation across edits. Test discovery runs
 `test_quality_budget` and `test_quality_profile`. In a separate POSIX CPython
 run add `--profile` for PostToolUse wall and CPU costs. It instruments a

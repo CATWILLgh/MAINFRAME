@@ -223,8 +223,12 @@ def _patch(data: dict) -> str | None:
 
 
 def _patch_paths(patch: str) -> list[str]:
+    return _header_paths(patch.splitlines())
+
+
+def _header_paths(lines: list[str]) -> list[str]:
     paths = []
-    for line in patch.splitlines():
+    for line in lines:
         match = PATCH_PATH.match(line) or PATCH_MOVE.match(line)
         if match:
             paths.append(match.group(1))
@@ -800,13 +804,17 @@ def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
         return None
     scope, operation, workspace = _scope(data), _identity(data, "tool_use_id"), _workspace(data)
     patch = _patch(data)
-    if not scope or not operation or not workspace or not patch or not _patch_paths(patch):
+    if not scope or not operation or not workspace or not patch:
+        return None
+    lines = patch.splitlines()
+    headers = _header_paths(lines)
+    if not headers:
         return None
     try:
         root = Path(workspace)
         cwd = Path(data["cwd"])
         paths = []
-        for raw in _patch_paths(patch):
+        for raw in headers:
             path = Path(raw)
             absolute = (path if path.is_absolute() else cwd / path).resolve()
             absolute.relative_to(root)
@@ -817,7 +825,7 @@ def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
     if detector is None:
         return None
     size = min(100_000, sum(line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
-                            for line in patch.splitlines()))
+                            for line in lines))
     options = {"paths": paths} if "paths" in (getattr(detector.observe, "__kwdefaults__", None) or {}) else {}
     message = detector.observe(scope, workspace, operation, size, state_root=state, **options)
     return _context(event, message) if message else None

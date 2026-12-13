@@ -33,6 +33,7 @@ non-blocking protection advisory and never create a hard lock.
 from __future__ import annotations
 
 import ast
+from _thread import RLock
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
@@ -2459,8 +2460,18 @@ def _database_candidate(text, extension):
     return False
 
 
-@lru_cache(maxsize=len(_DB_OWNERS))
+_MODULE_LOCK = RLock()
+
+
 def _quality_module(name):
+    # Oxlint and Semgrep can both reach the same cold cache. Serialize
+    # the lookup and load only, never the analyzers or the peer exchange.
+    with _MODULE_LOCK:
+        return _load_quality_module(name)
+
+
+@lru_cache(maxsize=len(_DB_OWNERS))
+def _load_quality_module(name):
     path = Path(__file__).parent / "quality" / f"{name}.py"
     if path.parent.is_symlink() or path.is_symlink():
         raise RuntimeError("linked quality rules")
@@ -3014,7 +3025,25 @@ def _load(path: Path) -> tuple[dict[str, object], bool]:
         return _empty_state(), True
 
 
-def _save(path: Path, state: dict[str, object]) -> None:
+def _refresh_receipt(path: Path) -> bool:
+    # Preserve the idle TTL without replacing identical bytes. Never touch
+    # a link, a shared inode or a file needing a permissions repair.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+                return False
+            os.utime(fd)
+            return True
+        finally:
+            os.close(fd)
+    except (OSError, NotImplementedError, TypeError):
+        return False
+
+
+def _save(path: Path, state: dict[str, object], *, unchanged=False) -> None:
     if not state.get("pending") and not state.get("findings") and not state.get("notices"):
         try:
             path.unlink()
@@ -3022,6 +3051,8 @@ def _save(path: Path, state: dict[str, object]) -> None:
             pass
         return
     _ensure_private_directory(path.parent)
+    if unchanged and _refresh_receipt(path):
+        return
     descriptor, temporary_name = tempfile.mkstemp(prefix=".quality-", dir=path.parent, text=True)
     temporary = Path(temporary_name)
     try:
@@ -4281,6 +4312,7 @@ def check_completion(
         path = _state_path(scope, workspace, namespace, state_root)
         with _locked(path):
             state, recovered_before = _load(path)
+            notice_count = len(state["notices"])
             expired_before = _prune_pending(state)
             pending = state.get("pending")
             incomplete_edits = bool(pending)
@@ -4288,7 +4320,9 @@ def check_completion(
             # scope. Only its matching post event or expiry owns that snapshot.
             active = _active_records(state)
             paths = list(active)
-            _save(path, state)
+            unchanged = (not recovered_before and not expired_before and not paths and not incomplete_edits
+                         and len(state["notices"]) == notice_count)
+            _save(path, state, unchanged=unchanged)
 
         if not paths and not incomplete_edits:
             # Nothing needs out-of-lock revalidation. Keep receipt expiry,

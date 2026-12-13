@@ -554,6 +554,8 @@ def _edit_images(data: dict, cwd: str, workspace: str, tool: str):
             if before_bytes + after_bytes > FALLOW_MAX_BYTES:
                 raise ValueError("oversized native edit")
             after = before.replace(matched, new, -1 if replace_all else 1)
+            # The exact UTF-8 size was checked before expanding the replacement.
+            return path, before, after, created, wholly_owned
         else:
             if before.strip(EDIT_BLANK_CHARACTERS):
                 raise ValueError("empty-old Edit did not address a blank file")
