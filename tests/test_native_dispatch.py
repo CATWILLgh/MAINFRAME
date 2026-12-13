@@ -143,6 +143,12 @@ class NativeDispatchTests(unittest.TestCase):
 
     def test_database_companions_in_registered_desktop_callbacks(self):
         cases = {
+            "group.py": ("class Handler:\n" + "".join(
+                f"    def run{i}(self, n):\n        self.{field} += n\n        return self.{field}\n"
+                for i, field in enumerate(["first"] * 4 + ["second"] * 4)), "Python structure:"),
+            "group.ts": ("class Handler {\n" + "".join(
+                f"run{i}() {{\nthis.{field}++;\nthis.{field} += 2;\n}}\n"
+                for i, field in enumerate(["first"] * 4 + ["second"] * 4)) + "}\n", "Object structure:"),
             "cpu.ts": ("const ids = [...input]; ids.map(id => ids.indexOf(id));\n", "Node CPU:"),
             "read.rs": ("fn read(path: &str) { for line in std::fs::read_to_string(path)?.lines() "
                         "{ consume(line); } }\n", "Rust memory:"),

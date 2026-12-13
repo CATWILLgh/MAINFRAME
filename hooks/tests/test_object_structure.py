@@ -1,0 +1,89 @@
+"""Concentrated disjoint member usage without retaining code in state."""
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from test_code_quality import QUALITY as q
+
+TEMPLATES = {
+    '.ts': ('class Service {', 'runN() {', 'this.', ';', '}'),
+    '.java': ('class Service {', 'void runN() {', 'this.', ';', '}'),
+    '.kt': ('class Service {', 'fun runN() {', 'this.', '', '}'),
+    '.php': ('<?php\nclass Service {', 'public function runN() {', '$this->', ';', '}'),
+    '.go': ('package p', 'func (s *Service) RunN() {', 's.', '', ''),
+    '.rs': ('impl Service {', 'fn runN(&mut self) {', 'self.', ';', '}'),
+}
+TEMPLATES['.js'] = TEMPLATES['.ts']
+
+
+def example(ext, count=8, bridge=False):
+    start, method, access, end, stop = TEMPLATES[ext]
+    lines = [start]
+    for i in range(count):
+        field = 'left' if i < 4 else 'right'
+        lines += [method.replace('N', str(i)), f'  {access}{field} += 1{end}',
+                  f'  {access}{"left" if i == 6 and bridge else field} += 2{end}', '}']
+    return '\n'.join(lines + [stop]) + '\n'
+
+
+class ObjectStructureTests(unittest.TestCase):
+    def test_explicit_member_groups_and_bridges(self):
+        for suffix in TEMPLATES:
+            with self.subTest(suffix=suffix):
+                hits = q._database_findings(example(suffix), suffix)
+                self.assertEqual(len(hits), 1)
+                self.assertIn('structure:', hits[0].label)
+                self.assertNotIn('Service', str(hits))
+                self.assertFalse(hits[0].blocking)
+                for source in (example(suffix, 7), example(suffix, bridge=True),
+                               example(suffix).replace('Service', 'ServiceTest'),
+                               example(suffix).replace('run7', 'run6').replace('Run7', 'Run6')):
+                    self.assertFalse(q._database_findings(source, suffix))
+
+    def test_hidden_and_cross_component_links_stay_silent(self):
+        for bridge in ('this.run1(); this.run5();', 'this.left++; this.right++;',
+                       'const alias = this; alias.right++;', "this['right']++;"):
+            with self.subTest(bridge=bridge):
+                source = example('.ts').replace('run0() {', 'run0() {\n' + bridge)
+                self.assertFalse(q._database_findings(source, '.ts'))
+
+    def test_python_reuses_growth_tree_and_suppresses_unparseable_baseline(self):
+        from test_python_structure import example as py_example
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            path = work / 'part.py'
+            path.write_text(py_example())
+            scan = q._read_edit_scans([path], work, time.monotonic() + 5)[path]
+            self.assertEqual(len([r for r in scan.rows if 'structure:' in r.label]), 1)
+            path.write_text(py_example() + 'def invalid(')
+            scan = q._read_edit_scans([path], work, time.monotonic() + 5)[path]
+            self.assertNotIn(q._OBJECT_CHANNEL, scan.channels)
+
+    def test_no_launch_for_tiny_or_unrelated_types(self):
+        with patch.object(q, '_run_scanner') as run:
+            for suffix in TEMPLATES:
+                self.assertFalse(q._database_findings(example(suffix, 2), suffix))
+            run.assert_not_called()
+
+    def test_only_new_groups_and_no_stored_identifiers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            path = work / 'part.ts'
+            state = dict(state_root=work / 'state')
+            path.write_text(example('.ts', 7))
+            for n in range(2):
+                args = ('scope', work, str(n))
+                q.capture_before(*args, [path], **state)
+                path.write_text('\n' * n + example('.ts'))
+                note = q.record_after(*args, **state).advisory or ''
+                self.assertEqual(note.count('structure:'), int(n == 0))
+                self.assertNotIn('Service', note)
+                for record in (work / 'state').rglob('*.json'):
+                    self.assertNotIn('Service', record.read_text())
+                self.assertEqual(q.check_completion('scope', work, **state), q.QualityResult())
+            path = work / 'part.test.ts'
+            path.write_text(example('.ts'))
+            scan = q._read_edit_scans([path], work, time.monotonic() + 5)[path]
+            self.assertFalse(any('structure:' in row.label for row in scan.rows))

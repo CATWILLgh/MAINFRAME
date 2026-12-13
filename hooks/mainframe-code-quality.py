@@ -1355,7 +1355,7 @@ def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline:
         _SCAN_DEADLINE.reset(token)
 
 
-def _growth_metrics(text: str, extension: str) -> GrowthMetrics | None:
+def _growth_metrics(text: str, extension: str, *, review=None) -> GrowthMetrics | None:
     if extension not in _FILE_GROWTH_EXTENSIONS:
         return None
     functions = None
@@ -1365,6 +1365,8 @@ def _growth_metrics(text: str, extension: str) -> GrowthMetrics | None:
             visitor = _FunctionMetricVisitor()
             visitor.visit(tree)
             functions = visitor.functions
+            if review is not None and extension == ".py" and len(text) <= 128_000 and text.count("def ") >= 8:
+                review(tree)
         except (SyntaxError, ValueError, RecursionError):
             functions = None
     return GrowthMetrics(len(text.splitlines()), functions)
@@ -2217,6 +2219,7 @@ def _semgrep_security_findings(
 
 
 _COST_CHANNEL = "resource-cost"
+_OBJECT_CHANNEL = "object-members-v1"
 _DB_CHANNEL = "database-advice"
 _DB_OWNERS = {
     ".go": "go", ".py": "python", ".rs": "rust",
@@ -2271,8 +2274,13 @@ def _cost_module(text, extension):
     return module if module.candidate(text, _DB_SUFFIXES.get(extension, extension)) else None
 
 
+def _object_candidate(text, extension):
+    return extension != ".py" and text.count("{") >= 8 and _quality_module("object_structure").candidate(
+        text, _DB_SUFFIXES.get(extension, extension))
+
+
 def _review_channels(extension):
-    return (_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL}) | {_COST_CHANNEL}
+    return (_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL}) | {_COST_CHANNEL, _OBJECT_CHANNEL}
 
 
 @contextmanager
@@ -2318,6 +2326,10 @@ def _database_findings(text, extension, state=None, *, include_cost=True):
                            else cost.rules_for(text, suffix, module))
         rules = rules + extra
         labels = {**labels, **messages}
+    if include_cost and _object_candidate(text, extension):
+        extra = _quality_module("object_structure").rules_for(suffix)
+        rules = rules + extra
+        labels = {**labels, **{r["id"]: "" for r in extra}}
     security = owner == "node" and _semgrep_candidate(text)
     if security:
         rules = rules + _SEMGREP_CONFIG["rules"]
@@ -2411,6 +2423,7 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
         raise RuntimeError("invalid Semgrep result")
 
     rows: list[Occurrence] = []
+    groups = []
     lines = text.splitlines() if raw["results"] else []
     for item in raw["results"]:
         if not isinstance(item, dict):
@@ -2419,6 +2432,9 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
         marker = raw_id.find("mainframe.")
         rule_id = raw_id[marker:] if marker >= 0 else raw_id
         if rule_id not in labels:
+            continue
+        if rule_id.startswith("mainframe.object."):
+            groups.append(item)
             continue
         start, end = item.get("start"), item.get("end")
         row = start.get("line") if isinstance(start, dict) else None
@@ -2439,6 +2455,11 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
                 blocking=False,
             )
         )
+    if groups:
+        split = _quality_module("python_structure").split_groups
+        for line, owner in _quality_module("object_structure").groups(groups, text, split):
+            rows.append(_occurrence("Object structure: trace separate groups of explicit member uses",
+                                    line, "scanner", owner, channel=_OBJECT_CHANNEL, blocking=False))
     return rows
 
 
@@ -2785,7 +2806,7 @@ def _scan_source(
     cost_available = True
     if include_advisory and extension in _DB_OWNERS:
         try:
-            db_candidate |= _cost_module(text, extension) is not None
+            db_candidate |= _cost_module(text, extension) is not None or _object_candidate(text, extension)
         except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
             cost_available = False
             issues.append(ScanIssue("scanner:cost", "Resource cost review unavailable."))
@@ -2849,7 +2870,7 @@ def _scan_source(
                     rows.extend(_database_findings(text, extension, state, include_cost=cost_available))
                     channels.update((_SEMGREP_SECURITY_CHANNEL, _DB_CHANNEL))
                     if cost_available:
-                        channels.add(_COST_CHANNEL)
+                        channels.update((_COST_CHANNEL, _OBJECT_CHANNEL))
                 except Exception as error:
                     admission_timeout = isinstance(error, _ScanBudgetExpired)
                     issues.append(ScanIssue("scanner:database-node", "Node database review unavailable."))
@@ -2877,7 +2898,7 @@ def _scan_source(
         if extension in _DB_OWNERS and not db_candidate:
             channels.update(_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL})
             if cost_available:
-                channels.add(_COST_CHANNEL)
+                channels.update((_COST_CHANNEL, _OBJECT_CHANNEL))
         channel, findings, issue = _scan_file_advice(text, extension, path, workspace)
         if channel:
             channels.add(channel)
@@ -2885,10 +2906,21 @@ def _scan_source(
         if issue:
             issues.append(issue)
 
+    def review_object(tree):
+        if "class " not in text:
+            return
+        try:
+            lines = text.splitlines()
+            for line, label in _quality_module("python_structure").findings(tree):
+                rows.append(_occurrence(label, line, "scanner", lines[line - 1],
+                                        channel=_OBJECT_CHANNEL, blocking=False))
+        except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
+            issues.append(ScanIssue("scanner:object", "Class structure review unavailable."))
+
     growth = None
     if include_advisory:
         try:
-            growth = _growth_metrics(text, extension)
+            growth = _growth_metrics(text, extension, review=review_object)
         except Exception:
             growth = None
     return ScanResult(rows, frozenset(channels), tuple(issues), source.revision, growth)
@@ -2945,7 +2977,7 @@ def _add_database_advice(scans, workspace, deadline, state):
                 continue
             channels = _review_channels(extension)
             if any(i.key == "scanner:cost" for i in scan.issues):
-                channels = channels - {_COST_CHANNEL}
+                channels = channels - {_COST_CHANNEL, _OBJECT_CHANNEL}
             if channels.issubset(scan.channels) or any(i.key == "scanner:database-node" for i in scan.issues):
                 continue
             try:
@@ -3003,6 +3035,14 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
     for path in deferred:
         scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline, state=state)
     _add_database_advice(scans, workspace, deadline, state)
+    for path, scan in scans.items():
+        if _OBJECT_CHANNEL not in scan.channels:
+            continue
+        if (_test_source(path, workspace) or any(row.channel == _SYNTAX_CHANNEL for row in scan.rows)
+                or any(issue.key == "scanner:object" for issue in scan.issues)
+                or path.suffix.lower() == ".py" and (scan.growth is None or scan.growth.functions is None)):
+            scans[path] = scan._replace(rows=[row for row in scan.rows if row.channel != _OBJECT_CHANNEL],
+                                        channels=scan.channels - {_OBJECT_CHANNEL})
     _add_native_growth(scans, workspace, deadline)
     return scans
 

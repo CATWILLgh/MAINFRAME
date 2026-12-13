@@ -625,6 +625,23 @@ Semgrep runs the selected embedded rules locally with one job, bounded file
 and memory limits, disposable settings, version checks disabled, and metrics
 off. Findings are review advice and stay outside completion revalidation.
 
+### Object structure advice
+
+Review an object when at least eight substantial methods include two groups
+of three or more linked by explicit member use within each group. Short
+helpers and method calls can connect them. Inspect callers, shared state and
+implicit references before proposing a boundary. This local heuristic uses
+[connected components](https://www.isys.uni-klu.ac.at/PDF/1995-0043-MHBM.pdf#page=9)
+and cannot establish separate responsibilities. Skip test paths.
+
+Python uses the existing growth AST for plain classes. Other backend dialects
+use bounded method spans and direct receiver accesses from the shared Semgrep
+pass. Count methods with access on two lines. Skip ambiguous spans, duplicate
+methods, missing links and dynamic receiver forms. Only explicit references
+are visible, particularly for Java and Kotlin. Keep identifiers out of messages
+and persisted evidence. Skip sources above 128,000 characters, and native
+candidates above 512 opening braces or 1,024 possible selectors.
+
 ### Resource cost advice
 
 Use the same bounded pass for new resource findings. A separate comparison
