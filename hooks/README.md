@@ -626,17 +626,21 @@ Python shares one successful parse per single-file edit across docstrings,
 growth and eligible deferred checks. Revalidate the source revision first.
 Release trees between files and edits. Python database analysis covers up to 128,000 characters and
 fewer than 8,000 newlines. Other stacks share eight native Semgrep slots per private
-adapter state directory. Use up to two seconds per independent invocation
+adapter state directory. Use up to two seconds per native invocation
 inside the five-second edit budget. Defer DB work until
 core checks finish and verify the source revision. For simultaneous JS/TS
-security and advisory candidates, combine at the earlier security check. Stop
-waiting for a slot with 0.8 seconds left for native security review alone.
-Standalone JS/TS security candidates share these slots and the same reserve.
+security and advisory candidates, combine at the earlier security check.
+Combined and standalone security scans use the same slots. Stop waiting
+for an individual slot with 0.8 seconds left when security applies.
+This limits waiting only. A late scan can exhaust the budget. A shared
+Semgrep attempt already excludes the last 2.85 seconds of the edit, so
+stop waiting 250 ms before its own cutoff.
 If the native scan fails, try the standard security parser once within the
 remaining budget. Run each Semgrep CLI in a private process group. On
-timeout signal the group before releasing its slot so a
+timeout or interruption, signal the group while the launcher is unreaped so a
 [separate core](https://github.com/semgrep/semgrep/blob/v1.164.0/cli/src/semgrep/core_runner.py#L431-L486)
-in that group cannot keep scanning. Discard timed-out output.
+in that group cannot keep scanning. If the launcher was already reaped,
+skip the signal to avoid a reused group ID. Discard timed-out output.
 Never retry a failed combined scan as two separate native scans.
 Unrecognized clients, dynamic SQL, wrappers and indirect handoffs need review.
 
@@ -647,8 +651,10 @@ Independent launches wait until three seconds remain in the original
 five-second budget, then proceed even without a slot. Keep the
 Semgrep limit independent. For a single-file security candidate, overlap
 Oxlint with Semgrep under the same deadline, then merge in Oxlint-first
-order. Fall back to serial execution if thread creation fails. Both pools use short-lived directory locks
-outside the state writer. A dead owner releases capacity. Scan expiry
+order. Fall back to serial execution if thread creation fails. Both pools
+use short-lived directory locks outside the state writer. Check all slots
+on entry and in the last 25 ms, rotating through pairs in between.
+A dead owner releases capacity. Scan expiry
 reports unavailable coverage once per scope.
 
 | Go API | Review explicit discards of |

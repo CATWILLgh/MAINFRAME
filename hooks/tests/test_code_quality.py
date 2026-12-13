@@ -1431,8 +1431,8 @@ class CodeQualityTests(unittest.TestCase):
             return QUALITY.subprocess.CompletedProcess(command, 0)
 
         with mock.patch.object(QUALITY.shutil, "which", return_value="semgrep"), mock.patch.object(
-            QUALITY.subprocess,
-            "run",
+            QUALITY,
+            "_run_semgrep",
             side_effect=completed,
         ) as run:
             rows = SEMGREP_SECURITY_FINDINGS(

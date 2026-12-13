@@ -2560,13 +2560,19 @@ def _scan_slot(state: Path, group: str, capacity: int, deadline: float):
              for i in range(capacity)]
     offset, attempts = os.getpid(), len(slots)
     while time.monotonic() < deadline:
+        # A slot freed outside the last pair would otherwise sit unused
+        # through the cutoff. Check the full pool on the last tick only.
+        if deadline - time.monotonic() <= 0.025:
+            attempts = capacity
         for _ in range(attempts):
+            if time.monotonic() >= deadline:
+                break
             offset += 1
             with _try_claim(slots[offset % len(slots)], lease=False) as acquired:
-                if acquired:
+                if acquired and time.monotonic() < deadline:
                     yield True
                     return
-        # Sweep once, then probe a pair per tick to limit filesystem contention.
+        # Probe only a pair per intermediate tick to limit contention.
         attempts = 2
         time.sleep(min(0.025, max(0, deadline - time.monotonic())))
     yield False
@@ -2636,7 +2642,9 @@ def _peer_semgrep(text, extension, config, labels, channel, state):
     executable = shutil.which("semgrep")
 
     def submit(inputs):
-        with _database_scan_slot(state, reserve=0.8):
+        # The peer deadline already excludes 2.85 s for individual checks
+        # and recovery. Reserve only the minimum shared launch window here.
+        with _database_scan_slot(state, reserve=0.25):
             data, paths = _semgrep_report(executable, inputs, extension, config, native=True)
         return _quality_module("semgrep_batch").split(data, paths)
 
@@ -2669,11 +2677,15 @@ def _run_semgrep(command, *, timeout, **options):
     with subprocess.Popen(command, start_new_session=True, **options) as child:
         try:
             stdout, stderr = child.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        except BaseException:
+            # communicate may already have reaped the leader on interruption.
+            # Never signal a group whose ID could have been reused.
+            if child.returncode is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
             raise
         return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
 

@@ -1,8 +1,8 @@
 # Desktop callback budgets
 
-See [the latest load checks](#registered-load-checks) for callback timings
-and [concurrent launches](#coalescing-simultaneous-edits) for saturation
-failures. The earlier measurements establish the baseline protocol.
+See [scanner pressure](#scanner-pressure) for the latest comparison and
+[registered load checks](#registered-load-checks) for earlier failures.
+The earlier measurements establish the baseline protocol.
 
 Local macOS ARM64, 10 logical CPUs, Python 3.14, Semgrep 1.164.0, Oxlint 1.67.0
 and Fallow 2.92.1. Compare `559dcd9` and `a3012f5` with the same
@@ -389,3 +389,55 @@ without scanner launches. These samples do not establish latency parity
 or consistent acceleration for distinct edits. The demonstrated reduction
 is in targets for exact duplicates. Do not promise a two-second response
 under shared load.
+
+## Scanner pressure
+
+The [controlled probe](../../tests/probes/quality_pressure.py) holds all
+eight Semgrep slots until 1.35 s after shared admission starts. It synchronizes
+eight distinct TypeScript edits before election, disables Oxlint and counts
+successful CLI starts. Check the database, TLS and concurrency findings at
+different lines for each caller and require empty state after each burst.
+Use the [local commands](../../CONTRIBUTING.md#run-the-quality-analyzer-contracts)
+with the same managed launcher and no inherited probe import path in children.
+
+| Three bursts per version | CLI starts per burst | Median child CPU ms | Median wall ms |
+| --- | ---: | ---: | ---: |
+| `6b86b70` | 8 | 1069 | 1660 |
+| Revised admission | 1 | 119 | 1552 |
+
+The measured hold was 1353–1362 ms. All six bursts returned 24 expected
+findings apiece and left no claims or pipes. These are in-process callers
+with real Semgrep. CPU covers reaped children. Wall time includes the hold.
+
+The older shared admission stopped waiting 800 ms before its own cutoff
+even though the caller had already set aside 2.85 s for individual checks.
+Leaving 250 ms inside the shared window lets the leader use a slot that
+frees at 1.35 s. A slow shared scan can still time out. Individual fallback
+gets the original deadline and can face renewed contention. A late successful
+individual scan keeps all results even if it uses the last 800 ms.
+
+The registered Git comparison below uses the same release binary on both
+sides, fresh profiles, no instrumentation and both Desktop commands.
+Run `combined` at 1, 2, 5, 10, 20 and 50 workers and `mixed` at 4, 20 and
+50. The first candidate series preceded the interruption cleanup guard.
+It passed 1,296/1,296 phase checks, as did the subsequent `6b86b70` baseline.
+All 324 post-edit calls per version passed under five seconds, with 225 and
+222 respectively under two seconds.
+
+| PostToolUse at 50 workers, p95 ms | `6b86b70` | First candidate | Final |
+| --- | ---: | ---: | ---: |
+| Codex combined | 2176 | 2176 | 2152 |
+| ZCode combined | 2424 | 2239 | 2562 |
+| Codex mixed | 2642 | 2209 | 2473 |
+| ZCode mixed | 2222 | 2288 | 2429 |
+
+These runs did not reproduce the earlier sustained-load losses. The ZCode
+tail was slower in both final comparisons. The isolated reduction in
+scanner starts does not establish a general latency improvement.
+
+The final series ran `combined` at 2 and 50 workers, `mixed` at 4 and 50,
+`update-overlap` at 2, 10 and 50, and both `clean` and
+`update --companions 500` at 2 and 10. The eight-file `batch` case
+ran at 1, 2, 10 and 20 on Codex only. ZCode sends one file per edit.
+All 1,668 phase calls passed. Of 417 post-edit calls, 319 passed under
+two seconds and all passed under five. The maximum was 2565 ms.
