@@ -1234,39 +1234,92 @@ _SEMGREP_EXEC_CANDIDATE = re.compile(
     r"[\s\S]{0,400}?\.exec(?:Sync)?\s*\("
 )
 _SEMGREP_TLS_CANDIDATE = re.compile(r"\brejectUnauthorized\s*:\s*false\b")
-_PGXPOOL_IMPORT = '"github.com/jackc/pgx/v5/pgxpool"'
-_PGXPOOL_DISCARD = re.compile(r"\b_\s*(?:,|=[^=])")
-_PGXPOOL_CALL = re.compile(r"\.\s*(?:Query|Acquire)\s*\(")
-_PGXPOOL_HINTS = {
-    "Query": "discarded rows can hold a connection; close them or use Exec when no rows are needed",
-    "Acquire": "discarded connection cannot be released; retain it and call Release",
+# Group methods by actual receiver. Each candidate snapshot gets one Semgrep process.
+_GO_DB_APIS = {
+    "database/sql": ("sql", {
+        "Query QueryRow": "*DB *Tx *Stmt",
+        "QueryContext QueryRowContext": "*DB *Conn *Tx *Stmt",
+        "Begin Conn Prepare": "*DB",
+        "BeginTx PrepareContext": "*DB *Conn",
+    }),
+    "github.com/jackc/pgx/v5/pgxpool": ("pgxpool", {
+        "Query QueryRow Begin BeginTx SendBatch": "*Pool *Conn",
+        "Acquire": "*Pool",
+    }),
+    "github.com/jackc/pgx/v5": ("pgx", {
+        "Query QueryRow Begin SendBatch": "*Conn Tx",
+        "BeginTx": "*Conn",
+    }),
 }
-_PGXPOOL_LABELS = {
-    f"mainframe.go.pgxpool-{method.lower()}": f"Go pgxpool.{method}: {hint}"
-    for method, hint in _PGXPOOL_HINTS.items()
+_GO_DB_HINTS = {
+    "Query": "call rows.Close and check rows.Err, or use Exec if no rows are needed",
+    "QueryRow": "call Scan and check its error to finish the query",
+    "Begin": "keep the transaction and ensure Commit or Rollback on every path",
+    "Conn": "return the connection with Close after use",
+    "Acquire": "return the connection with Release after use",
+    "Prepare": "keep the statement and Close it after use",
+    "SendBatch": "Close batch results and check the error before reusing the connection",
 }
-_PGXPOOL_RULES = {
-    "rules": [
-        {
-            "id": f"mainframe.go.pgxpool-{method.lower()}",
-            "languages": ["go"],
-            "message": hint,
-            "severity": "WARNING",
-            "patterns": [
-                {"pattern-either": [
-                    {"pattern": f"_, $ERR = $POOL.{method}(...)"},
-                    {"pattern": f"$RESOURCE, $ERR := $POOL.{method}(...)\n_ = $RESOURCE\nreturn $ERR"},
-                    {"pattern": (
-                        f"$RESOURCE, $ERR := $POOL.{method}(...)\n"
-                        "if $ERR != nil { return $ERR }\n_ = $RESOURCE\nreturn nil"
-                    )},
-                ]},
-                {"metavariable-type": {"metavariable": "$POOL", "type": "*pgxpool.Pool"}},
-            ],
-        }
-        for method, hint in _PGXPOOL_HINTS.items()
-    ],
-}
+_GO_DB_DISCARD = re.compile(r"\b_\s*(?:,(?!\s*\w+\s*:?=\s*range\b)|=[^=])")
+_GO_DB_METHODS = {name for _, groups in _GO_DB_APIS.values() for names in groups for name in names.split()}
+_GO_DB_CALL = re.compile(r"\.\s*(" + "|".join(sorted(_GO_DB_METHODS)) + r")\s*\(")
+_GO_HEADER = re.compile(r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"[^"\n]*"|`[^`]*`|\w+|[^\s]')
+
+
+def _go_db_imports(text):
+    # Semgrep resolves both aliases and package basenames. A foreign path with
+    # the same last segment can satisfy an otherwise correct type constraint.
+    imports = {}
+    previous = ""
+    for match in _GO_HEADER.finditer(text):
+        token = match[0]
+        if token in {"const", "var", "type", "func"}:
+            break
+        if token.startswith(("//", "/*")):
+            continue
+        if token.startswith(('"', "`")):
+            path = token[1:-1]
+            if "\\" in path:
+                return
+            default = re.sub(r"/v[0-9]+$", "", path).rsplit("/", 1)[-1]
+            alias = previous if previous not in {"import", "(", ";", ""} else default
+            imports[path] = (alias, default)
+            previous = ""
+        else:
+            previous = token
+    for path, (alias, _) in imports.items():
+        if path not in _GO_DB_APIS or alias == "_" or not re.fullmatch(r"[a-zA-Z_]\w*", alias):
+            continue
+        if not any(alias in names for other, names in imports.items() if other != path):
+            yield alias, *_GO_DB_APIS[path]
+
+
+def _go_db_rule(alias, receiver_types, method, rule_id, hint):
+    call = f"$DB.{method}(...)"
+    if method.startswith("QueryRow") or method == "SendBatch":
+        discard = {"pattern": f"_ = {call}"}
+    else:
+        assign = f"$RESOURCE, $ERR := {call}\n"
+        # A short declaration can reuse a variable already captured by a cleanup.
+        named = {"patterns": [
+            {"pattern-either": [
+                {"pattern": assign + "_ = $RESOURCE\nreturn $ERR"},
+                {"pattern": assign + "if $ERR != nil { return $ERR }\n_ = $RESOURCE\nreturn nil"},
+            ]},
+            {"pattern-not-inside": "func $F(...) { ...; var $RESOURCE $TYPE; ... }"},
+            {"pattern-not-inside": "func $F(...) { ...; defer $G(...); ... }"},
+            {"pattern-not-inside": "func $F(...) { ...; $G(..., func(...) { ... }, ...); ... }"},
+        ]}
+        discard = {"pattern-either": [{"pattern": f"_, $ERR = {call}"}, named]}
+    types = [("*" if t.startswith("*") else "") + alias + "." + t.lstrip("*")
+             for t in receiver_types.split()]
+    return {
+        "id": rule_id, "languages": ["go"], "message": hint, "severity": "WARNING",
+        "patterns": [
+            discard,
+            {"metavariable-type": {"metavariable": "$DB", "types": types}},
+        ],
+    }
 
 
 def _state_key(name: str) -> str:
@@ -1471,7 +1524,10 @@ def _growth_findings(
 
 
 def _source_excerpt(text: str, row: int, end_row: int) -> str:
-    lines = text.splitlines()
+    return _line_excerpt(text.splitlines(), row, end_row)
+
+
+def _line_excerpt(lines: list[str], row: int, end_row: int) -> str:
     if not lines:
         return ""
     start = max(0, row - 1)
@@ -2239,12 +2295,23 @@ def _semgrep_security_findings(
     return _semgrep_findings(text, extension, _SEMGREP_CONFIG, _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL)
 
 
-def _pgxpool_findings(text: str) -> list[Occurrence]:
-    if _PGXPOOL_IMPORT not in text or not _PGXPOOL_DISCARD.search(text) or not _PGXPOOL_CALL.search(text):
+def _go_db_findings(text: str) -> list[Occurrence]:
+    if not any(path in text for path in _GO_DB_APIS) or not _GO_DB_DISCARD.search(text):
         return []
-    return _semgrep_findings(
-        text, ".go", _PGXPOOL_RULES, _PGXPOOL_LABELS, _SEMGREP_GO_CHANNEL, native=True,
-    )
+    calls = {match[1] for match in _GO_DB_CALL.finditer(text)}
+    if not calls:
+        return []
+    rules, labels = [], {}
+    for alias, package, groups in _go_db_imports(text):
+        for methods, types in groups.items():
+            for method in sorted(calls.intersection(methods.split())):
+                key = f"mainframe.go.{package}-{method.lower()}"
+                hint = _GO_DB_HINTS[method.removesuffix("Context").removesuffix("Tx")]
+                labels[key] = f"Go {package}.{method}: {hint}"
+                rules.append(_go_db_rule(alias, types, method, key, hint))
+    if not rules:
+        return []
+    return _semgrep_findings(text, ".go", {"rules": rules}, labels, _SEMGREP_GO_CHANNEL, native=True)
 
 
 def _semgrep_findings(
@@ -2301,7 +2368,8 @@ def _semgrep_findings(
             ],
             capture_output=True,
             text=True,
-            timeout=1 if native else 12,
+            # Concurrent native startups share CPU. The edit deadline still wins.
+            timeout=2 if native else 12,
             cwd=root,
             env=environment,
             check=False,
@@ -2324,6 +2392,7 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
         raise RuntimeError("invalid Semgrep result")
 
     rows: list[Occurrence] = []
+    lines = text.splitlines() if raw["results"] else []
     for item in raw["results"]:
         if not isinstance(item, dict):
             raise RuntimeError("invalid Semgrep finding")
@@ -2332,14 +2401,17 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
         rule_id = raw_id[marker:] if marker >= 0 else raw_id
         if rule_id not in labels:
             continue
-        row = int((item.get("start") or {}).get("line") or 0)
-        end_row = int((item.get("end") or {}).get("line") or row)
+        start, end = item.get("start"), item.get("end")
+        row = start.get("line") if isinstance(start, dict) else None
+        end_row = end.get("line") if isinstance(end, dict) else None
+        if type(row) is not int or type(end_row) is not int or not 1 <= row <= end_row <= len(lines):
+            raise RuntimeError("invalid Semgrep location")
         rows.append(
             _occurrence(
                 labels[rule_id],
                 row,
                 "scanner",
-                _source_excerpt(text, row, end_row),
+                _line_excerpt(lines, row, end_row),
                 channel=channel,
                 blocking=False,
             )
@@ -2753,11 +2825,11 @@ def _scan_source(
                 issues.append(issue)
         if extension == ".go":
             try:
-                rows.extend(_pgxpool_findings(text))
+                rows.extend(_go_db_findings(text))
                 channels.add(_SEMGREP_GO_CHANNEL)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 issues.append(ScanIssue(
-                    "scanner:semgrep-go", "Semgrep pgxpool review was unavailable for a candidate Go edit.",
+                    "scanner:semgrep-go", "Semgrep Go database review was unavailable for a candidate Go edit.",
                 ))
         channel, findings, issue = _scan_file_advice(text, extension, path, workspace)
         if channel:

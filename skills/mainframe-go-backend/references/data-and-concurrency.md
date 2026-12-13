@@ -2,9 +2,10 @@
 
 Use the project's concrete database API and engine semantics. Trace query,
 transaction and connection ownership, constraints, isolation, lock order, pool
-limits, cancellation, callers, and externally visible outcome. Close rows and
-release transactions/connections on every path. Check iteration errors after
-reading rows.
+limits, cancellation, callers, and externally visible outcome. On every exit,
+close rows, finish transactions and return dedicated connections with
+`sql.Conn.Close` or `pgxpool.Conn.Release`. Check iteration errors and scan
+single rows. Close pgx batch results and check the error before reuse.
 
 Keep related state changes and audit/history records in one transaction when
 they describe one outcome. Use constraints, ordered row locks, compare-and-set

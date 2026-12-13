@@ -54,13 +54,19 @@ def _analyzer(root: Path, workspace: Path, tool: str) -> bool:
     elif tool == "semgrep":
         tls = 'const agent = new https.Agent({ rejectUnauthorized: false });\n'
         go = (
-            'package probe\nimport "github.com/jackc/pgx/v5/pgxpool"\n'
-            'func work(pool *pgxpool.Pool) error {\n'
-            '  _, err := pool.Query(ctx, "SELECT 1")\n  return err\n}\n'
+            'package probe\nimport "github.com/jackc/pgx/v5/pgxpool"\nimport s "database/sql"\n'
+            'func work(pool *pgxpool.Pool, db *s.DB) error {\n'
+            '  _, err := pool.Query(ctx, "SELECT 1")\n'
+            '  _, _ = db.BeginTx(ctx, nil)\n'
+            '  _ = db.QueryRow("SELECT 1").Scan(&value)\n  return err\n}\n'
         )
+        findings = quality._go_db_findings(go)
+        if len(findings) != 2:
+            return False
         checks = (
             (quality._semgrep_security_findings(tls, ".mts"), "JavaScript security review:", 1),
-            (quality._pgxpool_findings(go), "Go pgxpool.Query", 4),
+            (findings, "Go pgxpool.Query:", 5),
+            (findings, "Go sql.BeginTx:", 6),
         )
     elif tool == "yamllint":
         checks = (

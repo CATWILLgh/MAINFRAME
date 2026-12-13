@@ -320,8 +320,7 @@ Treat `mainframe-code-quality.py` as one component with these fixed effects:
   error styling, and missing integrity/CORS on supported external resources;
 - a post-edit advisory for newly introduced errors in shell scripts, GitHub
   Actions workflows, Kubernetes workloads, or recognized PostgreSQL migrations;
-- a post-edit advisory for Go code that discards rows or a connection from
-  `pgxpool` in a recognized pattern;
+- a post-edit advisory for discarded Go database resources;
 - context-dependent Semgrep review advice that never blocks completion;
 - a `new-growth-pressure` structure advisory on first crossing or substantial
   further growth of a file or supported function;
@@ -562,19 +561,29 @@ correctness rules advisory.
 
 Run Semgrep only on candidate files. JavaScript and TypeScript retain their
 embedded checks for dynamic child-process execution and disabled TLS
-verification. For an edited `.go` file containing the pgx v5 pool import and a
-candidate discard, check explicit discarded results from `Query` or
-`Acquire` on a recognizable pool. The Go scan uses Semgrep's native
-CLI, a one-second deadline, and the before/after file snapshots. Its scope is
-the explicit discard patterns in that file. It does not trace a result through
-other files or prove that every exit from a function closes it.
+verification. For Go, select typed rules from the edited file's imports and
+calls. Run one native Semgrep process per candidate snapshot with a two-second
+limit inside the shared five-second scan budget. Compare before and after on
+the same advisory channel.
+
+| Go API | Review explicit discards of |
+| --- | --- |
+| [database/sql](https://pkg.go.dev/database/sql) | Connections, prepared statements, transactions, rows and unscanned single rows, including context variants |
+| [pgx v5](https://pkg.go.dev/github.com/jackc/pgx/v5) and [pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool) | Pool acquisitions, transactions, rows, unscanned single rows and batch results |
+
+Match blank resource assignments and narrow assign-discard-return sequences.
+Suppress the latter when a prior binding, defer or callback makes cleanup
+uncertain. Skip ambiguous import names, dot imports and unknown types. Bare calls,
+constructor inference, transfers across files and cleanup on arbitrary paths
+are outside this check. A finding cannot establish pool saturation or query cost.
 
 Semgrep runs the selected embedded rules locally with one job, bounded file
 and memory limits, disposable settings, version checks disabled, and metrics
 off. Findings are review advice and stay outside completion revalidation.
 
 Run the file-specific analyzers against the exact before and after source text
-in an isolated temporary directory. Bound each invocation to one second.
+in an isolated temporary directory. Use the analyzer-specific limits above
+and bound the following file checks to one second each.
 Use static diagnostic descriptions and compare only new findings. See
 [the tested runtime versions](../installer/runtime.py) and
 [the executable tests](tests/test_code_quality.py).

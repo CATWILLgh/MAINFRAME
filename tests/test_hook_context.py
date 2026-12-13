@@ -178,6 +178,40 @@ class HookContextTests(unittest.TestCase):
                     self.assertEqual(codex_skill_reminder.reserve_many(
                         root / "skills", str(index), ["a", "b", "c", "d"]), ["c"])
 
+    def test_go_database_advice_shares_post_edit_and_never_blocks_stop(self):
+        source = ('package store\nimport "database/sql"\nfunc work(db *sql.DB) {\n'
+                  '    _, _ = db.Begin()\n    _, _ = db.Query("private query")\n}\n')
+        for adapter in (codex_hook, zcode_hook):
+            with self.subTest(adapter=adapter.__name__), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                work = root / "repo"
+                work.mkdir()
+                path = work / "store.go"
+                event = dict(cwd=str(work), session_id="shared", tool_use_id="add")
+                if adapter is codex_hook:
+                    lines = "".join("+" + line for line in source.splitlines(keepends=True))
+                    command = f"*** Begin Patch\n*** Add File: store.go\n{lines}*** End Patch\n"
+                    event.update(tool_name="apply_patch", tool_input={"command": command})
+                else:
+                    event.update(tool_name="Write", tool_input={"file_path": str(path), "content": source})
+
+                def invoke(stage):
+                    name = adapter.POST_EDIT_TRANSPORT if stage == "PostToolUse" else "mainframe-code-quality"
+                    payload = json.dumps(dict(event, hook_event_name=stage)).encode()
+                    return adapter.dispatch(name, root / "state", io.BytesIO(payload))
+
+                with patch.object(adapter, "_load_detector", side_effect=detector):
+                    invoke("PreToolUse")
+                    path.write_text(source)
+                    response = invoke("PostToolUse")
+                    advice = response["hookSpecificOutput"]["additionalContext"]
+                    self.assertEqual(advice.count("Code review advice"), 1)
+                    self.assertIn("store.go:4 — Go sql.Begin", advice)
+                    self.assertIn("store.go:5 — Go sql.Query", advice)
+                    self.assertNotIn("private query", advice)
+                    self.assertIsNone(invoke("PostToolUse"))
+                    self.assertIsNone(invoke("Stop"))
+
     def test_another_editors_todo_cannot_block_a_clean_edit(self):
         for adapter in (codex_hook, zcode_hook):
             with self.subTest(adapter=adapter.__name__), tempfile.TemporaryDirectory() as temp:

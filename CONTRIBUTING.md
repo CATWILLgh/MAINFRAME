@@ -253,6 +253,12 @@ Judge actual visual improvements separately on the affected screen.
 
 ### Run the quality analyzer contracts
 
+With the managed Semgrep on PATH, run
+`PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_go_database test_hook_context`.
+Local and CI discovery cover typed Go resource discards, import collisions,
+unavailable scans and one combined advisory through each Desktop adapter.
+Replayed events and completion must stay silent for these findings.
+
 Run `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_growth test_structure test_hook_context`
 for [structure advice](hooks/README.md#adapt-mainframe-code-quality). Local and
 CI discovery cover first crossings, adaptive net growth, revision gaps, bounded state
