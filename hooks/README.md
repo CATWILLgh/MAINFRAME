@@ -320,8 +320,8 @@ Treat `mainframe-code-quality.py` as one component with these fixed effects:
   error styling, and missing integrity/CORS on supported external resources;
 - a post-edit advisory for newly introduced errors in shell scripts, GitHub
   Actions workflows, Kubernetes workloads, or recognized PostgreSQL migrations;
-- a post-edit advisory for discarded Go database resources, per-item reads
-  and adjacent repeat lookups;
+- a post-edit advisory for discarded Go database resources, per-item and
+  adjacent repeat reads, and waits inside transactions or locks;
 - context-dependent Semgrep review advice that never blocks completion;
 - a `new-growth-pressure` structure advisory on first crossing or substantial
   further growth of a file or supported function;
@@ -590,6 +590,17 @@ equality predicates. Skip dynamic SQL, locks, pagination, prepared statements
 without visible SQL and unknown receivers. Group new locations by file and
 message. Neither equal inputs at runtime nor safe caching follows from syntax.
 Verify query count and freshness with the [database cost method](../skills/mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking).
+
+In the same scan, flag synchronous [HTTP](https://pkg.go.dev/net/http) calls
+and direct `time.Sleep` or `<-time.After` waits with [explicit durations](https://pkg.go.dev/time)
+of at least a second. Exclude timer creation and `select` timeouts. Require
+the same block after a checked `Begin` or `BeginTx`, or a typed
+[`Mutex` or `RWMutex`](https://pkg.go.dev/sync) acquisition. Report the wait,
+including when cleanup is deferred. Skip visible releases, simple handoffs,
+deferred calls and goroutines. Wrappers, inferred durations and arbitrary
+control flow need review. Measure [hold time and progress](../skills/mainframe-testing/references/transactions.md#bound-contention-and-prove-progress)
+before changing boundaries. An open transaction alone proves neither row
+locking nor excessive latency.
 
 Semgrep runs the selected embedded rules locally with one job, bounded file
 and memory limits, disposable settings, version checks disabled, and metrics

@@ -1067,8 +1067,12 @@ _NODE_SECURITY_CHANNEL = "node-security"
 _NODE_CORRECTNESS_CHANNEL = "node-correctness-advice"
 _NODE_TEST_CHANNEL = "node-test-advice"
 _SEMGREP_SECURITY_CHANNEL = "semgrep-security-advice"
-_SEMGREP_GO_CHANNEL = "semgrep-go-advice"
-_GO_READ_CHANNEL = "go-read-advice"
+# Labels participate in fingerprints. Old pending edits cannot establish the
+# baseline for the shorter resource and read messages.
+_SEMGREP_GO_CHANNEL = "semgrep-go-advice-v2"
+_GO_READ_CHANNEL = "go-read-advice-v2"
+_GO_HOLD_CHANNEL = "go-hold-advice"
+_GO_CHANNELS = frozenset((_SEMGREP_GO_CHANNEL, _GO_READ_CHANNEL, _GO_HOLD_CHANNEL))
 _SYNTAX_CHANNEL = "syntax"
 _DUPLICATE_KEY_CHANNEL = "duplicate-key"
 _WORKFLOW_DIRECTORY = (".github", "workflows")
@@ -2356,7 +2360,8 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
                 row,
                 "scanner",
                 _line_excerpt(lines, row, end_row),
-                channel=(_GO_READ_CHANNEL if channel == _SEMGREP_GO_CHANNEL
+                channel=(_GO_HOLD_CHANNEL if rule_id.startswith("mainframe.go.hold-") else
+                         _GO_READ_CHANNEL if channel == _SEMGREP_GO_CHANNEL
                          and rule_id.endswith(("-loop", "-repeat")) else channel),
                 blocking=False,
             )
@@ -2768,8 +2773,9 @@ def _scan_source(
             channels.update(syntax_channels)
             if issue:
                 issues.append(issue)
-        if extension == ".go" and "database/sql" not in text and "github.com/jackc/pgx/v5" not in text:
-            channels.update((_SEMGREP_GO_CHANNEL, _GO_READ_CHANNEL))
+        if (extension == ".go" and "database/sql" not in text and "github.com/jackc/pgx/v5" not in text
+                and not ("sync" in text and "Lock" in text and ("net/http" in text or "time" in text))):
+            channels.update(_GO_CHANNELS)
         channel, findings, issue = _scan_file_advice(text, extension, path, workspace)
         if channel:
             channels.add(channel)
@@ -2841,9 +2847,9 @@ def _add_go_advice(scans, workspace, deadline, state):
                     raise ValueError("Go review snapshot changed after core scanning")
                 rows = _go_db_findings(source.text, state)
                 scans[path] = scan._replace(rows=scan.rows + rows,
-                                            channels=scan.channels | {_SEMGREP_GO_CHANNEL, _GO_READ_CHANNEL})
+                                            channels=scan.channels | _GO_CHANNELS)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                issue = ScanIssue("scanner:semgrep-go", "Semgrep Go database review was unavailable for a candidate Go edit.")
+                issue = ScanIssue("scanner:semgrep-go", "Semgrep Go database and lock review was unavailable.")
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
     finally:
         _SCAN_DEADLINE.reset(token)
@@ -3211,13 +3217,13 @@ def _advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
 
 def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
     locations = []
-    reads = {}
+    grouped = {}
     for path, row in rows:
-        if row.channel == _GO_READ_CHANNEL and row.line is not None:
-            reads.setdefault((path, row.label), set()).add(row.line)
+        if row.channel in {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL} and row.line is not None:
+            grouped.setdefault((path, row.label), set()).add(row.line)
         else:
             locations.append(_finding_location(path, row, workspace))
-    for (path, label), lines in reads.items():
+    for (path, label), lines in grouped.items():
         numbers = ",".join(map(str, sorted(lines)[:MAX_MESSAGE_ROWS]))
         if len(lines) > MAX_MESSAGE_ROWS:
             numbers += f" (+{len(lines) - MAX_MESSAGE_ROWS})"

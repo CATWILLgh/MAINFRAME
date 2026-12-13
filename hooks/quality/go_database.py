@@ -1,4 +1,4 @@
-"""Go database checks for a single typed Semgrep scan per candidate snapshot."""
+"""Go database and lock checks for a single typed Semgrep scan per candidate snapshot."""
 import re
 
 # Group methods by actual receiver. Each candidate snapshot gets one Semgrep process.
@@ -21,7 +21,7 @@ _GO_DB_APIS = {
 _GO_DB_HINTS = {
     "Query": "call rows.Close and check rows.Err, or use Exec if no rows are needed",
     "QueryRow": "call Scan and check its error to finish the query",
-    "Begin": "keep the transaction and ensure Commit or Rollback on every path",
+    "Begin": "Commit or Rollback on every path",
     "Conn": "return the connection with Close after use",
     "Acquire": "return the connection with Release after use",
     "Prepare": "keep the statement and Close it after use",
@@ -33,7 +33,7 @@ _GO_DB_CALL = re.compile(r"\.\s*(" + "|".join(sorted(_GO_DB_METHODS)) + r")\s*\(
 _GO_HEADER = re.compile(r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"[^"\n]*"|`[^`]*`|\w+|[^\s]')
 
 
-def _go_db_imports(text):
+def _imports(text):
     # Semgrep resolves both aliases and package basenames. A foreign path with
     # the same last segment can satisfy an otherwise correct type constraint.
     imports = {}
@@ -55,10 +55,12 @@ def _go_db_imports(text):
         else:
             previous = token
     for path, (alias, _) in imports.items():
-        if path not in _GO_DB_APIS or alias == "_" or not re.fullmatch(r"[a-zA-Z_]\w*", alias):
+        if path not in _GO_DB_APIS and path not in {"sync", "time", "net/http"}:
+            continue
+        if alias == "_" or not re.fullmatch(r"[a-zA-Z_]\w*", alias):
             continue
         if not any(alias in names for other, names in imports.items() if other != path):
-            yield alias, *_GO_DB_APIS[path]
+            yield path, alias
 
 
 def _discard(method):
@@ -104,7 +106,7 @@ _POINT_READ = (
     r'(?:\s+and\s+[\w."]+\s*=\s*(?:\$\d+|\?))*\s*;?\s*["`]$'
 )
 _SIMPLE = r'^[A-Za-z_]\w*$'
-_PER_ITEM = "per-item read. Check query count as input grows and compare a batched lookup"
+_PER_ITEM = "per-item read. Compare counts as N grows vs batching"
 _REPEAT = "possible repeated read. Verify bindings and freshness before reuse"
 
 
@@ -165,6 +167,96 @@ def _repeated(call):
     ]
 
 
+# Only synchronous HTTP and explicit second-or-longer sleeps. A transaction
+# occupies a connection but need not hold a row lock. Neither proves latency.
+_TX_WAIT = "Go open transaction: move wait out if atomicity permits"
+_LOCK_WAIT = "Go held lock: limit waits and recheck state"
+_HTTP_METHODS = "Get|Head|Post|PostForm"
+_SECONDS = r"(?:[1-9][0-9]*\s*\*\s*)?{clock}\s*\.\s*(?:Second|Minute|Hour)"
+_ACQUIRE = re.compile(r"\.\s*(BeginTx|Begin|RLock|Lock)\s*\(")
+
+
+def _unshadowed(text, alias):
+    # Semgrep can also match a local object named like the imported package.
+    return not re.search(rf"\b{alias}\b(?:\s*[:=,/]|\s+[\w*\[])", text)
+
+
+def _wait_sites(text, imports, calls):
+    clock = imports.get("time")
+    if clock and _unshadowed(text, clock):
+        duration = _SECONDS.format(clock=clock)
+        for method, site in (("Sleep", "$SITE.Sleep($DURATION)"), ("After", "<-$SITE.After($DURATION)")):
+            prefix = r"<-\s*" if method == "After" else ""
+            if re.search(rf"{prefix}\b{clock}\s*\.\s*{method}\s*\(\s*{duration}\s*\)", calls):
+                yield method.lower(), [site], [
+                    _matches("$SITE", f"^{clock}$"), _matches("$DURATION", f"^{duration}$"),
+                ]
+    http = imports.get("net/http")
+    if not http:
+        return
+    call = "$SITE.$METHOD(...)"
+    forms = [call, "$RESP, $FAIL = " + call, f"if $RESP, $FAIL := {call}; $COND {{ ... }}"]
+    if _unshadowed(text, http):
+        if re.search(rf"\b{http}\s*\.\s*(?:{_HTTP_METHODS})\s*\(", calls):
+            yield "http", forms, [_matches("$SITE", f"^{http}$"), _matches("$METHOD", f"^({_HTTP_METHODS})$")]
+        if re.search(rf"\b{http}\s*\.\s*DefaultClient\s*\.\s*(?:Do|{_HTTP_METHODS})\s*\(", calls):
+            yield "default", forms, [
+                _matches("$SITE", rf"^{http}\s*\.\s*DefaultClient$"),
+                _matches("$METHOD", f"^(Do|{_HTTP_METHODS})$"),
+            ]
+    if re.search(rf"\b{http}\s*\.\s*Client\b", text) and re.search(rf"\.\s*(?:Do|{_HTTP_METHODS})\s*\(", calls):
+        yield "client", forms, [
+            {"metavariable-type": {"metavariable": "$SITE", "types": [f"{http}.Client", f"*{http}.Client"]}},
+            _matches("$METHOD", f"^(Do|{_HTTP_METHODS})$"),
+        ]
+
+
+def _hold_patterns(method, forms):
+    if method in ("Lock", "RLock"):
+        start = f"$DB.{method}()"
+        owner = "$DB"
+        ends = "Unlock|RUnlock"
+    else:
+        start = f"$TX, $ERR := $DB.{method}(...)\nif $ERR != nil {{ return ... }}"
+        owner = "$TX"
+        ends = "Commit|Rollback"
+
+    # Match complete statements in one block. Skip only a simple deferred
+    # cleanup. Any other release, even conditional or inside arguments,
+    # makes ownership at the call uncertain. Ignore simple handoffs too.
+    handoff = f"$F(..., {owner}, ...)"
+    stops = ("return ...", "break", "continue", handoff, "$A = " + handoff, f"if $A := {handoff}; $C {{ ... }}")
+    return [
+        {"pattern-either": [{"pattern": f"{start}\n...\n{site}\n"} for site in forms]},
+        {"pattern-not-regex": (
+            rf"\bdefer\s+[\w.]+\.(?:{ends})\s*\((*SKIP)(*F)|\b(?:{ends}|goto)\b"
+        )},
+        *[{"pattern-not": f"{start}\n...\n{stop}\n...\n$ANY\n"} for stop in stops],
+        {"focus-metavariable": "$SITE"},
+    ]
+
+
+def _hold_rules(text, imports, first):
+    if not first:
+        return
+    owners = {**_GO_DB_APIS, "sync": ("sync", {"Lock": "Mutex *Mutex RWMutex *RWMutex",
+                                              "RLock": "RWMutex *RWMutex"})}
+    sites = list(_wait_sites(text, imports, text[first.end():]))
+    if not sites:
+        return
+    acquisitions = {match[1] for match in _ACQUIRE.finditer(text)}
+    for path in sorted(owners.keys() & imports.keys()):
+        package, groups = owners[path]
+        hint = _LOCK_WAIT if package == "sync" else _TX_WAIT
+        for methods, types in groups.items():
+            for method in sorted(acquisitions.intersection(methods.split())):
+                for kind, forms, constraints in sites:
+                    key = f"mainframe.go.hold-{package}-{method.lower()}-{kind}"
+                    rule = _typed_rule(imports[path], types, key, hint, _hold_patterns(method, forms) + constraints)
+                    rule["options"] = {"go_deeper_stmt": False, "go_deeper_expr": False}
+                    yield rule
+
+
 def rules_for(text):
     discard = _GO_DB_DISCARD.search(text)
     # Text can only rule out an expensive scan. Semgrep must prove the match.
@@ -172,7 +264,8 @@ def rules_for(text):
     reads = first and _KEY_FILTER.search(text, first.end())
     loops = reads and "for" in text and _LOOP_SOURCE.search(text)
     repeat = reads and text.count("Scan") >= 2 and _SELECT.search(text, first.end())
-    if not (discard or loops or repeat):
+    acquisition = _ACQUIRE.search(text) if "net/http" in text or "Sleep" in text or "After" in text else None
+    if not (discard or loops or repeat or acquisition):
         return [], {}
     calls = {}
     in_loop = set()
@@ -182,7 +275,14 @@ def rules_for(text):
         if loops and match.start() >= loops.end():
             in_loop.add(method)
     rules, labels = [], {}
-    for alias, package, groups in _go_db_imports(text):
+    imports = dict(_imports(text))
+    for rule in _hold_rules(text, imports, acquisition):
+        rules.append(rule)
+        labels[rule["id"]] = rule["message"]
+    for path, alias in imports.items():
+        if path not in _GO_DB_APIS:
+            continue
+        package, groups = _GO_DB_APIS[path]
         for methods, types in groups.items():
             for method in sorted(calls.keys() & set(methods.split())):
                 key = f"mainframe.go.{package}-{method.lower()}"

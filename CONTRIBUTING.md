@@ -254,9 +254,10 @@ Judge actual visual improvements separately on the affected screen.
 ### Run the quality analyzer contracts
 
 With the managed Semgrep on PATH, run
-`PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_go_database test_go_reads test_hook_context test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks`.
+`PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_go_database test_go_reads test_go_holds test_hook_context test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks`.
 Local and CI discovery cover Go resource discards, per-item and repeated reads,
-import collisions, bounded parallel scans and unavailable checks. Verify
+waits before and after release, import collisions, bounded parallel scans
+and unavailable checks. Verify
 registered commands in fresh profiles with only the managed Semgrep available.
 Expect one combined advisory, silent replay and no block on completion.
 

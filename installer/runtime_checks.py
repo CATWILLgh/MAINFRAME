@@ -54,7 +54,8 @@ def _analyzer(root: Path, workspace: Path, tool: str) -> bool:
     elif tool == "semgrep":
         tls = 'const agent = new https.Agent({ rejectUnauthorized: false });\n'
         go = (
-            'package probe\nimport "github.com/jackc/pgx/v5/pgxpool"\nimport s "database/sql"\n'
+            'package probe\nimport "github.com/jackc/pgx/v5/pgxpool"\n'
+            'import ("context"; s "database/sql"; "net/http"; "sync")\n'
             'func work(pool *pgxpool.Pool, db *s.DB) error {\n'
             '  _, err := pool.Query(ctx, "SELECT 1")\n'
             '  _, _ = db.BeginTx(ctx, nil)\n'
@@ -65,9 +66,20 @@ def _analyzer(root: Path, workspace: Path, tool: str) -> bool:
             '  pool.QueryRow(ctx, "SELECT v FROM t WHERE k=$1", key).Scan(&v)\n'
             '  pool.QueryRow(ctx, "SELECT v FROM t WHERE k=$1", key).Scan(&other)\n'
             '  return err\n}\n'
+            'func fetch(ctx context.Context, db *s.DB, url string) error {\n'
+            '  tx, err := db.BeginTx(ctx, nil)\n  if err != nil { return err }\n'
+            '  defer tx.Rollback()\n'
+            '  resp, err := http.Get(url)\n  if err != nil { return err }\n'
+            '  defer resp.Body.Close()\n  return tx.Commit()\n}\n'
+            'func refresh(mu *sync.Mutex, url string) error {\n'
+            '  mu.Lock()\n  defer mu.Unlock()\n'
+            '  resp, err := http.Get(url)\n  if err != nil { return err }\n'
+            '  return resp.Body.Close()\n}\n'
+            'func released(mu *sync.Mutex, url string) {\n'
+            '  mu.Lock()\n  mu.Unlock()\n  http.Get(url)\n}\n'
         )
         findings = quality._go_db_findings(go)
-        if len(findings) != 4:
+        if len(findings) != 6:
             return False
         checks = (
             (quality._semgrep_security_findings(tls, ".mts"), "JavaScript security review:", 1),
@@ -75,6 +87,8 @@ def _analyzer(root: Path, workspace: Path, tool: str) -> bool:
             (findings, "Go sql.BeginTx:", 6),
             (findings, "Go sql.QueryRow: per-item", 9),
             (findings, "Go pgxpool.QueryRow: possible repeated", 11),
+            (findings, "Go open transaction:", 19),
+            (findings, "Go held lock:", 27),
         )
     elif tool == "yamllint":
         checks = (

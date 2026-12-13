@@ -13,9 +13,12 @@ updates, or another engine-backed mechanism for invariants exposed to concurrent
 writers. Application prechecks alone may race. Choose lock strength deliberately
 and keep a stable lock order across code paths.
 
-Do not hold a transaction, row lock, or pooled connection across slow external
-I/O unless the established protocol requires it and the capacity effect is
-explicit. Count every simultaneously retained pooled and dedicated connection.
+End transactions and release locks and pooled connections before slow
+external I/O, retries or sleeps unless the protocol requires otherwise and
+the measured capacity cost is acceptable. Deferred cleanup runs at function
+exit. Measure acquisition to release on slow paths. Revalidate mutable inputs
+after reacquiring a lock. Keep required external effects [recoverable](../../mainframe-testing/references/provider-queues.md#depend-on-a-result).
+Count every simultaneously retained pooled and dedicated connection.
 Prove progress at minimum supported capacity. A second connection can prevent
 self-deadlock, but it also changes the resource bound and atomicity model.
 

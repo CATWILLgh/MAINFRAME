@@ -157,12 +157,21 @@ class NativeDispatchTests(unittest.TestCase):
                 project.mkdir()
                 path = project / "store.go"
                 source = (
-                    'package store\nimport "database/sql"\n'
+                    'package store\nimport ("context"; "database/sql"; "net/http"; "sync")\n'
                     'func work(db *sql.DB, ids []int) {\n'
                     '  for _, id := range ids {\n'
                     '    db.QueryRow("SELECT name FROM customers WHERE id = ?", id).Scan(&name)\n'
                     '  }\n'
                     '  _, _ = db.Begin()\n}\n'
+                    'func fetch(ctx context.Context, db *sql.DB, url string) error {\n'
+                    '  tx, err := db.BeginTx(ctx, nil)\n  if err != nil { return err }\n'
+                    '  defer tx.Rollback()\n'
+                    '  resp, err := http.Get(url)\n  if err != nil { return err }\n'
+                    '  defer resp.Body.Close()\n  return tx.Commit()\n}\n'
+                    'func refresh(mu *sync.Mutex, url string) error {\n'
+                    '  mu.Lock()\n  defer mu.Unlock()\n'
+                    '  resp, err := http.Get(url)\n  if err != nil { return err }\n'
+                    '  return resp.Body.Close()\n}\n'
                 )
                 data = dict(session_id="test", tool_use_id="add", cwd=str(project))
                 if product == "codex":
@@ -179,6 +188,9 @@ class NativeDispatchTests(unittest.TestCase):
                 advice = result["hookSpecificOutput"]["additionalContext"]
                 self.assertIn("store.go:5 — Go sql.QueryRow: per-item", advice)
                 self.assertIn("store.go:7 — Go sql.Begin:", advice)
+                self.assertIn("store.go:13 — Go open transaction:", advice)
+                self.assertIn("store.go:21 — Go held lock:", advice)
+                self.assertEqual(advice.count("Code review advice (non-blocking)"), 1)
                 self.assertNotIn("customers", advice)
                 self.assertFalse(run(command("PostToolUse"), post, cwd=project, env=environment))
                 self.assertFalse(run(command("Stop"), dict(data, hook_event_name="Stop"), cwd=project, env=environment))
