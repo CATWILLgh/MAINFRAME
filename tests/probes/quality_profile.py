@@ -61,6 +61,13 @@ def _record(path):
             super().__init__(args, **kwargs)
             counts["started"] += 1
 
+        def poll(self):
+            # POSIX poll (also called before kill) otherwise bypasses _try_wait.
+            try:
+                return self.wait(timeout=0)
+            except subprocess.TimeoutExpired:
+                return None
+
         # Use the same pid and wait flags as CPython's POSIX Popen. Charging
         # process-wide RUSAGE_CHILDREN deltas would double-count parallel scans.
         def _try_wait(self, wait_flags):
@@ -79,13 +86,26 @@ def _record(path):
                 events.append((name, time.monotonic() - start, time.thread_time() - cpu))
         return call
 
+    def scanner(fn):
+        def run(command, **options):
+            start, cpu = time.monotonic(), time.thread_time()
+            try:
+                return fn(command, **options)
+            except (subprocess.TimeoutExpired, TimeoutError) as error:
+                reason = "timeout" if isinstance(error, subprocess.TimeoutExpired) else "expired"
+                name = _command(command, options.get("env") or os.environ)
+                events.append((f"{name}.{reason}", time.monotonic() - start, time.thread_time() - cpu))
+                raise
+        return run
+
     def admission(fn, name):
         @contextmanager
         def enter(*args, **kwargs):
             start, cpu = time.monotonic(), time.thread_time()
             try:
                 with fn(*args, **kwargs) as result:
-                    events.append((name, time.monotonic() - start, time.thread_time() - cpu))
+                    stage = "slot.denied" if name == "slot.enter" and result is False else name
+                    events.append((stage, time.monotonic() - start, time.thread_time() - cpu))
                     start = None
                     yield result
             finally:
@@ -103,6 +123,8 @@ def _record(path):
 
     def instrument(module):
         module._profiled = True
+        if hasattr(module, "_run_scanner"):
+            module._run_scanner = scanner(module._run_scanner)
         for key, label in (("_begin_write", "sqlite.begin"), ("_claim", "fifo.elect"),
                            ("_receive", "fifo.reply"), ("_exchange", "fifo.total"),
                            ("_fallow_diff", "diff"), ("build_advisory", "render"),

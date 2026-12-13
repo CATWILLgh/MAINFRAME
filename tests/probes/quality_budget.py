@@ -15,7 +15,7 @@ import time
 from unittest.mock import patch
 
 from test_commit_checkpoint import HOOK as CHECKPOINT
-from test_database_advice import JS, TLS
+from probes.quality_edits import Overlap, edit
 from test_native_dispatch import BINARY, NativeDispatchTests, runtime
 
 
@@ -25,6 +25,7 @@ CASES = {
     "combined": ("TLS verification disabled", "Node DB resource:", "Node concurrency:"),
     "security": ("TLS verification disabled",),
     "complexity": ("complexity:",),
+    "update-overlap": ("no-async-promise-executor",),
     "update": ("no-async-promise-executor",),
     "update-complexity": ("complexity:",),
     "update-threshold": ("complexity:",),
@@ -36,80 +37,6 @@ def expected_labels(case, index):
     if case == "mixed":
         return tuple(label for bit, label in enumerate(CASES[case]) if index & (1 << bit))
     return CASES[case]
-
-
-def batch_edit(root, index):
-    # One real multi-path tool call. All eight functions need metrics on both passes.
-    changes = {}
-    blocks = []
-    for i in range(8):
-        path = root / f"part{index}-{i}.ts"
-        old = f"  return {i};"
-        new = ("  record();\n" if i == 7 else "") + f"  return {i + 1};"
-        if i == 0:
-            new = "  return new Promise(async resolve => resolve(1));"
-        body = f"export function work{i}() {{\n" + "  tick();\n" * (98 if i < 7 else 97) + old + "\n}\n"
-        path.write_text(body)
-        changes[path] = body.replace(old, new)
-        lines = "".join("+" + line + "\n" for line in new.splitlines())
-        blocks.append(f"*** Update File: {path.name}\n@@\n-{old}\n{lines}")
-    change = "*** Begin Patch\n" + "".join(blocks) + "*** End Patch\n"
-    data = dict(session_id="shared", agent_id=f"{root.name}-agent{index}", tool_use_id=f"{root.name}-op{index}",
-                cwd=str(root), tool_name="apply_patch", tool_input={"command": change})
-    return changes, data, {"ok": True}
-
-
-def edit(product, root, index, case):
-    if case == "batch":
-        return batch_edit(root, index)
-    name = f"{root.name}-service{index}.ts"
-    path = root / name
-    data = dict(session_id="shared", tool_use_id=name, cwd=str(root))
-    if case.startswith("update"):
-        old = f"  return {index};"
-        new = f"  return new Promise(async resolve => resolve({index}));"
-        before = f"export function work{index}() {{\n{old}\n}}\n"
-        if case == "update-complexity":
-            new = "  " + "".join(f"if (v === {i}) return {i}; " for i in range(35)) + "return -1;"
-            before = (f"export function inherited{index}(v) {{\n{new.replace('===', '>')}\n}}\n"
-                      f"export function work{index}(v) {{\n{old}\n}}\n")
-        if case == "update-threshold":
-            before = (f"export function work{index}(v) {{\n"
-                      + "".join(f"  if (v === {i}) return {i};\n" for i in range(15))
-                      + old + "\n}\n")
-            new = f"  return v === 15 ? 15 : {index};"
-        path.write_text(before)
-        if product == "codex":
-            change = f"*** Begin Patch\n*** Update File: {name}\n@@\n-{old}\n+{new}\n*** End Patch\n"
-            data.update(agent_id=name, tool_name="apply_patch", tool_input={"command": change})
-            response = {"ok": True}
-        else:
-            data.update(tool_name="Edit", tool_input=dict(file_path=str(path), old_string=old, new_string=new))
-            response = dict(filePath=str(path), originalFile=before, oldString=old, newString=new, replaceAll=False)
-        return {path: before.replace(old, new)}, data, response
-    if case == "complexity":
-        source = (f"export function work{index}(value) {{\n"
-                  + "".join(f"  if (value === {i}) return {i};\n" for i in range(35))
-                  + "  return -1;\n}\n")
-    elif case == "clean":
-        source = TLS.replace("rejectUnauthorized: false", "rejectUnauthorized: true")
-    elif case == "mixed":
-        # All files reach the same scanners. Vary findings and exact lines independently.
-        source = "\n" * index + ("" if index & 1 else "// ") + TLS
-        source += "new Promise(" + ("async " if index & 2 else "") + "resolve => resolve(1));\n"
-    elif case == "security":
-        source = TLS
-    else:
-        source = JS + TLS + f"await Promise.all(urls{index}.map(url => fetch(url)));\n"
-    if product == "codex":
-        lines = "".join("+" + line for line in source.splitlines(True))
-        change = f"*** Begin Patch\n*** Add File: {name}\n{lines}*** End Patch\n"
-        data.update(agent_id=name, tool_name="apply_patch", tool_input={"command": change})
-        response = {"ok": True}
-    else:
-        data.update(tool_name="Write", tool_input={"file_path": str(path), "content": source})
-        response = dict(filePath=str(path), content=source, type="create", originalFile=None)
-    return {path: source}, data, response
 
 
 def child_cpu():
@@ -135,10 +62,13 @@ def summary(rows, cpu=0):
     }
 
 
-def post_issues(out, case, index, changes, checkpoints, git, workers):
+def post_issues(out, case, index, changes, checkpoints, git, workers, overlap=None):
+    stale = overlap is not None and index < workers - 1
+    if overlap and not stale:
+        case = "update"
     labels = expected_labels(case, index)
     if not out:
-        return ["missing " + label for label in labels]
+        return [] if stale else ["missing " + label for label in labels]
     try:
         payload = json.loads(out)
         message = payload["hookSpecificOutput"]["additionalContext"]
@@ -153,6 +83,9 @@ def post_issues(out, case, index, changes, checkpoints, git, workers):
         checkpoints[index] = True
         if not labels and message == CHECKPOINT.MESSAGE:
             return []
+    if stale:
+        notes = [part for part in message.split("\n\n") if part != CHECKPOINT.MESSAGE]
+        return overlap.accept(index, "\n\n".join(notes))
     if not labels:
         return ["unexpected output"]
     return finding_issues(message, case, index, list(changes), git, workers=workers)
@@ -235,7 +168,7 @@ def finding_issues(message, case, index, paths, git, *, workers=1):
     return problems
 
 
-def measure(product, commands, home, workers, git, case, check_snapshot=False, profile=False):
+def measure(product, commands, home, workers, git, case, check_snapshot=False, profile=False, companions=0):
     root = home / f"{product}-{workers}"
     root.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -243,7 +176,10 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False, p
     # Only batch creates preimages that must stay outside the fixture commit.
     if case != "batch":
         events = [edit(product, root, i, case) for i in range(workers)]
+    overlap = Overlap(product, workers) if case == "update-overlap" else None
     if git:
+        for i in range(companions):
+            (root / f"lib{i}.ts").write_text(f"export const value{i} = {i};\n")
         if case in ("clean", "mixed"):
             # Keep each new module reachable so Fallow should have nothing to report.
             imports = [f'import "./{path.stem}";\n' for changes, _, _ in events for path in changes]
@@ -293,7 +229,7 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False, p
         except OSError as error:
             out, problems = b"", [f"launch errno {error.errno}"]
         elapsed = (time.monotonic() - start) * 1000
-        if phase == "PreToolUse":
+        if phase == "PreToolUse" and not overlap:
             for path, source in changes.items():
                 path.write_text(source)
         if problems:
@@ -307,7 +243,7 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False, p
                     problems.append("unexpected HEAD snapshot count")
                 if b"built-in: git diff --name-only HEAD" not in calls:
                     problems.append("missing changed-path discovery")
-            problems.extend(post_issues(out, case, index, changes, checkpoints, git, workers))
+            problems.extend(post_issues(out, case, index, changes, checkpoints, git, workers, overlap))
         elif out:
             problems.append("unexpected output")
         return elapsed, problems
@@ -319,8 +255,15 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False, p
             start_cpu = child_cpu()
             rows = list(pool.map(invoke, range(workers), events))
             cpu = (child_cpu() - start_cpu) * 1000 / workers
-            if step == 1 and profile:
-                quality_profile.report(traces, workers)
+            if step == 0 and overlap:
+                # Model competing writes that all took the same before image.
+                for changes, _, _ in events:
+                    for path, source in changes.items():
+                        path.write_text(source)
+            if step == 1 and overlap:
+                errors = overlap.issues()
+                for _, problems in rows:
+                    problems.extend(errors)
             if step == 1 and due and sum(checkpoints) != 1:
                 # The shared recipient is part of every worker's contract. A
                 # broken burst has no valid throughput or deadline successes.
@@ -333,6 +276,12 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False, p
                 counts = Counter(issue for _, problems in rows for issue in problems)
                 print("issues", json.dumps(counts, sort_keys=True), flush=True)
             failures += workers - stats["passed"]
+            if step == 1 and profile:
+                try:
+                    quality_profile.report(traces, workers)
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    failures += 1
+                    print("incomplete profile", type(error).__name__)
     return failures
 
 
@@ -364,12 +313,17 @@ def main():
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 2], choices=range(1, 51))
     parser.add_argument("--git", action="store_true", help="use a disposable repository with a commit")
     parser.add_argument("--case", choices=CASES, default="combined")
+    parser.add_argument("--companions", type=int, default=0, help="commit up to 1000 additional TS files")
     parser.add_argument("--profile", action="store_true", help="diagnose PostToolUse costs separately from timings")
     parser.add_argument("--count-launches", action="store_true",
                         help="count Oxlint and Semgrep invocations per burst, adds timing overhead")
     parser.add_argument("--check-snapshot", action="store_true",
                         help="trace Git on tracked updates to verify the pinned snapshot path, adds overhead")
     args = parser.parse_args()
+    if args.companions and (not args.git or not 1 <= args.companions <= 1000):
+        parser.error("--companions requires --git and 1 to 1000 files")
+    if args.check_snapshot and args.case == "update-overlap":
+        parser.error("superseded edits do not run snapshot discovery")
     if args.check_snapshot and not args.case.startswith("update"):
         parser.error("--check-snapshot requires an update case")
     if args.case.startswith("update") and not args.git:
@@ -381,7 +335,7 @@ def main():
         with patch.object(runtime, "_managed_node", side_effect=missing), \
              patch.object(runtime, "_managed_python", side_effect=missing):
             fixture.assertTrue(runtime.ensure(fixture.home, ("semgrep", "oxlint", "fallow"))["ready"])
-        print("case", args.case, "git", args.git, "native metrics", bool(BINARY))
+        print("case", args.case, "git", args.git, "native metrics", bool(BINARY), "companions", args.companions)
         if args.case.startswith("update"):
             launcher = runtime.runtime_bin(fixture.home) / "fallow"
             print("Fallow screen capable", b"MAINFRAME_FALLOW_SCREEN" in launcher.read_bytes()
@@ -397,7 +351,8 @@ def main():
             for workers in dict.fromkeys(args.workers):
                 with count_launches(fixture.home, args.count_launches):
                     failures += measure(product, fixture.quality_commands(adapter, product),
-                                        fixture.home, workers, args.git, args.case, args.check_snapshot, args.profile)
+                                        fixture.home, workers, args.git, args.case, args.check_snapshot, args.profile,
+                                        args.companions)
         # Process-wide high water mark including setup, not aggregate burst memory.
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
         print("probe_max_child_rss_kib", peak // 1024 if sys.platform == "darwin" else peak)

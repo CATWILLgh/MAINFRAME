@@ -298,8 +298,8 @@ revisions, invalid syntax and isolation across edits. Test discovery runs
 run add `--profile` for PostToolUse wall and CPU costs. It instruments a
 disposable command copy and requires all started children to be accounted for.
 See [stage definitions](.docs/hooks/callback-latency.md#callback-costs).
-Compare identical cases and concurrency across
-revisions. Omit `--git` for directories outside Git.
+Compare identical cases and concurrency across revisions. Omit `--git`
+for directories outside Git.
 
 For [concurrent scanner launches](hooks/quality/scan_peers.py), hook discovery
 runs `test_peer_transport`, `test_scan_peers` and `test_semgrep_batch`. Require
@@ -321,16 +321,20 @@ PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case 
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case batch --git --workers 1 2 10
 ```
 
+Use `--git --case update-overlap --workers 1 2 5 10 20 50` for conflicting
+edits with a common preimage. Only the last write can own the finding.
+Each affected recipient must get one attribution warning per analyzer.
+Use `--git --case update --companions 500` for a larger tracked project.
 Update cases commit the original files before Codex Update or ZCode
 Edit. Expect only Oxlint for `update`. Check the exact file, line and function
 for a large single-line edit beside inherited complexity (`update-complexity`)
 and a short edit crossing the cyclomatic threshold (`update-threshold`).
 With Git, concurrent complexity cases must also report the exact clone
 in each worker's file. Reject duplicates, foreign paths and wrong spans.
-Add `--check-snapshot` in a separate run with the pinned launcher to verify
-Git discovery, zero worktree commands and the expected snapshot count per
-operation. Tracing adds overhead. Hook discovery includes
-`test_fallow_screen` for fallback, malformed output and timeout behavior.
+For non-overlapping updates, run `--check-snapshot` separately with the
+pinned launcher. Verify Git discovery, zero worktree commands and the
+expected snapshot count per operation. Tracing adds overhead. Hook discovery
+includes `test_fallow_screen` for fallback, malformed output and timeouts.
 Use `test_fallow_snapshot` for private Git checkout, path discovery,
 concurrent audits and process cleanup. Compare full and short edits
 separately. Check the [local measurements](.docs/hooks/resource-cost.md)

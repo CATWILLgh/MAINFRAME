@@ -1,8 +1,8 @@
 # Desktop callback budgets
 
-See [Python startup and Fallow](#python-startup-and-fallow) for the latest
-comparison and [concurrent launches](#coalescing-simultaneous-edits) for
-saturation failures. The earlier measurements establish the baseline protocol.
+See [the latest load checks](#registered-load-checks) for callback timings
+and [concurrent launches](#coalescing-simultaneous-edits) for saturation
+failures. The earlier measurements establish the baseline protocol.
 
 Local macOS ARM64, 10 logical CPUs, Python 3.14, Semgrep 1.164.0, Oxlint 1.67.0
 and Fallow 2.92.1. Compare `559dcd9` and `a3012f5` with the same
@@ -11,15 +11,16 @@ release binaries. Follow the [setup](../../CONTRIBUTING.md#run-the-quality-analy
 with the source executables on PATH and `MAINFRAME_TEST_NATIVE_BINARY` set.
 Use fresh temporary profiles and `--git` for all cases. To test an older
 checkout, run the current probe by absolute path from that checkout with
-`PYTHONPATH=tests:hooks/tests:.`.
+`PYTHONPATH=tests:hooks/tests:.:/absolute/path/to/current/tests` so the
+probe can import its current fixtures alongside the older adapter tests.
 
 Each phase releases all workers from one barrier and times the full registered
 quality command through process exit. This includes scheduling, startup and
 coordination within the burst. The four phases are measured separately.
 Other registrations, Desktop scheduling and model time are outside the probe.
 Codex has distinct agents in one session. ZCode shares the recipient and
-requires one checkpoint at the edit threshold. Every operation has its own file
-and tool ID. A new profile's first use can be substantially slower.
+requires one checkpoint at the edit threshold. Each operation has its own tool ID and, except for the
+overlap case, its own files. A new profile's first use can be substantially slower.
 
 ## Combined TypeScript creation
 
@@ -263,12 +264,14 @@ per callback at 50 workers on 4b6152e, rounded. Each cell gives wall / CPU.
 | SQLite write admission | 61 / 0.7 | 2 / 0.3 | 83 / 0.7 |
 | Fallow | 536 / 117 | 263 / 119 | 3106 / 567 |
 
-The probe observes Python through bridge return, including waits. Python CPU
-covers the process since startup. Nested spans use thread CPU. Child wall
+Python wall time runs from recorder entry after imports through bridge
+return, including waits. Python CPU covers the process since startup. Nested spans use thread CPU. Child wall
 includes spawn through reap and CPU uses [wait4](https://docs.python.org/3/library/os.html#os.wait4)
 for each PID including reaped descendants. Stage totals overlap. Do not
 sum rows or use profile runs for release timings. Max wall is the largest
 per-callback total for that stage. Entry spans end upon admission or failure.
+For scanner calls, `.timeout` records subprocess timeouts, `.expired` a
+timeout raised by the runner, and `slot.denied` a refused admission.
 A screen request does not prove which gate ran. Use `--check-snapshot` on
 tracked updates to trace Git separately.
 
@@ -297,3 +300,92 @@ content and ownership checks. [Transport tests](../../hooks/tests/test_peer_tran
 synchronize publication to check both bounds independently of analyzer
 startup. [Scanner tests](../../hooks/tests/test_scan_peers.py) compare
 individual output and force incomplete-manifest recovery for duplicates.
+
+## Native boundary
+
+At cd992d6, alternating 41 warm pairs of combined and split web binaries
+after one warm-up pair, the median SHA-256 check plus `batch_spans` for
+eight 101-line TypeScript functions took 8.77 vs 4.44 ms. Both returned
+the same names, lines and lengths. With the [existing split build](function-metrics.md)
+selected explicitly in the disposable adapter, the profiled ten-worker
+Codex patch still reported the exact threshold crossing. Per-callback
+hash verification fell from 7.78 to 1.88 ms, Rust child wall from 8.31
+to 7.25 ms. The combined short-edit example never launched that parser.
+
+In the 50-worker patch profile above, diff generation and advisory rendering
+used 1.9 and 2.7 ms CPU per callback. Even the existing batched Rust analysis
+and verification used 5.4 and 7.2 ms CPU respectively. These measurements
+do not justify another process or demonstrate savings from replacing Python
+state handling. Fallow alone consumed about 28 CPU-seconds for this burst
+on ten logical CPUs. Preserve per-edit attribution and fresh binary checks.
+
+## Registered load checks
+
+Local cd992d6, same host, combined binary and disposable Git profiles,
+without counters, profiling or traces. The first series ran `combined`,
+`batch` (Codex only), `update`, `security`, `mixed` and `clean` at 1, 2, 5,
+10, 20 and 50 workers. All 3,872 phase calls passed content checks. Of 968
+PostToolUse calls, 535 passed under two seconds and 891 under five. All
+418 at up to 20 workers passed under two seconds in this series.
+
+| 50 workers, first series | Codex p95 ms | ZCode p95 ms | Correct under 2 s, Codex / ZCode |
+| --- | ---: | ---: | ---: |
+| Combined | 2893 | 3735 | 5 / 0 |
+| Eight-file patch | 6405 | — | 0 / — |
+| Tracked update | 2052 | 3713 | 42 / 0 |
+| Same TLS input | 2473 | 2794 | 23 / 7 |
+| Mixed | 2967 | 3215 | 9 / 17 |
+| Clean | 2774 | 7084 | 14 / 0 |
+
+For `update-overlap` all 704 phase calls passed at the same worker counts.
+The fixture takes one common preimage, writes the competing versions in
+order and releases all PostToolUse callbacks together. Only the last one
+may report the finding. This tests attribution after supersession, not
+native editor conflict handling. With `update --companions 500` all 664
+phase calls passed at 1, 2, 10, 20 and 50 workers, but at 50 only 37/50
+Codex and 16/50 ZCode post-edit calls finished under five seconds.
+
+### Overload remains unresolved
+
+During a sustained repeat, ZCode `combined` at 50 workers passed 24/50
+post-edit checks. The other 26 lacked the TLS, database and concurrency
+findings. One shared Semgrep availability warning was visible. Replay p95
+also rose from 1092 to 5198 ms. The subsequent Codex `mixed` burst at 50
+passed 0/50, including unexpected output on 13 clean controls. The probe
+rejects unavailable checks even when some findings arrive. The ZCode
+post-edit phase passed 50/50 before the run was interrupted, so its replay
+and Stop are unverified. Keep these attempts separate from the first series.
+
+Both cases have distinct inputs. They retain the eight-target limit and
+the original deadlines. On both 4b6152e and cd992d6, injecting Semgrep
+timeouts preserved individual recovery attempts and unavailable channels.
+In a separate controlled clock check a slot granted at 4.19 s into the
+five-second budget allowed the primary process to consume the last 810 ms.
+The 800 ms reserve limits admission only. A timeout then left no time to
+launch the standalone check. This reproduces a failure path on both versions.
+It does not establish the cause of every miss. Shortening the primary pass
+could discard a valid combined report and increasing the timeout would
+increase worst-case latency. Neither limit changed.
+
+### First use and repeats
+
+Two successive two-worker `combined` bursts in one disposable profile per
+adapter used different workspaces and operation IDs. First-use and warm
+PostToolUse p95 in ms were 660 and 292 for Codex, 288 and 294 for ZCode.
+Both used new processes. Filesystem caches were not flushed.
+
+After the long series, two paired comparisons of `combined --workers 2 50`
+with the same combined binary passed all 1,664 phase checks. PostToolUse
+p95 in ms at 50 workers, shown in execution order, was as follows.
+
+| Order | Codex | ZCode |
+| --- | ---: | ---: |
+| 4b6152e then cd992d6 | 2602 → 4596 | 3175 → 5463 |
+| cd992d6 then 4b6152e | 2637 → 2377 | 2521 → 2699 |
+
+The candidate was slower in both Codex pairs and had mixed results on
+ZCode. Even the candidate's Codex replay p95 varied from 1093 to 1870 ms
+without scanner launches. These samples do not establish latency parity
+or consistent acceleration for distinct edits. The demonstrated reduction
+is in targets for exact duplicates. Do not promise a two-second response
+under shared load.

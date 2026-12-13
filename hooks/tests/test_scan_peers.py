@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
+import subprocess
 import tempfile
 import threading
 import time
@@ -141,6 +142,31 @@ class PeerScanTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[1], [function(LOOP)])
         self.assertFalse(list(self.state.glob("*.lock")))
+
+    def test_scanner_timeouts_preserve_recovery_and_never_report_clean_channels(self):
+        def scan(path):
+            return q._read_edit_scans([path], self.home, deadline, self.state)[path]
+
+        def timeout(executable, inputs, *args, **kwargs):
+            calls.append((len(inputs), kwargs["native"], q._SCAN_DEADLINE.get()))
+            raise subprocess.TimeoutExpired("semgrep", 2)
+
+        paths = [self.home / f"worker{i}.ts" for i in range(4)]
+        for distinct in (True, False):
+            for i, path in enumerate(paths):
+                path.write_text(JS + TLS + f"await Promise.all(urls{i if distinct else 0}.map(url => fetch(url)));\n")
+            calls = []
+            deadline = time.monotonic() + 5
+            with self.rendezvous(4), patch.object(q, "_semgrep_report", side_effect=timeout), \
+                    patch.object(q, "_node_findings", return_value=[]), ThreadPoolExecutor(4) as pool:
+                for result in pool.map(scan, paths):
+                    self.assertEqual({issue.key for issue in result.issues},
+                                     {"scanner:database-node", "scanner:semgrep-security"})
+                    self.assertFalse(result.channels & {q._DB_CHANNEL, q._SEMGREP_SECURITY_CHANNEL})
+            self.assertEqual(calls[0][:2], (4 if distinct else 1, True))
+            self.assertLessEqual(calls[0][2], deadline - 2.8)
+            self.assertCountEqual(calls[1:], [(1, True, deadline), (1, False, deadline)] * 4)
+            self.assertFalse(list(self.state.iterdir()))
 
     def test_failed_shared_scan_rechecks_every_source_under_original_deadline(self):
         paths = [self.home / f"worker{i}.ts" for i in range(2)]

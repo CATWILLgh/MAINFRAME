@@ -20,6 +20,44 @@ def advice(message):
 
 
 class QualityBudgetTests(unittest.TestCase):
+    def test_overlap_shares_preimage_but_not_operations_or_postimages(self):
+        for product in ("codex", "zcode"):
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                events = [probe.edit(product, root, i, "update-overlap") for i in range(3)]
+                self.assertEqual(len({next(iter(paths)) for paths, _, _ in events}), 1)
+                self.assertEqual(len({next(iter(paths.values())) for paths, _, _ in events}), 3)
+                self.assertEqual(len({event["tool_use_id"] for _, event, _ in events}), 3)
+                for i, (paths, event, response) in enumerate(events):
+                    self.assertIn(f"resolve({i})", json.dumps(event["tool_input"]))
+                    self.assertIn(f"resolve({i})", next(iter(paths.values())))
+                    self.assertIn("return 0;", next(iter(paths)).read_text())
+
+    def test_stale_edits_require_only_their_own_attribution_notices(self):
+        from probes.quality_edits import Overlap
+        quality = ("Code-quality protection unavailable (non-blocking), verify directly:\n"
+                   "  - Cannot isolate this edit. Review the affected diff directly.")
+        for product in ("codex", "zcode"):
+            group = Overlap(product, 3)
+            self.assertTrue(group.issues())
+            self.assertTrue(group.accept(0, "no-async-promise-executor"))
+            self.assertFalse(group.accept(0, quality + "\n\n" + group.fallow))
+            self.assertEqual(bool(group.issues()), product == "codex")
+            self.assertFalse(group.accept(1, quality + "\n\n" + group.fallow))
+            self.assertEqual(bool(group.issues()), product == "zcode")
+
+    def test_incomplete_profile_keeps_callback_failures_replay_and_stop(self):
+        silent = subprocess.CompletedProcess([], 0, stdout=b"")
+        responses = [silent, subprocess.TimeoutExpired("post", 21), silent, silent]
+        cmd = ["sh", "-c", 'python -B "$1/bridge.py"']
+        with tempfile.TemporaryDirectory() as home, redirect_stdout(StringIO()) as output, \
+                patch.object(probe.subprocess, "run", side_effect=responses) as run:
+            failures = probe.measure("codex", lambda phase: cmd, Path(home), 1, False, "clean", profile=True)
+        self.assertEqual(failures, 2)
+        self.assertEqual(run.call_count, 4)
+        for label in ("incomplete profile", "timeout", "replay 1", "Stop 1"):
+            self.assertIn(label, output.getvalue())
+
     def test_launch_counting_restores_private_shims_on_error(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp) / "path with 'quotes'"
