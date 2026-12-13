@@ -639,6 +639,11 @@ Require known operations. A loop or join alone proves no capacity problem.
 - Rust checks SQLx checkouts and reqwest client construction. JVM checks
   HttpClient creation. PHP checks bulk cURL handle registration.
 
+Check growing input before changing repeated work. Go, Python and JS/TS
+flag selected same-collection searches and sorting after each append. PHP
+covers same-array searches. Go, Rust, Java and Kotlin check recompiled
+literal patterns. Preserve equality, first matches, error timing and order.
+
 ### File-specific checks
 
 Run the file-specific analyzers against the exact before and after source text

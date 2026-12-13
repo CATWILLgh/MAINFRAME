@@ -1,8 +1,10 @@
-"""Direct Python I/O fan-out, repeated construction and overlapping checkouts."""
+"""Python list costs, direct I/O fan-out, repeated construction and overlapping checkouts."""
 import ast
 from collections import Counter
 
 
+_LIST = "builtins.list"
+_EMPTY = "empty list"
 _POOL = "asyncpg.Pool"
 _CLIENT = "httpx.AsyncClient"
 _CONNECTION = "asyncpg.Connection"
@@ -18,7 +20,13 @@ _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 def candidate(text):
     if "asyncpg" in text and "acquire" in text:
         return True
-    return ("for" in text and ("httpx" in text or "asyncpg" in text)
+    if "for" not in text:
+        return False
+    if ".append" in text and ".sort" in text:
+        return True
+    if ("list" in text or "[" in text) and (".index" in text or ".count" in text):
+        return True
+    return (("httpx" in text or "asyncpg" in text)
             and any(marker in text for marker in ("gather", "Client", "create_pool")))
 
 
@@ -92,12 +100,42 @@ def _creation(expr, imports, valid, bound):
         yield expr.lineno, _REUSE
 
 
-def _loop(stmt, imports, bound):
+def _list_loop(stmt, objects, bound):
+    """Match complete loop bodies to exclude early exits and intermediate use."""
+    first = stmt.body[0]
+    if not isinstance(first, (ast.Assign, ast.Expr)) or not isinstance(first.value, ast.Call):
+        return
+    call = first.value
+    name = _receiver(call)
+    if not name or name in bound or len(call.args) != 1 or call.keywords:
+        return
+    if not isinstance(call.args[0], ast.Name) or call.args[0].id != stmt.target.id:
+        return
+    method = call.func.attr
+    if len(stmt.body) == 1 and name == stmt.iter.id and objects.get(name) == _LIST:
+        if isinstance(first, ast.Assign) and not all(isinstance(t, ast.Name) for t in first.targets):
+            return
+        if method == "index":
+            yield call.lineno, "Python CPU: avoid repeated list scans while preserving first matches"
+        if method == "count":
+            yield call.lineno, "Python CPU: consider computing counts once for this list"
+    elif (len(stmt.body) == 2 and isinstance(first, ast.Expr) and method == "append"
+          and name != stmt.iter.id and objects.get(name) == _EMPTY):
+        last = stmt.body[1]
+        if (isinstance(last, ast.Expr) and isinstance(last.value, ast.Call)
+                and _receiver(last.value) == name and last.value.func.attr == "sort"
+                and not last.value.args and not last.value.keywords):
+            yield last.lineno, "Python CPU: consider sorting once after all appends"
+
+
+def _loop(stmt, imports, objects, bound):
     if not isinstance(stmt.iter, ast.Name) or not isinstance(stmt.target, ast.Name):
         return
     if any(isinstance(n, (ast.Return, ast.Raise, ast.Break, ast.Yield, ast.YieldFrom))
            for n in ast.walk(stmt)):
         return
+    if isinstance(stmt, ast.For):
+        yield from _list_loop(stmt, objects, bound)
     for step in stmt.body:
         if isinstance(step, (ast.Assign, ast.AnnAssign)):
             value = step.value
@@ -142,6 +180,21 @@ def _context(stmt, imports, objects, held):
 def _expression(stmt, imports, objects, held, changed):
     awaited = isinstance(stmt.value, ast.Await)
     call = stmt.value.value if awaited else stmt.value
+    target = stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 else (
+        stmt.target if isinstance(stmt, ast.AnnAssign) else None)
+    if not awaited and isinstance(target, ast.Name):
+        kind = None
+        if isinstance(call, ast.List) and not call.elts:
+            kind = _EMPTY
+        elif isinstance(call, ast.ListComp):
+            kind = _LIST
+        elif isinstance(call, ast.Call) and _path(call.func, imports) == _LIST and not call.keywords:
+            kind = _LIST if call.args else _EMPTY
+        if kind:
+            objects[target.id] = kind
+            imports.pop(target.id, None)
+            changed.discard(target.id)
+            return
     if not isinstance(call, ast.Call):
         return
     factory = _path(call.func, imports)
@@ -152,8 +205,6 @@ def _expression(stmt, imports, objects, held, changed):
           and call.func.attr in _QUERIES | {"acquire"} and _direct(call)):
         yield call.lineno, _CHECKOUT
     elif (awaited and factory == "asyncpg.create_pool") or (not awaited and factory == _CLIENT):
-        target = stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 else (
-            stmt.target if isinstance(stmt, ast.AnnAssign) else None)
         if isinstance(target, ast.Name):
             objects[target.id] = _POOL if awaited else _CLIENT
             imports.pop(target.id, None)
@@ -186,7 +237,10 @@ def _block(body, imports, objects, held=None, unstable=()):
             for arg in ast.iter_child_nodes(stmt.args):
                 if isinstance(arg, ast.arg):
                     local.pop(arg.arg, None)
-                    params[arg.arg] = _path(arg.annotation, imports)
+                    annotation = arg.annotation
+                    if isinstance(annotation, ast.Subscript) and _path(annotation.value, imports) == _LIST:
+                        annotation = annotation.value
+                    params[arg.arg] = _path(annotation, imports)
             yield from _block(stmt.body, local, params)
             continue
 
@@ -194,7 +248,7 @@ def _block(body, imports, objects, held=None, unstable=()):
         if "*" in changed:
             return
         if isinstance(stmt, (ast.For, ast.AsyncFor)):
-            yield from _loop(stmt, {k: v for k, v in imports.items() if k not in changed}, changed)
+            yield from _loop(stmt, {k: v for k, v in imports.items() if k not in changed}, objects, changed)
         elif isinstance(stmt, ast.AsyncWith):
             yield from _context(stmt, imports.copy(), objects.copy(), held)
         elif isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.Return)):
@@ -219,4 +273,5 @@ def findings(tree):
         else:
             counts.update(_changes(stmt))
     if "*" not in counts:
-        yield from _block(tree.body, {}, {}, unstable={name for name, n in counts.items() if n > 1})
+        builtins = {} if "list" in counts else {"list": _LIST}
+        yield from _block(tree.body, builtins, {}, unstable={name for name, n in counts.items() if n > 1})

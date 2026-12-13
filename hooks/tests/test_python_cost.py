@@ -1,4 +1,4 @@
-"""AST-only, import-backed Python concurrency advice."""
+"""AST-only, Python concurrency and list cost advice."""
 import ast
 import importlib.util
 from pathlib import Path
@@ -16,7 +16,7 @@ def scan(text):
         return []
     rows = list(COST.findings(ast.parse(text)))
     for _, label in rows:
-        if len(label) > 80 or not label.startswith("Python concurrency:"):
+        if len(label) > 80 or not label.startswith(("Python concurrency:", "Python CPU:")):
             raise AssertionError(label)
     return rows
 
@@ -138,3 +138,50 @@ async def run(keys):
         client = httpx.Client()
 httpx = fake
 """), [])
+
+    def test_scans_repeat_on_the_list_being_traversed(self):
+        rows = scan("""def run(items: list[int]):
+    for item in items:
+        position = items.index(item)
+    values = list(items)
+    for value in values:
+        total = values.count(value)
+    keys = [x.key for x in items]
+    for key in keys:
+        total = keys.count(key)
+""")
+        self.assertEqual([line for line, _ in rows], [3, 6, 9])
+        self.assertTrue(all(label.startswith("Python CPU:") for _, label in rows))
+        self.assertIn("first", rows[0][1])
+        self.assertIn("count", rows[1][1])
+
+    def test_append_then_sort_only_when_intermediate_order_is_unused(self):
+        rows = scan("""result = []
+for item in items:
+    result.append(item)
+    result.sort()
+""")
+        self.assertEqual([line for line, _ in rows], [4])
+        self.assertTrue(rows[0][1].startswith("Python CPU:"))
+        self.assertIn("sort", rows[0][1])
+        for extra in ("    break", "    use(result)", "    result.pop()", "    result = []"):
+            self.assertEqual(scan(f"result = []\nfor x in xs:\n    result.append(x)\n    result.sort()\n{extra}"), [])
+
+    def test_no_list_claim_for_unknown_shadowed_or_changed_inputs(self):
+        for source in (
+            "for x in items: n = items.count(x)",
+            "items = [1]\nfor x in items: n = items.index(x)",
+            "def f(list):\n    items = list(data)\n    for x in items: n = items.index(x)",
+            "def f(items: list):\n    for x in items: n = items.index(x)\nlist = Custom",
+            "items = list(data)\nitems = other\nfor x in items: n = items.count(x)",
+            "items = list(data)\nfor x in keys: n = items.count(x)",
+            "items = list(data)\nfor x in items: n = items.index(x, 0, 3)",
+            "items = list(data)\nfor x in items: n = items.index(x); break",
+            "items = list(data)\nfor x in items: x = other; n = items.index(x)",
+            "items = list(data)\nfor x in items: items = items.index(x)",
+            "for x in data: result.append(x); result.sort()",
+            "result = []\nfor x in data: result.append(x); other.sort()",
+            "result = []\nfor x in data: result.append(x); result.sort(key=func)",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(scan(source), [])

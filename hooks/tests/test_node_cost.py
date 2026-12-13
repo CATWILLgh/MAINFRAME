@@ -1,4 +1,4 @@
-"""Direct Node concurrency signals through the managed Semgrep runner."""
+"""Node resource costs through the managed Semgrep runner."""
 import unittest
 
 from test_code_quality import QUALITY as q
@@ -18,12 +18,48 @@ def sites(source, extension=".ts"):
         raise AssertionError(labels)
     rows = q._semgrep_findings(source, extension, {"rules": rules}, labels, "cost", native=True)
     for row in rows:
-        if row.blocking or len(row.label) > 80 or not row.label.startswith("Node concurrency:"):
+        if row.blocking or len(row.label) > 80 or not row.label.startswith(("Node concurrency:", "Node CPU:")):
             raise AssertionError(row)
     return sorted(row.line for row in rows)
 
 
 class NodeCostTests(unittest.TestCase):
+    def test_self_search_requires_a_known_array_and_the_same_item(self):
+        source = """const rows = [...input];
+rows.filter((row, i) => rows.indexOf(row) === i);
+rows.map(row => rows.find(other => other.id === row.id));
+rows.filter(row => rows.includes(row));
+rows.filter((row, i) => rows.indexOf(row, i) === i);
+rows.filter(row => allowed.includes(row));
+rows.map(row => row.name.includes('x'));
+rows.map(row => rows.indexOf(first));
+rows.map(row => cond && rows.includes(row));
+unknown.map(row => unknown.indexOf(row));
+function local(rows) { return rows.map(row => rows.indexOf(row)); }
+const batch = [...input.slice(0, 4)];
+batch.map(row => batch.indexOf(row));
+const tiny = [a, b];
+tiny.map(row => tiny.indexOf(row));
+"""
+        self.assertEqual(sites(source, ".js"), [2, 3, 4])
+        self.assertEqual(sites("function positions(ids: number[]) { return ids.map(id => ids.indexOf(id)); }"), [1])
+        self.assertEqual(sites("const ids = Array.from(values); ids.map(id => ids.indexOf(id));"), [1])
+        self.assertFalse(cost.candidate("const out = []; items.filter(row => row.name.includes('x'));"))
+
+    def test_only_sorting_a_growing_array_without_intermediate_uses(self):
+        source = """const out = [];
+for (const item of items) {
+  out.push(item);
+  out.sort(compare);
+}
+for (const item of items) { out.push(item); out.sort(); break; }
+for (const item of items) { out.push(item); out.sort(); out.pop(); }
+for (const item of items) { out.push(item); other.sort(); }
+for (const item of items) { unknown.push(item); unknown.sort(); }
+for (const item of items) { if (item) { out.push(item); out.sort(); } }
+"""
+        self.assertEqual(sites(source), [4])
+
     def test_skip_unrelated_parallelism_and_ordinary_checkout(self):
         for source in (
             "Promise.all(items.map(item => render(item)))",

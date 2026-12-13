@@ -56,6 +56,12 @@ specifically authorized environment. Assert the budget or causal bound. For
 a regression fix, show it rejects the baseline defect. Timing logs alone
 cannot establish acceptance.
 
+## Trace CPU growth
+
+Compare operation counts and CPU time at increasing input sizes. Look for
+repeated scans, sorts and loop-invariant work. Preserve ordering, duplicates,
+equality and error timing. Check index memory and invalidation before caching.
+
 ## Bound work before dispatch
 
 Check peak queued and active work as input grows. Prefer one batched operation

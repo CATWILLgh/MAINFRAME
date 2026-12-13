@@ -1,4 +1,4 @@
-"""Go concurrency advice through the hook's pinned native Semgrep runner."""
+"""Go concurrency and CPU advice through the hook's pinned native Semgrep runner."""
 import unittest
 
 from test_go_database import IMPORTS, q
@@ -8,15 +8,15 @@ go_cost = q._quality_module("go_cost")
 HEADER = IMPORTS + 'import h "net/http"\n'
 
 
-def scan(body, header=HEADER):
+def scan(body, header=HEADER, prefix="Go concurrency:"):
     text = header + 'func work(db *s.DB, pool *p.Pool, client *h.Client) error {\n' + body + '\nreturn nil\n}'
     rules, labels = go_cost.rules_for(text, q._database_module("go"))
     if not rules:
         return []
     assert go_cost.candidate(text)
     rows = q._semgrep_findings(text, ".go", {"rules": rules}, labels, "cost", native=True)
-    assert all(not r.blocking and r.label.startswith("Go concurrency:") and len(r.label) <= 80 for r in rows)
-    return [r.line - 8 for r in rows]
+    assert all(not r.blocking and r.label.startswith(prefix) and len(r.label) <= 80 for r in rows)
+    return [r.line - header.count("\n") - 1 for r in rows]
 
 
 class GoCostTests(unittest.TestCase):
@@ -84,3 +84,34 @@ for _, id := range ids { client := &h.Client{Transport: &h.Transport{}}; return 
     def test_skip_irrelevant_sources(self):
         for body in ('go client.Do(req)', 'for _, req := range reqs { client.Do(req) }', 'db.Begin()'):
             self.assertFalse(go_cost.candidate(HEADER + body))
+
+    def test_literal_regexp_compilation_only(self):
+        header = 'package p\nimport re "regexp"\n'
+        self.assertEqual(scan("""for _, key := range keys { r := re.MustCompile(`^[a-z]+`); use(r,key) }
+for _, key := range keys { r, err := re.Compile("abc"); use(r,err,key) }
+for _, key := range keys { if re.MustCompile("abc").MatchString(key) { use(key) } }
+for _, key := range keys { r, err := re.Compile(key); use(r,err) }
+for _, key := range keys { r := re.MustCompile("x"+key+"y"); use(r,key) }
+for _, key := range keys { r := re.MustCompile("abc"); use(r,key); return nil }
+for _, key := range keys { if cold { r := re.MustCompile("abc"); use(r,key) } }
+for _, key := range keys { once.Do(func(){ r = re.MustCompile("abc") }) }
+for _, key := range keys { r := mock.MustCompile("abc"); use(r,key) }
+""", header, "Go CPU:"), [1, 2, 3])
+
+    def test_slice_search_and_repeated_sort(self):
+        header = 'package p\nimport "slices"\n'
+        self.assertEqual(scan("""for _, key := range keys { i := slices.Index(keys, key); use(i) }
+for _, key := range keys { out = append(out, key); slices.Sort(out) }
+for _, key := range keys { i := slices.Index(other, key); use(i) }
+for _, key := range keys { i := slices.Index(keys, other); use(i) }
+for _, key := range keys { i := slices.Index(keys, key); use(i); break }
+for _, key := range keys { out = append(out, key); slices.Sort(out); use(out[0]) }
+for _, key := range keys { out = append(out, key); slices.Sort(other) }
+for _, key := range keys { keys = append(keys, key); slices.Sort(keys) }
+""", header, "Go CPU:"), [1, 2])
+
+    def test_cpu_alias_or_package_collision(self):
+        header = 'package p\nimport "regexp"\n'
+        loop = 'for _, key := range keys { r := regexp.MustCompile("x"); use(r,key) }'
+        self.assertEqual(scan('regexp := mock{}\n' + loop, header, "Go CPU:"), [])
+        self.assertEqual(scan(loop, header.replace('"regexp"', '"example.org/regexp"'), "Go CPU:"), [])

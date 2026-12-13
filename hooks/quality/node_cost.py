@@ -1,10 +1,50 @@
-"""Conservative Node concurrency advisories sharing the database scan."""
+"""Conservative Node resource advisories sharing the database scan."""
 import re
 
 _PG_MAP = "Node concurrency: measure pool waits and compare batched queries"
 _HTTP = "Node concurrency: check request limits and bound concurrent fetches"
 _NESTED = "Node concurrency: check pool capacity before a second checkout"
 _LOOP = "Node concurrency: check if one pg pool can serve the loop"
+_SEARCH = "Node CPU: compare repeated array scans with an index preserving equality"
+_SORT = "Node CPU: compare sorting once after the loop if order permits"
+
+
+def _search(text):
+    return ("=>" in text and ("filter" in text or "map" in text)
+            and any(name in text for name in ("includes", "indexOf", "find"))
+            and ("[..." in text or "Array.from" in text or "function" in text and "[]" in text))
+
+
+def _sort(text):
+    return "push" in text and "sort" in text and "for" in text and "[]" in text
+
+
+def _cpu(text, db):
+    if _search(text):
+        yield "array-search", _SEARCH, [
+            {"pattern-either": [
+                {"pattern-inside": "function $F(..., $A: $T[], ...) { return ...; }"},
+                {"patterns": [
+                    {"pattern-either": [
+                        {"pattern-inside": "const $A = [...$SOURCE];\n..."},
+                        {"pattern-inside": "const $A = Array.from($SOURCE);\n..."},
+                    ]},
+                    db._matches("$SOURCE", db._NAME),
+                ]},
+            ]},
+            db._either("$A.filter(($X, $I) => $A.indexOf($X) === $I)",
+                       "$A.filter($X => $A.includes($X))",
+                       "$A.map($X => $A.indexOf($X))",
+                       "$A.map($X => $A.find($Y => $Y.$FIELD === $X.$FIELD))"),
+            db._matches("$X", db._NAME),
+        ]
+    if _sort(text):
+        yield "array-sort", _SORT, [
+            {"pattern-inside": "const $A = [];\n..."},
+            {"pattern": "for (const $X of $LIST) { $A.push($X); $A.$SORT(...); }"},
+            db._matches("$LIST", db._NAME), db._matches("$SORT", "^sort$"),
+            {"focus-metavariable": "$SORT"},
+        ]
 
 
 def _parallel(text):
@@ -22,6 +62,8 @@ def _construction(text):
 
 
 def candidate(text):
+    if _search(text) or _sort(text):
+        return True
     if "fetch" in text and _parallel(text):
         return True
     if not _pg(text):
@@ -42,6 +84,7 @@ def _map(db, call):
 
 
 def _checks(text, db):
+    yield from _cpu(text, db)
     if _parallel(text) and "fetch" in text:
         shadow = re.search(r"\b(?:function|const|let|var|import|as)\s+fetch\b|[(,{}]\s*fetch\s*[:,})=]|\bfetch\s*=>", text)
         yield "fetch", _HTTP, [

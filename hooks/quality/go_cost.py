@@ -1,4 +1,4 @@
-"""Conservative Go pool, transport and goroutine checks for the shared scan."""
+"""Conservative Go resource and CPU checks for the shared scan."""
 import re
 
 _SQL = "database/sql"
@@ -12,6 +12,11 @@ _NEW = re.compile(r"\.\s*(?:Open|New)\s*\(|\.\s*Transport\s*\{")
 
 
 def candidate(text):
+    if "range" in text and (
+        "regexp" in text and re.search(r'\.\s*(?:Must)?Compile\s*\(\s*["`]', text)
+        or "slices" in text and re.search(r"\.\s*(?:Index|Sort)\s*\(", text)
+    ):
+        return True
     if not any(path in text for path in (*_POOLS, _HTTP)):
         return False
     if "range" in text:
@@ -22,9 +27,9 @@ def candidate(text):
     return bool(first and _WORK.search(text, first.end()))
 
 
-def _rule(name, message, patterns):
+def _rule(name, message, patterns, category="concurrency"):
     return {
-        "id": "mainframe.cost.go-" + name, "message": "Go concurrency: " + message,
+        "id": "mainframe.cost.go-" + name, "message": f"Go {category}: {message}",
         "severity": "WARNING", "languages": ["go"], "patterns": patterns,
         "options": {"go_deeper_stmt": False, "go_deeper_expr": False},
     }
@@ -90,11 +95,45 @@ def _build(name, alias, db):
     ])
 
 
+def _cpu_rules(text, imports, db):
+    # Only the first statement of a range body. A guarded initialization,
+    # earlier mutation or deferred callback would need control-flow evidence.
+    def loop(name, alias, message, forms, *constraints):
+        return _rule(name, message, [
+            _either("for $I, $ITEM := range $LIST { " + form + " }" for form in forms),
+            db._matches("$LIST", db._SIMPLE), db._matches("$PKG", "^" + alias + "$"),
+            {"pattern-not-regex": r"\b(?:break|return|goto|panic)\b"},
+            *constraints, {"focus-metavariable": "$PKG"},
+        ], category="CPU")
+
+    regexp = imports.get("regexp")
+    if regexp and db._unshadowed(text, regexp) and re.search(rf"\b{regexp}\s*\.\s*(?:Must)?Compile\s*\(", text):
+        yield loop("regexp", regexp, "literal regexp in loop. Check safe reuse", [
+            "$R := $PKG.MustCompile($PATTERN); ...",
+            "$R, $ERR := $PKG.Compile($PATTERN); ...",
+            "if $PKG.MustCompile($PATTERN).MatchString($ITEM) { ... }",
+        ], db._matches("$PATTERN", r'^(?:"(?:[^"\\]|\\.)*"|`[^`]*`)$'))
+
+    slices = imports.get("slices")
+    if not slices or not db._unshadowed(text, slices):
+        return
+    if re.search(rf"\b{slices}\s*\.\s*Index\s*\(", text):
+        yield loop("index", slices, "slice rescanned per item. Preserve first-match semantics", [
+            "$POS := $PKG.Index($LIST, $ITEM); ...",
+        ])
+    if db._unshadowed(text, "append") and re.search(rf"\b{slices}\s*\.\s*Sort\s*\(", text) and "append" in text:
+        yield loop("sort", slices, "growing slice sorted per append. Check if one sort suffices", [
+            "$OUT = append($OUT, $ITEM); $PKG.Sort($OUT)",
+        ], db._matches("$OUT", db._SIMPLE), {"metavariable-comparison": {
+            "metavariable": "$OUT", "comparison": "str($OUT) != str($LIST)",
+        }})
+
+
 def rules_for(text, db):
     if not candidate(text):
         return [], {}
-    rules = []
     imports = dict(db._imports(text))
+    rules = list(_cpu_rules(text, imports, db)) if "range" in text else []
     fanout = "range" in text and _GO.search(text) and _WORK.search(text)
     for path in (*_POOLS, _HTTP):
         alias = imports.get(path)
