@@ -16,7 +16,8 @@ def scan(text):
         return []
     rows = list(COST.findings(ast.parse(text)))
     for _, label in rows:
-        if len(label) > 80 or not label.startswith(("Python concurrency:", "Python CPU:", "Python memory:", "Python resilience:")):
+        if len(label) > 80 or not label.startswith(("Python concurrency:", "Python CPU:", "Python memory:",
+                                                    "Python resilience:", "Python dispatch:")):
             raise AssertionError(label)
     return rows
 
@@ -290,3 +291,56 @@ def load():
             with self.subTest(new=new):
                 self.assertEqual(scan(source.replace(old, new)), [])
         self.assertEqual(scan(source + "        finally: sleep(delay)\n"), [])
+
+    def test_gate_constructed_for_each_http_send(self):
+        rows = scan("""from aiolimiter import AsyncLimiter as Limit
+import asyncio, httpx
+async def run(web: httpx.AsyncClient, url):
+    async with asyncio.Semaphore(3):
+        return await web.get(url)
+async def batch(web: httpx.AsyncClient, urls):
+    for url in urls:
+        async with Limit(3, 10):
+            await web.post(url)
+async def other(web: httpx.AsyncClient, url):
+    gate = asyncio.BoundedSemaphore(2)
+    async with gate:
+        return await web.get(url)
+""")
+        self.assertEqual([line for line, _ in rows], [4, 8, 12])
+        self.assertTrue(all(label.startswith("Python dispatch:") for _, label in rows))
+
+    def test_shared_or_unknown_gate_and_unrelated_work_are_quiet(self):
+        for gate in ("shared", "policy(url)", "asyncio.Semaphore(0)", "asyncio.Semaphore(limit)"):
+            self.assertEqual(scan(f"""import asyncio, httpx
+async def run(web: httpx.AsyncClient, urls):
+    shared = asyncio.Semaphore(2)
+    for url in urls:
+        async with {gate}: await web.get(url)
+"""), [])
+        self.assertEqual(scan("""import asyncio, httpx
+async def run(web: httpx.AsyncClient, cache, urls):
+    async with asyncio.Semaphore(2): await cache.get(url)
+    async with asyncio.Semaphore(2): await limited(web.get(url))
+    for web in urls:
+        async with asyncio.Semaphore(2): await web.get(url)
+"""), [])
+
+    def test_http_tasks_scheduled_before_limiter(self):
+        source = """import asyncio, httpx
+async def run(web: httpx.AsyncClient, urls, gate: asyncio.Semaphore):
+    tasks = [asyncio.create_task(web.get(url)) for url in urls]
+    async with gate:
+        return await asyncio.gather(*tasks)
+"""
+        rows = scan(source)
+        self.assertEqual([line for line, _ in rows], [3])
+        self.assertIn("before", rows[0][1])
+        local = source.replace(", gate: asyncio.Semaphore", "").replace(
+            "    tasks =", "    gate = asyncio.Semaphore(2)\n    tasks =")
+        self.assertEqual([line for line, _ in scan(local)], [4])
+        for old, new in (("asyncio.create_task(web.get(url))", "web.get(url)"),
+                         ("gate: asyncio.Semaphore", "gate"), ("*tasks", "*other"),
+                         ("for url", "for web"), ("web.get(url)", "work(url)")):
+            with self.subTest(new=new):
+                self.assertEqual(scan(source.replace(old, new)), [])

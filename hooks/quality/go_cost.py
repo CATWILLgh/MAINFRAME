@@ -29,7 +29,14 @@ def _retry_candidate(text):
             and re.search(r"!=\s*nil\s*\{\s*continue\b", text) and _WORK.search(text))
 
 
+def _dispatch_candidate(text):
+    return (_HTTP in text and "range" in text and _WORK.search(text)
+            and ("NewLimiter" in text or "NewWeighted" in text or "chan" in text and "<-" in text))
+
+
 def candidate(text):
+    if _dispatch_candidate(text):
+        return True
     if "context" in text and _CANCEL.search(text):
         return True
     if _copy_candidate(text) or _concat_candidate(text):
@@ -196,12 +203,66 @@ def _retry(name, methods, receiver, db):
     ], category="resilience")
 
 
+def _dispatch_rules(text, imports, db):
+    # A fresh positive burst or semaphore slot covers just one dispatch.
+    # Require the entire loop body: the limiter must not escape to a scheduler.
+    http = imports.get(_HTTP)
+    if not http or not _dispatch_candidate(text):
+        return
+    receivers = []
+    if db._unshadowed(text, http) and "Get" in text:
+        receivers.append(("get", "Get", db._matches("$SITE", "^" + http + "$")))
+    if "Client" in text:
+        receivers.append(("client", "$METHOD", {"metavariable-type": {
+            "metavariable": "$SITE", "type": "*" + http + ".Client",
+        }}))
+
+    def dispatch(kind, forms, constraints):
+        for name, method, site in receivers:
+            yield _rule("dispatch-" + kind + "-" + name, "fresh limit per send. Check sharing across requests", [
+                _either("for $I, $ITEM := range $LIST {\n" + form.replace("SEND", "$SITE." + method + "($ITEM)") +
+                        "\n}" for form in forms),
+                db._matches("$SIZE", "^[1-9][0-9]*$"), site, *constraints,
+                *([db._matches("$METHOD", "^(Get|Do)$")] if name == "client" else []),
+                {"focus-metavariable": "$SITE"},
+            ], category="dispatch")
+
+    rate = imports.get("golang.org/x/time/rate")
+    if rate and "NewLimiter" in text and db._unshadowed(text, rate):
+        start = "$L := $PKG.NewLimiter($RATE, $SIZE)\n"
+        clock = imports.get("time")
+        rates = "[1-9][0-9]*"
+        # The rate import itself contains "time/", which looks like shadowing.
+        if clock and db._unshadowed(text.replace("golang.org/x/time/rate", ""), clock):
+            rates += rf"|{rate}\.Every\({clock}\.(?:Second|Minute|Hour)\)"
+        yield from dispatch("rate", [
+            start + "if $ERR := $L.Wait($CTX); $ERR != nil { return $ERR }\nSEND",
+            start + "if $L.Allow() { SEND }",
+            start + "if !$L.Allow() { continue }\nSEND",
+        ], [db._matches("$PKG", "^" + rate + "$"),
+            db._matches("$RATE", "^(" + rates + ")$")])
+
+    sem = imports.get("golang.org/x/sync/semaphore")
+    if sem and "NewWeighted" in text and db._unshadowed(text, sem):
+        yield from dispatch("semaphore", [
+            "$L := $PKG.NewWeighted($SIZE)\nif $ERR := $L.Acquire($CTX, 1); $ERR != nil { return $ERR }\n"
+            "go func() { defer $L.Release(1); SEND }()",
+        ], [db._matches("$PKG", "^" + sem + "$")])
+    if "chan" in text and db._unshadowed(text, "make"):
+        yield from dispatch("channel", [
+            "$L := make($CHAN, $SIZE)\n$L <- $TOKEN\n"
+            "go func() { defer func() { <-$L }(); SEND }()",
+        ], [db._matches("$CHAN", r"^chan\s+struct\s*\{\s*\}$"),
+            db._matches("$TOKEN", r"^struct\s*\{\s*\}\s*\{\s*\}$")])
+
+
 def rules_for(text, db):
     if not candidate(text):
         return [], {}
     imports = dict(db._imports(text))
     rules = list(_cpu_rules(text, imports, db)) if "range" in text else []
     rules.extend(_memory_rules(text, imports, db))
+    rules.extend(_dispatch_rules(text, imports, db))
     context = imports.get("context")
     if context and _CANCEL.search(text) and db._unshadowed(text, context):
         rules.append(_rule("cancel", "cancel discarded. Call it when the operation finishes", [

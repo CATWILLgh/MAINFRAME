@@ -12,6 +12,57 @@ _COPY = "Node memory: compare whole-file buffering with a direct file copy"
 _RACE = "Node resilience: a timer winning Promise.race does not abort fetch"
 _RETRY = "Node resilience: bound retries and back off after fetch failures"
 _SIGNAL = "Node resilience: pass the discarded timeout signal to fetch"
+_EAGER = "Node dispatch: pass a callback so fetch starts only when admitted"
+_LOCAL = "Node dispatch: a limiter per item cannot limit concurrent requests across items"
+_SPLIT = "Node dispatch: check shared quotas and intent for repeated requests"
+
+
+def _dispatch(text):
+    return "import" in text and ("p-limit" in text or "p-queue" in text)
+
+
+def _dispatch_rules(text, db, site):
+    for package, constructor, method in (
+        ("p-limit", "$MAKE($N)", ""),
+        ("p-queue", "new $MAKE($N)", ".add"),
+    ):
+        if package not in text:
+            continue
+        binding = f"import $MAKE from '{package}';\n..."
+        # Object patterns also match additional gates such as autoStart: false.
+        fixed = db._matches("$N", r"^\{\s*concurrency\s*:\s*[1-9][0-9]*\s*,?\s*\}$"
+                            if method else "^[1-9][0-9]*$")
+        # Semgrep may unify a shadowing name with an imported default.
+        exclusions = [{"pattern-not-inside": p} for p in (
+            "function $F(..., $MAKE, ...) { ... }", "(..., $MAKE, ...) => ...",
+            "const $MAKE = $X;\n...",
+        )]
+        created = "new $MAKE(...)" if method else "$MAKE(...)"
+        yield package + "-eager", _EAGER, [
+            {"pattern-inside": f"{binding}\nconst $LIMIT = {created};\n..."},
+            {"pattern": f"$LIMIT{method}($SITE($URL, ...))"},
+            *exclusions, site, {"focus-metavariable": "$SITE"},
+        ]
+        if text.count("fetch") >= 2 and re.search(r"\bPromise\.all\s*\(\s*\[", text):
+            pair = f"const $A = {constructor};\nconst $B = {constructor};"
+            send = f"{method}(() => $SITE($URL))"
+            yield package + "-split", _SPLIT, [
+                {"pattern-inside": f"{binding}\n{pair}\n..."}, *exclusions,
+                {"pattern": f"Promise.all([$A{send}, $B{send}])"},
+                fixed, site,
+                db._matches("$URL", r"""^(?:[A-Za-z_]\w*|'[^']*'|"[^"]*")$"""),
+            ]
+        if _parallel(text):
+            task = f"{method}(() => $SITE($ITEM, ...))"
+            body = f"{{ const $LIMIT = {constructor}; return $LIMIT{task}; }}"
+            yield package + "-local", _LOCAL, [
+                {"pattern-inside": binding}, *exclusions,
+                db._either(*(f"Promise.$JOIN($LIST.map($ITEM => {expr}))"
+                             for expr in (constructor + task, body))),
+                db._matches("$JOIN", "^(all|allSettled)$"),
+                db._matches("$LIST", db._NAME), db._matches("$ITEM", db._NAME),
+                fixed, site, {"focus-metavariable": "$SITE"},
+            ]
 
 
 def _race(text):
@@ -154,7 +205,7 @@ def _construction(text):
 def candidate(text):
     if _search(text) or _sort(text) or _copies(text) or _grows(text):
         return True
-    if "fetch" in text and (_parallel(text) or _race(text) or _retry(text) or _signal(text)):
+    if "fetch" in text and (_parallel(text) or _race(text) or _retry(text) or _signal(text) or _dispatch(text)):
         return True
     if not _pg(text):
         return False
@@ -179,6 +230,8 @@ def _checks(text, db):
     if "fetch" in text:
         shadow = _shadowed(text, "fetch")
         site = db._matches("$SITE", r"^globalThis\.fetch$" if shadow else r"^(?:globalThis\.)?fetch$")
+        if _dispatch(text):
+            yield from _dispatch_rules(text, db, site)
         yield from _resilience(text, db, site)
         if _parallel(text):
             yield "fetch", _HTTP, [

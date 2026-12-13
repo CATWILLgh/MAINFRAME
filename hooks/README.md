@@ -671,6 +671,12 @@ ignored Java interrupts, detached Tokio tasks and disabled cURL transfer limits.
 Go, Node and Python also check immediate retry loops. A missing local timeout
 alone does not establish an unbounded operation. Verify outer deadlines.
 
+Check [shared dispatch](../skills/mainframe-testing/references/provider-queues.md)
+when a fresh gate covers an individual send, work starts before admission,
+or separate Node queues launch the same request. Check cURL multi completion
+before consuming results. These local patterns cannot prove quota identity,
+cross-replica coordination or a dependency between arbitrary requests.
+
 ### File-specific checks
 
 Run the file-specific analyzers against the exact before and after source text

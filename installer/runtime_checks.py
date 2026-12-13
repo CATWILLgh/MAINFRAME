@@ -84,13 +84,19 @@ def _analyzer(root: Path, workspace: Path, tool: str) -> bool:
         # A newer analyzer must support the shipped parsers, including the
         # combined Node security and DB pass. Never execute these samples.
         db = quality._database_findings
+        # Exercise advisory-only pattern interpolation in the same process.
+        methods = "".join(f"run{i}() {{\nthis.{key}++;\nthis.{key} += 2;\n}}\n"
+                          for i, key in enumerate(["first"] * 4 + ["second"] * 4))
         node = db(tls + "import { Pool } from 'pg';\nconst pool = new Pool();\n"
-                  "async function run() { await pool.connect(); }\n", ".ts")
+                  "async function run() { await pool.connect(); }\n"
+                  "import Queue from 'p-queue'; const q = new Queue({concurrency: 2}); q.add(fetch(url));\n"
+                  "class Handler {\n" + methods + "}\n", ".ts")
         rust = db("async fn work(pool: &sqlx::PgPool) { let _ = pool.begin().await; }", ".rs")
         php = db("<?php function run(PDO $db) { $db->beginTransaction(); sleep(2); }", ".php")
         java = db("import java.sql.DriverManager;\nclass C { void f() { DriverManager.getConnection(url); } }", ".java")
         kotlin = db("import java.sql.DriverManager\nfun f() { DriverManager.getConnection(url) }", ".kt")
         checks = (
+            (node, "Node dispatch:", 5), (node, "Object structure:", 7),
             (node, "JavaScript security review:", 1), (node, "Node DB resource:", 4),
             (rust, "Rust DB resource:", 1), (php, "PDO DB wait:", 1),
             (java, "JDBC DB resource:", 2), (kotlin, "JDBC DB resource:", 2),

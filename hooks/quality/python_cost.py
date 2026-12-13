@@ -11,6 +11,7 @@ _CONNECTION = "asyncpg.Connection"
 _QUERIES = {"fetch", "fetchrow", "fetchval", "execute", "executemany"}
 _REQUESTS = {"get", "post", "put", "patch", "delete", "head", "request"}
 _CLIENTS = {"httpx.Client", _CLIENT}
+_GATES = {"asyncio.Semaphore", "asyncio.BoundedSemaphore", "aiolimiter.AsyncLimiter"}
 _HTTP = {f"{lib}.{method}": lib for lib in ("requests", "httpx") for method in _REQUESTS}
 _NETWORK = {
     "requests": {"requests.ConnectionError", "requests.Timeout", "requests.ConnectTimeout", "requests.ReadTimeout"},
@@ -31,6 +32,8 @@ def candidate(text):
         return True
     if ("requests" in text or "httpx" in text) and (
             "timeout" in text and "None" in text or "while" in text and "except" in text):
+        return True
+    if "httpx" in text and "with" in text and ("Semaphore" in text or "AsyncLimiter" in text):
         return True
     if "for" not in text:
         return False
@@ -190,6 +193,62 @@ def _list_loop(stmt, objects, bound):
             yield last.lineno, "Python CPU: consider sorting once after all appends"
 
 
+def _fresh_gate(call, imports):
+    if not isinstance(call, ast.Call) or call.keywords:
+        return False
+    kind = _path(call.func, imports)
+    if kind not in _GATES:
+        return False
+    if kind == "aiolimiter.AsyncLimiter":
+        if len(call.args) not in (1, 2):
+            return False
+    elif len(call.args) > 1:
+        return False
+    return all(isinstance(arg, ast.Constant) and type(arg.value) is int and arg.value > 0
+               for arg in call.args)
+
+
+def _scheduled(tasks, gather, imports, objects):
+    """Only eagerly built task lists. A list of coroutine objects can still wait."""
+    if _path(gather.func, imports) != "asyncio.gather" or len(gather.args) != 1:
+        return False
+    arg = gather.args[0]
+    if not isinstance(arg, ast.Starred) or not isinstance(arg.value, ast.Name) or arg.value.id != tasks.targets[0].id:
+        return False
+    comp = tasks.value
+    if not isinstance(comp, ast.ListComp) or len(comp.generators) != 1 or not isinstance(comp.elt, ast.Call):
+        return False
+    loop, task = comp.generators[0], comp.elt
+    if (loop.ifs or loop.is_async or not isinstance(loop.iter, ast.Name) or not isinstance(loop.target, ast.Name)
+            or _path(task.func, imports) != "asyncio.create_task" or len(task.args) != 1 or task.keywords):
+        return False
+    send, key = task.args[0], loop.target.id
+    return (isinstance(send, ast.Call) and _receiver(send) != key and _http(send, True, imports, objects)
+            and any(_item(arg, key) for arg in send.args) and _direct(send))
+
+
+def _dispatch(body, imports, objects):
+    stmt = body[-1]
+    if not isinstance(stmt, ast.AsyncWith) or len(stmt.items) != 1 or len(stmt.body) != 1:
+        return
+    step, item = stmt.body[0], stmt.items[0]
+    if item.optional_vars or not isinstance(step, (ast.Expr, ast.Return, ast.Assign)):
+        return
+    if not isinstance(step.value, ast.Await) or not isinstance(step.value.value, ast.Call):
+        return
+    work, gate = step.value.value, item.context_expr
+    if isinstance(gate, ast.Name) and len(body) > 1:
+        prior = body[-2]
+        if not isinstance(prior, ast.Assign) or len(prior.targets) != 1 or not isinstance(prior.targets[0], ast.Name):
+            return
+        if prior.targets[0].id == gate.id:
+            gate = prior.value
+        elif objects.get(gate.id) in _GATES and _scheduled(prior, work, imports, objects):
+            yield prior.lineno, "Python dispatch: acquire the limiter before scheduling HTTP tasks"
+    if _fresh_gate(gate, imports) and _http(work, True, imports, objects):
+        yield stmt.lineno, "Python dispatch: a fresh limiter cannot coordinate shared HTTP sends"
+
+
 def _loop(stmt, imports, objects, bound):
     if not isinstance(stmt.iter, ast.Name) or not isinstance(stmt.target, ast.Name):
         return
@@ -198,6 +257,8 @@ def _loop(stmt, imports, objects, bound):
         return
     if isinstance(stmt, ast.For):
         yield from _list_loop(stmt, objects, bound)
+    if isinstance(stmt.body[-1], ast.AsyncWith):
+        yield from _dispatch(stmt.body, imports, {k: v for k, v in objects.items() if k not in bound})
     for step in stmt.body:
         if isinstance(step, (ast.Assign, ast.AnnAssign)):
             value = step.value
@@ -291,6 +352,8 @@ def _expression(stmt, imports, objects, held, changed):
             kind = _EMPTY
         elif isinstance(call, ast.ListComp):
             kind = _LIST
+        elif _fresh_gate(call, imports):
+            kind = _path(call.func, imports)
         elif isinstance(call, ast.Call) and _path(call.func, imports) == _LIST and not call.keywords:
             kind = _LIST if call.args else _EMPTY
         if kind:
@@ -328,7 +391,7 @@ def _block(body, imports, objects, held=None, unstable=()):
                 if name in unstable:
                     continue
                 module = alias.name if isinstance(stmt, ast.Import) else stmt.module
-                if module not in {"asyncio", "asyncpg", "httpx", "sqlite3", "requests"}:
+                if module not in {"asyncio", "asyncpg", "httpx", "sqlite3", "requests", "aiolimiter"}:
                     continue
                 if isinstance(stmt, ast.Import):
                     imports[name] = alias.name
@@ -369,6 +432,8 @@ def _block(body, imports, objects, held=None, unstable=()):
             if isinstance(stmt, ast.With):
                 yield from _file_loop(stmt, imports)
             else:
+                if index == len(body) - 1:
+                    yield from _dispatch(body, imports, objects)
                 yield from _context(stmt, imports.copy(), objects.copy(), held)
         elif isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.Return)):
             yield from _expression(stmt, imports, objects, held, changed)

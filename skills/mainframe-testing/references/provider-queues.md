@@ -19,7 +19,9 @@ Enforce each quota across replicas through one owner, coordinated admission
 or safe allocations. Count every attempt at dispatch and reconcile actual
 cost. For hard weighted limits, reserve a safe upper bound first. Until limits
 are known, cap aggregate rate, burst and in-flight work conservatively.
-Measure actual sends.
+Queue a deferred operation. Creating the request task before admission can
+bypass the limit. A new limiter per job replenishes its budget independently.
+A concurrency cap alone cannot enforce a time-based quota. Measure sends.
 Honor provider throttle signals and retry times across the affected scope.
 Give retries one owner, a deadline, backoff and jitter.
 Bound backlog, expire obsolete work safely and prevent starvation
@@ -28,9 +30,9 @@ one key waits for a prerequisite or cooldown.
 
 ## Depend on a result
 
-If B publishes the price from refresh A, construct B from A's validated
-result for that account, item and operation version. FIFO cannot prove A
-succeeded. Check per-item outcomes. A `202`, timeout or partial response
+When B depends on A, build B from A's validated result for the same
+account, item and operation version. FIFO cannot prove A succeeded.
+Check per-item outcomes. A `202`, timeout or partial response
 alone cannot establish completion. Resolve missing results before advancing.
 Recheck authorization and version before dispatch. Define when newer work
 supersedes older work and prevent late responses from overwriting newer state.
@@ -55,7 +57,10 @@ overlap operator, scheduler and retry paths across replicas. Use controlled
 time and capture actual transport attempts with synthetic inputs. Assert
 aggregate cost and concurrency, cooldown, payload version, ordering and
 [useful progress](performance.md#choose-the-workload-and-what-passes).
-Exercise late sends and responses, rejection, crash after send or commit, and replay.
+Hold A unresolved and check that B cannot send while unrelated work
+progresses. Release A with partial success and verify the actual payloads
+and eligible keys. Exercise late sends and responses, rejection, crashes
+after send or commit, and replay.
 Check durable outcomes and duplicate effects through the normal worker path.
 Verify real store coordination within the [test boundary](local.md).
 

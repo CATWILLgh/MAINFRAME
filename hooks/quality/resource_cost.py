@@ -10,6 +10,10 @@ _LOOP_MARKERS = {
 
 
 def candidate(text, suffix):
+    if suffix == '.php' and 'curl_multi_getcontent' in text and 'curl_multi_exec' in text:
+        return True
+    if 'Semaphore' in text and ('acquire' in text or 'withPermit' in text):
+        return True
     if (suffix == '.rs' and 'tokio' in text and 'timeout' in text and 'spawn' in text
             or suffix == '.java' and 'InterruptedException' in text and 'continue' in text
             or suffix == '.kt' and 'CancellationException' in text and 'catch' in text
@@ -169,12 +173,43 @@ def _resilience(text, suffix):
         ]
 
 
+def _dispatch(text, suffix):
+    if suffix == '.php':
+        if 'curl_multi_getcontent' in text and not re.search(r'\bnamespace\b|\bfunction\s+curl_', text):
+            yield 'completion', 'PHP dispatch: confirm transfer completion and outcome before consuming', [
+                {'pattern': 'curl_multi_add_handle($M, $H); curl_multi_exec($M, $N); '
+                            'return curl_multi_getcontent($H);'},
+                _match('$M', r'^\$\w+$'), _match('$H', r'^\$\w+$'),
+            ]
+        return
+    if 'Semaphore' not in text or re.search(r'\b(?:class|object|fun|typealias|as)\s+Semaphore\b', text):
+        return
+    checks = [_match('$N', r'^[1-9]\d*$'), {'focus-metavariable': '$N'}]
+    if suffix == '.rs' and not re.search(r'\b(?:mod|as)\s+(?:tokio|reqwest)\b|::\s*(?:tokio|reqwest)\s*;', text):
+        start = 'let $S = tokio::sync::Semaphore::new($N); let $P = $S.acquire().await?; '
+        pattern = {'pattern-either': [{'pattern': start + call + 'reqwest::get($URL).await?;'}
+                                      for call in ('let $R = ', '')]}
+        label = 'Rust'
+    elif suffix == '.java' and re.search(r'(?m)^\s*import\s+java\.util\.concurrent\.Semaphore\s*;', text):
+        pattern = {'pattern': '$T $S = new Semaphore($N); $S.acquire(); $C.send($REQ, $H);'}
+        checks.append({'metavariable-type': {'metavariable': '$C', 'type': 'java.net.http.HttpClient'}})
+        label = 'Java'
+    elif suffix == '.kt' and all(re.search(rf'(?m)^\s*import\s+kotlinx\.coroutines\.sync\.{name}\s*$', text)
+                                 for name in ('Semaphore', 'withPermit')):
+        pattern = {'pattern': 'return Semaphore($N).withPermit { $CLIENT.send($REQ) }'}
+        label = 'Kotlin'
+    else:
+        return
+    yield 'permit', f'{label} dispatch: fresh permit per send. Check the shared limit', [pattern, *checks]
+
+
 def rules_for(text, suffix, db):
     language = {'.rs': 'rust', '.java': 'java', '.kt': 'kotlin', '.php': 'php'}[suffix]
     checks = (_rust(text, db) if suffix == '.rs' else _php(text) if suffix == '.php'
               else _jvm(text, suffix == '.java'))
     rules, labels = [], {}
-    for key, label, patterns in chain(checks, _cpu(text, suffix), _memory(text, suffix), _resilience(text, suffix)):
+    for key, label, patterns in chain(checks, _cpu(text, suffix), _memory(text, suffix), _resilience(text, suffix),
+                                      _dispatch(text, suffix)):
         rule_id = f'mainframe.cost.{language}-{key}'
         labels[rule_id] = label
         rules.append({'id': rule_id, 'languages': [language], 'message': label, 'severity': 'WARNING',

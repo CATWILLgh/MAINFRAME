@@ -149,6 +149,10 @@ class NativeDispatchTests(unittest.TestCase):
             "group.ts": ("class Handler {\n" + "".join(
                 f"run{i}() {{\nthis.{field}++;\nthis.{field} += 2;\n}}\n"
                 for i, field in enumerate(["first"] * 4 + ["second"] * 4)) + "}\n", "Object structure:"),
+            "wait.go": ('package service\nimport "context"\nfunc run(ctx context.Context) {\n'
+                        'child, _ := context.WithCancel(ctx); work(child)\n}\n', "Go resilience:"),
+            "gate.ts": ("import Queue from 'p-queue';\nconst queue = new Queue({concurrency: 2});\n"
+                        "queue.add(fetch(url));\n", "Node dispatch:"),
             "cpu.ts": ("const ids = [...input]; ids.map(id => ids.indexOf(id));\n", "Node CPU:"),
             "read.rs": ("fn read(path: &str) { for line in std::fs::read_to_string(path)?.lines() "
                         "{ consume(line); } }\n", "Rust memory:"),

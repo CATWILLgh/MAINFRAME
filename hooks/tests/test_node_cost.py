@@ -18,13 +18,77 @@ def sites(source, extension=".ts"):
         raise AssertionError(labels)
     rows = q._semgrep_findings(source, extension, {"rules": rules}, labels, "cost", native=True)
     for row in rows:
-        prefixes = ("Node concurrency:", "Node CPU:", "Node memory:", "Node resilience:")
+        prefixes = ("Node concurrency:", "Node CPU:", "Node memory:", "Node resilience:", "Node dispatch:")
         if row.blocking or len(row.label) > 80 or not row.label.startswith(prefixes):
             raise AssertionError(row)
     return sorted(row.line for row in rows)
 
 
 class NodeCostTests(unittest.TestCase):
+    def test_split_dispatch_needs_two_fresh_owners_and_identical_calls(self):
+        source = """import Queue from 'p-queue';
+import createLimit from 'p-limit';
+const a = new Queue({concurrency: 1});
+const b = new Queue({concurrency: 1});
+Promise.all([a.add(() => fetch(url)), b.add(() => fetch(url))]);
+Promise.all([a.add(() => fetch(url)), a.add(() => fetch(url))]);
+Promise.all([a.add(() => fetch(url)), b.add(() => fetch(other))]);
+Promise.all([a.add(() => fetch(url)), b.add(() => fetch(url, opts))]);
+Promise.all([a.add(() => fetch(next())), b.add(() => fetch(next()))]);
+const x = createLimit(1);
+const y = createLimit(1);
+Promise.all([x(() => fetch(url)), y(() => fetch(url))]);
+"""
+        self.assertEqual(sites(source), [5, 12])
+        self.assertEqual(sites(source.replace("concurrency: 1", "concurrency: 1, autoStart: false")), [12])
+
+    def test_queue_must_receive_a_function_instead_of_an_active_request(self):
+        source = """import Queue from 'p-queue';
+import createLimit from 'p-limit';
+const queue = new Queue({concurrency: 2});
+const limit = createLimit(1);
+queue.add(fetch(url));
+limit(globalThis.fetch(url, {method: 'POST'}));
+queue.add(() => fetch(url));
+limit(async () => fetch(url));
+other.add(fetch(url));
+queue.add(client.fetch(url));
+function local(queue, limit) { queue.add(fetch(url)); limit(fetch(url)); }
+"""
+        self.assertEqual(sites(source, ".js"), [5, 6])
+        self.assertEqual(sites("import p from 'p-limit'; const limit = p(1); limit(fetch, url);"), [])
+        self.assertEqual(sites(source.replace("'p-", "'mock-") + "// p-limit p-queue"), [])
+        self.assertEqual(sites(source.replace("const queue", "const fetch = local; const queue")), [6])
+
+    def test_per_item_limit_requires_one_request_per_new_limiter(self):
+        source = """import Queue from 'p-queue';
+import createLimit from 'p-limit';
+const shared = createLimit(4);
+Promise.all(urls.map(url => createLimit(2)(() => fetch(url))));
+Promise.all(urls.map(url => new Queue({concurrency: 1}).add(() => fetch(url))));
+Promise.all(urls.map(url => {
+  const limit = createLimit(2);
+  return limit(() => fetch(url));
+}));
+Promise.all(urls.map(url => {
+  const queue = new Queue({concurrency: 1});
+  return queue.add(() => fetch(url));
+}));
+Promise.all(urls.map(url => shared(() => fetch(url))));
+Promise.all(urls.map(url => getLimiter(url)(() => fetch(url))));
+Promise.all(urls.map(url => createLimit(url.limit)(() => fetch(url))));
+Promise.all(urls.map(url => createLimit(2)(() => fetch(other))));
+Promise.all(urls.map(url => createLimit(2)(() => client.fetch(url))));
+function local(createLimit) { return Promise.all(urls.map(url => createLimit(2)(() => fetch(url)))); }
+const wrap = Queue => Promise.all(urls.map(url => new Queue({concurrency: 2}).add(() => fetch(url))));
+function fake() {
+  const createLimit = custom;
+  return Promise.all(urls.map(url => createLimit(2)(() => fetch(url))));
+}
+"""
+        self.assertEqual(sites(source), [4, 5, 8, 12])
+        self.assertEqual(sites(source.replace("'p-", "'mock-") + "// p-limit p-queue"), [])
+
     def test_only_a_rejecting_timer_raced_against_direct_fetch(self):
         source = """async function load(url) {
   return Promise.race([

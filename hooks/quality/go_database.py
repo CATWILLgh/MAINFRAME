@@ -55,7 +55,10 @@ def _imports(text):
         else:
             previous = token
     for path, (alias, _) in imports.items():
-        if path not in _GO_DB_APIS and path not in {"sync", "time", "net/http", "regexp", "slices", "io", "bytes", "context"}:
+        if path not in _GO_DB_APIS and path not in {
+            "sync", "time", "net/http", "regexp", "slices", "io", "bytes", "context",
+            "golang.org/x/time/rate", "golang.org/x/sync/semaphore",
+        }:
             continue
         if alias == "_" or not re.fullmatch(r"[a-zA-Z_]\w*", alias):
             continue

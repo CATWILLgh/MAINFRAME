@@ -188,3 +188,31 @@ for ctx.Err() == nil { resp, err := client.Do(req); if err != nil { continue }; 
 for n := 0; n < 3; n++ { resp, err := client.Do(req); if err != nil { continue }; break }
 for { _, err := db.ExecContext(ctx, next()); if err != nil { continue }; break }
 """, HEADER, "Go resilience:"), [1, 2, 3, 4])
+
+    def test_per_send_limiter_is_never_shared(self):
+        header = HEADER + 'import (r "golang.org/x/time/rate"; "time")\n'
+        body = """for _, req := range reqs { l := r.NewLimiter(2, 1); if err := l.Wait(ctx); err != nil {return err}; client.Do(req) }
+for _, url := range urls { l := r.NewLimiter(r.Every(time.Second), 2); if l.Allow() { h.Get(url) } }
+for _, req := range reqs { l := r.NewLimiter(1, 1); if !l.Allow() {continue}; client.Do(req) }
+l := r.NewLimiter(2, 1)
+for _, req := range reqs { if l.Allow() { client.Do(req) } }
+for _, req := range reqs { l := r.NewLimiter(1, 0); if l.Allow() { client.Do(req) } }
+for _, req := range reqs { l := r.NewLimiter(req.limit, 1); if l.Allow() { client.Do(req) } }
+for _, req := range reqs { l := r.NewLimiter(2, 1); if l.Allow() { fake.Do(req) } }
+for _, req := range reqs { l := r.NewLimiter(2, 1); if other.Allow() { client.Do(req) } }
+for _, req := range reqs { l := r.NewLimiter(2, 1); if l.Allow() { client.Do(other) } }
+for _, req := range reqs { l := r.NewLimiter(2, 1); if l.Allow() { client.Do(req) }; save(req, l) }
+"""
+        self.assertEqual(scan(body, header, "Go dispatch:"), [1, 2, 3])
+        self.assertEqual(scan(body, header.replace('"golang.org/x/time/rate"', '"other/rate"'), "Go dispatch:"), [])
+        self.assertEqual(scan('r := fake{}\n' + body, header, "Go dispatch:"), [])
+
+    def test_per_launch_semaphore(self):
+        header = HEADER + 'import sem "golang.org/x/sync/semaphore"\n'
+        self.assertEqual(scan("""for _, req := range reqs { s := sem.NewWeighted(2); if err := s.Acquire(ctx, 1); err != nil {return err}; go func(){ defer s.Release(1); client.Do(req) }() }
+for _, req := range reqs { s := make(chan struct{}, 4); s <- struct{}{}; go func(){ defer func(){ <-s }(); client.Do(req) }() }
+s := sem.NewWeighted(2)
+for _, req := range reqs { if err := s.Acquire(ctx, 1); err != nil {return err}; go func(){ defer s.Release(1); client.Do(req) }() }
+for _, req := range reqs { s := sem.NewWeighted(2); if err := s.Acquire(ctx, 1); err != nil {return err}; go func(){ defer s.Release(1); client.Do(req) }(); save(s) }
+for _, req := range reqs { s := make(chan struct{}, 4); s <- struct{}{}; go func(){ defer func(){ <-other }(); client.Do(req) }() }
+""", header, "Go dispatch:"), [1, 2])
