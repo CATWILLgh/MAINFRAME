@@ -243,6 +243,8 @@ def _block(body, names, unused, key="", hold="", *, enclosing=None, access=()):
             active = hold
             for item in stmt.items:
                 expr = item.context_expr
+                # Context expressions run before the next manager or body and may rebind a client.
+                key, active = _invalidate(expr, local, key, active)
                 asynchronous = isinstance(stmt, ast.AsyncWith)
                 _, method, _ = _call(expr, local)
                 kind = _kind(method, asynchronous)
@@ -258,10 +260,11 @@ def _block(body, names, unused, key="", hold="", *, enclosing=None, access=()):
             yield from _block(stmt.body, local, unused, key, active, access=access)
         elif isinstance(stmt, (ast.For, ast.AsyncFor)):
             local = names.copy()
+            _, active = _invalidate(stmt.iter, local, key, hold)
             _invalidate(stmt.target, local, key, hold)
             simple = isinstance(stmt.target, ast.Name) and isinstance(stmt.iter, ast.Name)
             item_key = stmt.target.id if simple else ""
-            yield from _block(stmt.body, local, unused, item_key, hold, access=access)
+            yield from _block(stmt.body, local, unused, item_key, active, access=access)
         elif isinstance(stmt, (ast.If, ast.Try, ast.While)):
             if isinstance(stmt, (ast.If, ast.While)):
                 key, hold = _invalidate(stmt.test, names, key, hold)

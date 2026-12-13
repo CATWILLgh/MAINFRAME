@@ -90,6 +90,24 @@ class FrontCollectionTests(unittest.TestCase):
                 with self.subTest(source=other):
                     self.assertFalse(q._database_findings(other, suffix))
 
+    def test_jvm_requeue_is_not_a_drain_but_a_different_consumer_is(self):
+        for suffix, source in ((".java", JAVA), (".kt", KT)):
+            lines = source.splitlines()
+            removal = lines[3].split(" = ")[1].rstrip(";")
+            end = ";" if suffix == ".java" else ""
+            for consumer, hits in (("queue.add", 0), ("output.add", 1)):
+                assigned = source.replace("consume(item)", f"{consumer}(item)")
+                inline = "\n".join([*lines[:3], f"        {consumer}({removal}){end}", *lines[5:]])
+                for code in (assigned, inline):
+                    with self.subTest(code=code):
+                        self.assertEqual(len(q._database_findings(code, suffix)), hits)
+
+    def test_php_import_alias_can_replace_array_shift(self):
+        for binding in (r"use Vendor\{function replace as array_shift};",
+                        r"USE FUNCTION Vendor\replace AS array_shift;"):
+            with self.subTest(binding=binding):
+                self.assertEqual(q._database_findings(PHP.replace("<?php", "<?php\n" + binding), ".php"), [])
+
     def test_non_front_operations_do_not_start_semgrep(self):
         with patch.object(q, "_run_scanner", side_effect=AssertionError("unexpected scanner")):
             for suffix, source, _ in CASES:

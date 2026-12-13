@@ -66,7 +66,9 @@ def _waits(start, transaction):
 def _access(text, plans):
     if not plans or "fetch_" not in text or "query" not in text or "Pool" not in text:
         return
-    if re.search(r"\b(?:struct|enum|trait|type)\s+sqlx\b|[{,]\s*sqlx\s*[,}]", text):
+    # A grouped self import also binds the module, e.g. drivers::sqlx::{self, Pool}.
+    if re.search(r"\b(?:struct|enum|trait|type)\s+sqlx\b|[{,]\s*sqlx\s*[,}]"
+                 r"|(?:\w\s*::|[{,])\s*sqlx\s*::\s*\{[^{};]*\bself\s*[,}]", text):
         return
     # Semgrep strips qualifiers from owned parameter types. Accept a basename
     # only if every use of that name in this file spells the SQLx path.

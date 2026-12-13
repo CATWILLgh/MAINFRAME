@@ -101,7 +101,7 @@ def _front(text, suffix):
         if re.search(r'\b(?:struct|type|enum|as|trait)\s+Vec\b|::\s*(?:Vec\b|\*)|[{,]\s*Vec\s*[,}]', text):
             return
     elif suffix == '.php':
-        if re.search(r'\bnamespace\b|\bfunction\s+&?\s*array_shift\b', text, re.I):
+        if re.search(r'\bnamespace\b|\b(?:function\s+(?:&\s*)?|as\s+)array_shift\b', text, re.I):
             return
     elif (not re.search(r'(?m)^\s*import\s+java\.util\.ArrayList\s*(?:;|$)', text)
           or re.search(r'\b(?:class|interface|record|enum|object|typealias|as)\s+ArrayList\b'
@@ -131,6 +131,9 @@ def _front(text, suffix):
     ]
     if suffix in ('.java', '.kt'):
         patterns.append({'pattern-inside': 'import java.util.ArrayList;\n...'})
+        # A collection consuming its own removed item may be rotating it.
+        rotations = loops(f'$Q.$METHOD({call}){end}', assigned + '\n$Q.$METHOD($ITEM)' + end)
+        patterns.extend({'pattern-not': p['pattern']} for p in rotations['pattern-either'])
     yield 'front', f'{lang} CPU: repeated front removal. Compare a queue or a single pass', patterns
 
 

@@ -116,6 +116,7 @@ def _copies(text):
 
 def _front(text):
     return ("while" in text and "slice" in text and "..." in text
+            and not re.search(r"""\bArray\s*\.\s*prototype\s*(?:\.\s*slice|\[\s*['"]slice['"]\s*\])\s*=(?!=)""", text)
             and re.search(r"\blet\s+\w+\s*=\s*\[\s*\.\.\.\s*\w+\s*\]\s*(?:;\s*)?while\s*\(", text)
             and re.search(r"\b(\w+)\s*=\s*\1\s*\.\s*slice\s*\(\s*1\s*\)", text))
 

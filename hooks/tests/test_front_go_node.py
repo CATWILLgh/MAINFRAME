@@ -43,11 +43,24 @@ class FrontCopyTests(unittest.TestCase):
                 self.check_sites(GO.replace(before, after), ".go", [])
 
     def test_go_shadowed_builtins(self):
-        for extra in ("func copy(a, b []int) {}", "func len(a []int) int { return 1 }"):
+        for extra in ("func copy(a, b []int) {}", "func len(a []int) int { return 1 }",
+                      "func /* local */ copy(a, b []int) {}"):
             self.check_sites(GO + extra, ".go", [])
         for name in ("copy", "len"):
             self.check_sites(GO.replace("for len", f"{name} := custom\n    for len"), ".go", [])
         self.check_sites(GO.replace("func drain", 'import . "other"\nfunc drain'), ".go", [])
+
+    def test_go_parenthesized_callback_is_not_the_builtin(self):
+        for parameter in ("copy (func(a, b []int))", "len (func([]int) int)"):
+            with self.subTest(parameter=parameter):
+                self.check_sites(GO.replace("other []int", "other []int, " + parameter), ".go", [])
+
+    def test_node_replaced_slice_is_not_a_known_tail_copy(self):
+        for target in ("Array.prototype.slice", "Array.prototype['slice']"):
+            with self.subTest(target=target):
+                self.check_sites(f"{target} = function() {{ return []; }};\n" + NODE, ".js", [])
+        self.check_sites("const saved = Array.prototype.slice;\n" + NODE, ".js", [5])
+        self.check_sites("CustomArray.prototype.slice = custom;\n" + NODE, ".js", [5])
 
     def test_node_only_adjacent_known_array_and_same_binding(self):
         self.check_sites(NODE, ".ts", [4])

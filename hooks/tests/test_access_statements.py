@@ -54,6 +54,8 @@ class AccessStatementTests(unittest.TestCase):
              .replace("(pool).await", "(&pool).await")),
             (".rs", "mod sqlx {}\n" + RUST),
             (".rs", "struct sqlx;\n" + RUST),
+            (".rs", "use crate::drivers::sqlx::{self, PgPool};\n" + RUST),
+            (".rs", "use crate::drivers::{sqlx::{PgPool, self}};\n" + RUST),
             (".rs", RUST.replace("let rows", "let later = async move { let rows").replace("}", "}; }")),
             (".rs", RUST.replace("let rows", "let pool = fake(); let rows")),
             (".java", JAVA.replace("page.executeQuery()", "other.executeQuery()").replace("Statement stmt", "Fake stmt")),
@@ -82,6 +84,7 @@ class AccessStatementTests(unittest.TestCase):
 
     def test_direct_chained_and_borrowed_calls(self):
         for suffix, source in (
+            (".rs", "use sqlx::{self, PgPool};\n" + RUST),
             (".rs", RUST.replace("&sqlx::PgPool", "sqlx::PgPool").replace("(pool).await", "(&pool).await")),
             (".rs", "use sqlx::PgPool;\n" + RUST.replace("&sqlx::PgPool", "&PgPool")),
             (".java", JAVA.replace("stmt.executeQuery", "c.createStatement().executeQuery")),

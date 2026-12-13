@@ -184,10 +184,19 @@ def _cpu_rules(text, imports, db):
         }})
 
 
+def _front_builtins(text, db):
+    # Comments can separate a function declaration from its name.
+    if "/*" in text or "//" in text:
+        text = db._GO_HEADER.sub(lambda m: " " if m[0].startswith(("/*", "//")) else m[0], text)
+    if not all(db._unshadowed(text, name) for name in ("copy", "len")):
+        return False
+    # Also exclude parenthesized callback types and dot imports.
+    return not re.search(r'\bfunc\s+(?:copy|len)\b|\b(?:copy|len)\s*\(\s*func\b'
+                         r'|(?:\bcopy|\blen|[\s(;]\.)\s*["`]', text)
+
+
 def _memory_rules(text, imports, db):
-    # A dot import can replace either builtin without an explicit binding.
-    if (_front_candidate(text) and all(db._unshadowed(text, name) for name in ("copy", "len"))
-            and not re.search(r'\bfunc\s+(?:copy|len)\b|(?:\bcopy|\blen|[\s(;]\.)\s*["`]', text)):
+    if _front_candidate(text) and _front_builtins(text, db):
         yield _rule("front", "tail copied per item. Compare a head index and check retention", [
             _either("for len($Q) > 0 { " + read +
                     "$COPY($Q, $Q[1:]); $Q = $Q[:len($Q)-1] }"

@@ -48,6 +48,18 @@ def load(db: Database):
         rows = q._database_findings(source, ".py")
         self.assertEqual([r.line for r in rows], [4])
 
+    def test_header_rebinding_invalidates_only_the_changed_client(self):
+        for header in ("with (db := fake())", "for key in (db := fake()).items()",
+                       "async with (db := fake())", "async for key in (db := fake()).items()"):
+            source = f'''import sqlite3
+async def load(db: sqlite3.Connection, other: sqlite3.Connection):
+    {header}:
+        db.execute("{PAGE}")
+        other.execute("{SAMPLE}")
+'''
+            with self.subTest(header=header):
+                self.assertEqual([r.line for r in q._database_findings(source, ".py")], [5])
+
     def test_dynamic_unexecuted_or_shadowed_queries_are_quiet(self):
         source = f'''import sqlite3, asyncpg
 def run(db: sqlite3.Connection, other):
