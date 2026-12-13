@@ -228,3 +228,19 @@ os._exit(17)
                 except BlockingIOError:
                     pass
             self.assertLessEqual(clock[0], 0.003)
+
+    def test_taken_while_contending_at_cutoff_receives_ready_reply(self):
+        clock = [0.0]
+        with peers._directory(self.state) as folder:
+            def concurrent_take(*args):
+                ready, = folder.glob("*.ready")
+                with ready.with_suffix(".out").open("wb") as writer:
+                    ready.unlink()
+                    writer.write(peers._stamp(b"item", b"[]"))
+                clock[0] = 2.2
+                raise BlockingIOError
+
+            with patch.object(peers.fcntl, "flock", side_effect=concurrent_take), \
+                    patch.object(peers, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda _: None)):
+                result = peers._exchange(folder, "a" * 64, "item", b"item", 5, self.fail)
+            self.assertEqual(result, b"[]")

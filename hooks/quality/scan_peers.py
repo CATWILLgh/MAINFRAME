@@ -117,6 +117,10 @@ def _claim(ready, key, stack, targets, cutoff):
             except BlockingIOError:
                 remaining = cutoff - time.monotonic()
                 if attempt == 20 or remaining <= 0:
+                    # The winner may have taken our request between the
+                    # existence check and flock. Keep its bounded reply path.
+                    if not ready.exists():
+                        return None
                     raise
                 time.sleep(min(0.002, remaining))
         try:

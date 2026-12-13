@@ -94,21 +94,35 @@ class FallowScreenTests(unittest.TestCase):
             self.assertIn("import cycle", result.advisory or "")
             self.assertNotIn("MAINFRAME_FALLOW_SCREEN", calls[0]["env"])
 
-    def test_paired_replacement_screens_only_one_balanced_hunk(self):
+    def test_paired_replacement_retains_full_attribution_budget(self):
         pair = DIFF.replace("-1 +1", "-1,2 +1,2").replace("-a\n+b", "-a\n-c\n+b\n+d")
-        result, calls = self.invoke(SCREEN, patch=pair)
-        self.assertEqual(result, FALLOW.FallowResult())
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["env"]["MAINFRAME_FALLOW_SCREEN"], "1")
         candidate = {**SCREEN, "complexity": {"findings": [{"path": "src/new.ts"}]}}
-        result, calls = self.invoke(candidate, ATTRIBUTED, patch=pair)
+        def launch(args, **opts):
+            if opts["env"].get("MAINFRAME_FALLOW_SCREEN"):
+                return mock.Mock(returncode=1, stdout=json.dumps(candidate))
+            if opts["timeout"] < 5:
+                raise subprocess.TimeoutExpired(args, opts["timeout"])
+            return mock.Mock(returncode=1, stdout=json.dumps(ATTRIBUTED))
+        with mock.patch.object(FALLOW.shutil, "which", return_value="/tools/fallow"), \
+                mock.patch.object(FALLOW.time, "monotonic", side_effect=[0, 0, 0, 3]), \
+                mock.patch.object(FALLOW.subprocess, "run", side_effect=launch) as run:
+            result = FALLOW.analyze(self.root, ["src/new.ts"], pair, timeout_seconds=7)
         self.assertIn("import cycle", result.advisory or "")
-        self.assertEqual(len(calls), 2)
-        for invalid in (pair + DIFF, pair.replace("-1,2", "-1,3"), pair.replace("+1,2", "+1"), pair + "+extra\n",
-                        pair.replace("-c", "@@"), pair.replace("-c", "-c\n-x")):
-            result, calls = self.invoke(ATTRIBUTED, patch=invalid)
-            self.assertNotIn("MAINFRAME_FALLOW_SCREEN", calls[0]["env"])
-            self.assertIn("import cycle", result.advisory or "")
+        run.assert_called_once()
+
+    def test_large_audit_validates_once_and_renders_only_visible_rows(self):
+        rows = [dict(path="src/new.ts", name=f"work{i}", introduced=True) for i in range(1000)]
+        audit = dict(kind="audit", complexity={"findings": rows})
+        with mock.patch.object(FALLOW, "_supported_report", wraps=FALLOW._supported_report) as validate, \
+                mock.patch.object(FALLOW, "_complexity_row", wraps=FALLOW._complexity_row) as render:
+            result, _ = self.invoke(audit, executable="/tools/fallow")
+        self.assertIn("newly introduced findings (1000)", result.advisory)
+        self.assertIn("...and 994 more", result.advisory)
+        self.assertEqual(render.call_count, 6)
+        validate.assert_called_once()
+        rows[-1]["introduced"] = "invalid"
+        bad, _ = self.invoke(audit, executable="/tools/fallow")
+        self.assertTrue(bad.unavailable)
 
     def test_snapshot_interruption_does_not_leave_live_group_or_signal_reaped_pid(self):
         for status in (None, 0):

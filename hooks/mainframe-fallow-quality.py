@@ -22,10 +22,10 @@ logs, telemetry, baseline files, or repository changes.
 from __future__ import annotations
 
 from contextlib import ExitStack
+from itertools import chain
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import signal
 import stat
@@ -125,14 +125,10 @@ def _display(root: Path, value: object) -> str:
         return "?"
 
 
-def _introduced(rows: object) -> list[dict[str, object]]:
-    if not isinstance(rows, list):
-        return []
-    return [
-        row
-        for row in rows
-        if isinstance(row, dict) and row.get("introduced") is True
-    ]
+def _introduced(rows):
+    for row in rows or ():
+        if row.get("introduced") is True:
+            yield row
 
 
 def _gate(report: object):
@@ -207,17 +203,26 @@ def _complexity_row(root: Path, finding: dict[str, object]) -> str:
     )
 
 
-def _bounded_advice(rows: list[str], introduction: str) -> str | None:
-    if not rows:
-        return None
-    shown = [_bounded_row(row) for row in rows[:MAX_MESSAGE_ROWS]]
-    remainder = len(rows) - len(shown)
-    more = f"\n  - ...and {remainder} more" if remainder else ""
-    return (
-        "Fallow (non-blocking). Verify findings before acting. Fix in-scope issues. "
-        "If authorized, report evidenced out-of-scope issues via the configured issue route.\n"
-        + introduction + ":\n  - " + "\n  - ".join(shown) + more
-    )
+class _Advice:
+    """Count every attributed finding and format only the visible rows."""
+    def __init__(self):
+        self.total = 0
+        self.shown = []
+
+    def visible(self):
+        self.total += 1
+        return self.total <= MAX_MESSAGE_ROWS
+
+    def message(self, introduction):
+        if not self.shown:
+            return None
+        remainder = self.total - len(self.shown)
+        more = f"\n  - ...and {remainder} more" if remainder else ""
+        return (
+            "Fallow (non-blocking). Verify findings before acting. Fix in-scope issues. "
+            "If authorized, report evidenced out-of-scope issues via the configured issue route.\n"
+            + introduction + ":\n  - " + "\n  - ".join(map(_bounded_row, self.shown)) + more
+        )
 
 
 def build_advisory(
@@ -228,6 +233,13 @@ def build_advisory(
     wholly_owned_paths: Iterable[str | os.PathLike[str]] = (),
 ) -> str | None:
     """Build advice from one Fallow audit envelope without changing state."""
+    if not _supported_report(report):
+        return None
+    return _render_advisory(report, project_root, affected_paths, wholly_owned_paths=wholly_owned_paths)
+
+
+def _render_advisory(report, project_root, affected_paths, *, wholly_owned_paths):
+    # The envelope was validated once. Recheck filesystem boundaries after the audit.
     try:
         root = Path(project_root).resolve(strict=True)
     except (OSError, RuntimeError, TypeError, ValueError):
@@ -237,8 +249,6 @@ def build_advisory(
     if not affected or wholly_owned is None:
         return None
     wholly_owned &= affected
-    if not _supported_report(report):
-        return None
 
     dead = report.get("dead_code") or {}
     complexity = report.get("complexity") or {}
@@ -246,26 +256,12 @@ def build_advisory(
     if not isinstance(dead, dict) or not isinstance(complexity, dict) or not isinstance(duplication, dict):
         return None
 
-    rows: list[str] = []
+    rows = _Advice()
     if wholly_owned:
         for finding in _introduced(dead.get("unused_files")):
             path = _finding_path(root, finding.get("path"))
-            if path in wholly_owned:
-                rows.append(f"unused file: {path.relative_to(root).as_posix()}")
-    boundaries = [
-        row
-        for row in _introduced(
-            list(dead.get("boundary_violations") or [])
-            + list(dead.get("boundary_call_violations") or [])
-        )
-        if any(_finding_path(root, row.get(key)) in affected
-               for key in ("path", "from_path", "to_path", "callee"))
-    ]
-    complex_rows = [
-        row
-        for row in _introduced(complexity.get("findings"))
-        if _finding_path(root, row.get("path")) in affected
-    ]
+            if path in wholly_owned and rows.visible():
+                rows.shown.append(f"unused file: {path.relative_to(root).as_posix()}")
 
     for finding in _introduced(dead.get("circular_dependencies")):
         files = finding.get("files")
@@ -273,19 +269,26 @@ def build_advisory(
             continue
         for index, file in enumerate(files):
             if _finding_path(root, file) in affected:
+                if not rows.visible():
+                    break
                 # Put the edited path at an edge so row compaction keeps it visible.
                 segment = files[max(0, index - 2):index + 1] if index else files[:3]
-                rows.append("import cycle: " + " -> ".join(_display(root, p) for p in segment))
+                rows.shown.append("import cycle: " + " -> ".join(_display(root, p) for p in segment))
                 break
-    for finding in boundaries:
-        rows.append(
+    boundaries = chain(dead.get("boundary_violations") or (), dead.get("boundary_call_violations") or ())
+    for finding in _introduced(boundaries):
+        if not any(_finding_path(root, finding.get(key)) in affected
+                   for key in ("path", "from_path", "to_path", "callee")) or not rows.visible():
+            continue
+        rows.shown.append(
             "boundary: "
             f"{_display(root, finding.get('from_path') or finding.get('path'))}:"
             f"{_number(finding.get('line'))} -> "
             f"{_display(root, finding.get('to_path') or finding.get('callee'))}"
         )
-    for finding in complex_rows:
-        rows.append(_complexity_row(root, finding))
+    for finding in _introduced(complexity.get("findings")):
+        if _finding_path(root, finding.get("path")) in affected and rows.visible():
+            rows.shown.append(_complexity_row(root, finding))
     names = {path.name for path in affected}
     for finding in _introduced(duplication.get("clone_groups")):
         instances = finding.get("instances")
@@ -296,13 +299,15 @@ def build_advisory(
                 continue
             path = _clone_member(root, instance.get("file"), names)
             if path in affected:
-                rows.append(
+                if not rows.visible():
+                    break
+                rows.shown.append(
                     f"duplication: {path.relative_to(root).as_posix()}:{_number(instance.get('start_line'))} "
                     f"({_number(finding.get('line_count'))} lines)"
                 )
                 break
 
-    return _bounded_advice(rows, f"TS/JS edit · newly introduced findings ({len(rows)})")
+    return rows.message(f"TS/JS edit · newly introduced findings ({rows.total})")
 
 
 def _creation_advice(report: object, root: Path, created: Path) -> FallowResult:
@@ -316,11 +321,12 @@ def _creation_advice(report: object, root: Path, created: Path) -> FallowResult:
         return _unavailable()
     # Fallow's estimated coverage can raise a score in the first edit. Only
     # report measured complexity thresholds on files created by this edit.
-    rows = [
-        _complexity_row(root, row) for row in findings
-        if _finding_path(root, row["path"]) == created and row["exceeded"] in {"cyclomatic", "cognitive", "both", "all"}
-    ]
-    return FallowResult(advisory=_bounded_advice(rows, "High complexity in newly created file"))
+    rows = _Advice()
+    for row in findings:
+        if (_finding_path(root, row["path"]) == created
+                and row["exceeded"] in {"cyclomatic", "cognitive", "both", "all"} and rows.visible()):
+            rows.shown.append(_complexity_row(root, row))
+    return FallowResult(advisory=rows.message("High complexity in newly created file"))
 
 
 def _outside_git(created: Path, environment: dict[str, str]) -> bool:
@@ -395,18 +401,10 @@ def edit_diff(before: list[str], after: list[str], *, fromfile: str, tofile: str
 
 def _screen_update(root: Path, path: Path, diff: str) -> bool:
     relative = path.relative_to(root).as_posix()
-    # One short, balanced replacement with the exact adapter hunk counts.
-    prefix = f"--- a/{relative}\n+++ b/{relative}\n"
-    if not diff.startswith(prefix) or not diff.endswith("\n"):
-        return False
-    header, _, body = diff[len(prefix):-1].partition("\n")
-    match = re.fullmatch(r"@@ -([1-9][0-9]*(?:,([1-9][0-9]*))?) \+\1 @@", header)
-    if not match:
-        return False
-    lines = body.split("\n")
-    signs = "".join(line[:1] for line in lines)
-    if (len(signs) != len(lines) or signs.strip(" ") not in ("-+", "--++")
-            or len(lines) - signs.count("+") != int(match[2] or 1)):
+    # Larger patches are more likely to pay for both passes. Limit the
+    # shortcut to a single line replacement in an adapter-generated hunk.
+    if (not diff.startswith(f"--- a/{relative}\n+++ b/{relative}\n@@ ")
+            or diff.count("\n-") != 1 or diff.count("\n+") != 2 or "\ndiff --git " in diff):
         return False
     # An opted-in Impact store records every audit, including the screen.
     try:
@@ -567,7 +565,7 @@ def analyze(
             if process.returncode in (0, 1):
                 if not _supported_report(report, required_gate="new-only" if screened else None):
                     return _unavailable()
-                return FallowResult(advisory=build_advisory(
+                return FallowResult(advisory=_render_advisory(
                     report, root, relevant, wholly_owned_paths=wholly_owned,
                 ))
             if (process.returncode != 2 or not isinstance(report, dict)

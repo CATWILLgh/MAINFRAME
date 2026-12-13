@@ -161,10 +161,11 @@ const View = () => <><button className="x"/><input className="x"/><select classN
         self.assertEqual((result.advisory or "").count("secure-external-subresources"), 1)
         self.assertIsNone(result.block_reason)
         self.assertEqual(self.after("append-resource"), QUALITY.QualityResult())
-        self.capture("repair-resource", path)
+        self.assertEqual(self.capture("repair-resource", path), QUALITY.QualityResult())
         repaired = added.replace('href="', 'integrity="sha384-Zml4dHVyZQ==" crossorigin="anonymous" href="')
         path.write_text(inherited + repaired)
-        self.assertEqual(self.after("repair-resource"), QUALITY.QualityResult())
+        result = self.after("repair-resource")
+        self.assertEqual(result, QUALITY.QualityResult(), result.advisory)
         self.assert_web_lines("resources.html", path.read_text(), "secure-external-subresources", [1])
         self.assertEqual(QUALITY.check_completion("web", self.workspace, state_root=self.state), QUALITY.QualityResult())
 

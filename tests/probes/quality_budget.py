@@ -241,7 +241,7 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False, p
                 calls = trace.read_bytes() if trace.is_file() else b""
                 if b"built-in: git worktree " in calls:
                     problems.append("registered Git worktree command")
-                if calls.count(b"built-in: git read-tree ") != int(case not in ("update", "update-pair")):
+                if calls.count(b"built-in: git read-tree ") != int(case != "update"):
                     problems.append("unexpected HEAD snapshot count")
                 if b"built-in: git diff --name-only HEAD" not in calls:
                     problems.append("missing changed-path discovery")
