@@ -20,6 +20,64 @@ RELEASE = {
 }
 
 
+# Fallow 2.92.1 base_worktree.rs calls these three commands. The detector
+# owns the temporary directory and links this launcher as its private git.
+# Restore PATH before delegating so Git and its helpers see the original tools.
+SNAPSHOT_GIT = r'''if [ "$0" = "${TMPDIR-}/git" ] && [ "${MAINFRAME_FALLOW_SNAPSHOT-}" = "$TMPDIR" ]; then
+  PATH=${PATH#*:}
+  export PATH
+  set -euC
+  if [ "${1-}" != worktree ]; then
+    [ "$PWD" = "$MAINFRAME_FALLOW_ROOT" ] || exec git "$@"
+    case "$*" in
+      'rev-parse --show-toplevel') key=top ;;
+      'diff --name-only --end-of-options HEAD...HEAD') key=range ;;
+      'diff --name-only HEAD') key=tracked ;;
+      'ls-files --full-name --others --exclude-standard') key=untracked ;;
+      *) exec git "$@" ;;
+    esac
+    # One view of changed paths per Fallow process, never shared between gates.
+    file="$TMPDIR/$PPID-$key"
+    if [ ! -f "$file.ok" ]; then
+      [ ! -e "$file" ] || exec git "$@"
+      git "$@" > "$file"
+      : > "$file.ok"
+    fi
+    n=0
+    while IFS= read -r line; do
+      printf '%s\n' "$line"
+      n=$((n+1))
+      if [ "$n" = 16 ]; then exec /bin/cat; fi
+    done < "$file"
+    exit 0
+  fi
+  case "$2" in
+    list) [ "$#" = 3 ] && [ "$3" = --porcelain ] || exit 2; exit 0 ;;
+    remove) [ "$#" = 4 ] && [ "$3" = --force ] || exit 2; dest=$4 ;;
+    add) [ "$#" = 6 ] && [ "$3" = --detach ] && [ "$4" = --quiet ] && [ "$6" = HEAD ] || exit 2
+         dest=$5 ;;
+    *) exit 2 ;;
+  esac
+  case "${dest##*/}" in
+    fallow-audit-base-*) id=${dest##*/fallow-audit-base-} ;;
+    *) exit 2 ;;
+  esac
+  case "$id" in ''|*[!0-9-]*) exit 2 ;; esac
+  [ "$dest" = "$TMPDIR/fallow-audit-base-$id" ] || exit 2
+  # Fallow removes the directory itself. No worktree was registered.
+  [ "$2" = add ] || exit 0
+  /bin/mkdir -m 700 "$dest"
+  GIT_DIR=$(git rev-parse --absolute-git-dir)
+  export GIT_DIR GIT_WORK_TREE="$dest" GIT_INDEX_FILE="$TMPDIR/index" GIT_NO_LAZY_FETCH=1
+  cd "$dest"
+  git -c core.hooksPath=/dev/null -c core.splitIndex=false -c core.fsmonitor=false \
+      read-tree --no-recurse-submodules -m -u HEAD
+  : > .git
+  exit 0
+fi
+'''
+
+
 def _matches(path: Path, expected: str) -> bool:
     if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_size > 32 << 20:
         return False
@@ -50,18 +108,23 @@ def fast_commands(entry: Path, version: str | None, platform: tuple[str, str]) -
     except (OSError, RuntimeError):
         return ""
     pins = ((entry, ENTRY), (runner, RUNNER), (binary, sha))
-    return f"""case "$1" in
+    return SNAPSHOT_GIT + f"""case "$1" in
   audit|health)
     {pin_check(pins)}
     binary={shlex.quote(str(binary))}
     if [ -z "${{FALLOW_SKIP_BINARY_VERIFY-}}${{FALLOW_VERIFY_LOG-}}" ] && [ -x "$binary" ] &&
        pinned; then
-      if [ "${{MAINFRAME_FALLOW_SCREEN-}}" = 1 ] && [ "$#" = 12 ] &&
+      if [ "$#" = 12 ] &&
          [ "$1 $2 $3 $4 $5 $6" = 'audit --base HEAD --gate new-only --root' ] &&
          [ "$8 $9 ${{10}} ${{11}} ${{12}}" = '--diff-stdin --format json --quiet --no-cache' ]; then
-        unset MAINFRAME_FALLOW_SCREEN
-        shift 5
-        set -- audit --base HEAD --gate all "$@"
+        if [ -n "${{MAINFRAME_FALLOW_SNAPSHOT-}}" ] && [ "$MAINFRAME_FALLOW_SNAPSHOT/git" -ef "$0" ]; then
+          export MAINFRAME_FALLOW_ROOT="$7" TMPDIR="$MAINFRAME_FALLOW_SNAPSHOT" PATH="$MAINFRAME_FALLOW_SNAPSHOT:$PATH"
+        fi
+        if [ "${{MAINFRAME_FALLOW_SCREEN-}}" = 1 ]; then
+          unset MAINFRAME_FALLOW_SCREEN
+          shift 5
+          set -- audit --base HEAD --gate all "$@"
+        fi
       fi
       exec "$binary" "$@"
     fi

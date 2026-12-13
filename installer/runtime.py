@@ -276,7 +276,12 @@ def _analyzer_shim(name: str, executable: Path, version: str | None = None) -> b
     if name == "semgrep":
         body += analyzer_launch.semgrep_commands(executable, version)
     if name == "fallow":
-        body += fallow_runtime.fast_commands(executable, version, _release_platform())
+        commands = fallow_runtime.fast_commands(executable, version, _release_platform())
+        # The verified audit starts this script for each Git query. Avoid
+        # macOS /bin/sh's extra shell dispatch when system dash is available.
+        if commands and os.access("/bin/dash", os.X_OK):
+            body = "#!/bin/dash\n"
+        body += commands
     if name == "modern-web-guidance":
         scanner, compiler, _ = _web_parser_modules(executable)
         body += ('if [ "${1-}" = "--mainframe-rules" ]; then\n'

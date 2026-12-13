@@ -42,6 +42,15 @@ class FallowRuntimeTests(unittest.TestCase):
     def prepare(self):
         self.assertTrue(runtime.ensure(self.home, ("fallow",))["ready"])
 
+    def test_system_dash_is_optional_and_only_selected_for_verified_launchers(self):
+        wrapper = runtime._analyzer_shim("fallow", self.original, "2.92.1")
+        shell = b"#!/bin/dash" if os.access("/bin/dash", os.X_OK) else b"#!/bin/sh"
+        self.assertEqual(wrapper.splitlines()[0], shell)
+        self.assertTrue(runtime._analyzer_shim("fallow", self.original).startswith(b"#!/bin/sh\n"))
+        access = os.access
+        with patch.object(os, "access", side_effect=lambda path, mode: path != "/bin/dash" and access(path, mode)):
+            self.assertTrue(runtime._analyzer_shim("fallow", self.original, "2.92.1").startswith(b"#!/bin/sh\n"))
+
     def invoke(self, command, native=False):
         result = subprocess.run([self.shim, command, "two words"], input="diff", text=True,
                                 capture_output=True, timeout=3)

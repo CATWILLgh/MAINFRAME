@@ -254,3 +254,53 @@ five rotating warm samples of the bare CLI on a 500-file fixture gave
 median `new-only` times of 162 ms on 2.92.1 and 174 ms on 3.57.0. Median
 child CPU rose from 345 to 622 ms. Recheck on representative projects
 before changing the dependency.
+
+## Private HEAD snapshots against `815b5f9`
+
+The [pinned Fallow implementation](https://github.com/fallow-rs/fallow/blob/v2.92.1/crates/cli/src/base_worktree.rs#L17-L59)
+requests a detached checkout for full comparisons. The verified launcher
+serves that request with [Git read-tree](https://git-scm.com/docs/git-read-tree)
+in a fresh directory using a [separate index](https://git-scm.com/docs/git#Documentation/git.txt-GITINDEXFILE).
+This still materializes files, including configured checkout filters. It
+avoids updating shared worktree registrations or running their cleanup.
+The [discovery queries](https://github.com/fallow-rs/fallow/blob/v2.92.1/crates/core/src/changed_files.rs#L225-L269)
+return the same path list to each analysis within one invocation. Repeat
+the Git trace and attribution checks on any Fallow upgrade.
+
+Five alternating warm runs per fixture on macOS ARM64, Fallow 2.92.1 and
+system Git 2.39.5 used both generated launchers. Median times in ms below
+include detector and launcher work. Counts come from separate Git traces.
+
+| Edit | Git commands before → after | Elapsed before → after | Child CPU before → after |
+| --- | ---: | ---: | ---: |
+| No candidates | 14 → 5 | 71 → 62 | 55 → 46 |
+| New complex file | 22 → 8 | 77 → 73 | 86 → 72 |
+| New complexity | 22 → 8 | 78 → 71 | 86 → 69 |
+| Inherited complexity | 36 → 13 | 142 → 128 | 135 → 111 |
+| New complexity with 500 companion files | 22 → 8 | 183 → 171 | 358 → 294 |
+
+Interpreter cost matters for short Git calls. The same full edit with
+the system `/bin/sh` took 97 ms versus 78 ms before. The measured
+improvements above use `/bin/dash`. No additional shell is installed.
+
+The registered callbacks used native release builds in disposable profiles.
+With 50 concurrent edits per adapter, each case returned 50 correct
+PostToolUse results on both revisions. The table shows elapsed milliseconds.
+Separate traced runs with two workers verified zero Git worktree commands,
+one private checkout per positive edit and none for the negative case.
+
+| Edit | Adapter | Median before → after | Max before → after |
+| --- | --- | ---: | ---: |
+| No candidates | Codex | 1736 → 2302 | 2394 → 3261 |
+| No candidates | ZCode | 1737 → 2875 | 2403 → 4017 |
+| Large complexity edit | Codex | 1966 → 1959 | 2965 → 3019 |
+| Large complexity edit | ZCode | 2170 → 2027 | 3176 → 3173 |
+| Short threshold crossing | Codex | 2479 → 2401 | 3739 → 3566 |
+| Short threshold crossing | ZCode | 2879 → 2983 | 3965 → 4103 |
+
+In a second 50-worker run without candidates, the medians moved in the
+opposite direction. Codex went from 3797 to 3554 ms and ZCode from 3949
+to 3206 ms. All 100 updated calls passed, with maxima of 4812 and 4383 ms.
+This establishes isolation for the traced route, with no reliable speedup
+or five-second guarantee for the complete callback. A hard kill of the
+parent can still interrupt cleanup of the private directory.

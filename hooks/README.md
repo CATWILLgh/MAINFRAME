@@ -864,6 +864,15 @@ Default `GIT_OPTIONAL_LOCKS` to `0` for analyzer children.
 On macOS, resolve system Git once per audit with `xcrun --find git`. Only
 Fallow and its children see the temporary Git link. Preserve custom Git paths.
 
+The verified 2.92.1 launcher handles the audit's worktree commands in a
+private directory outside the project. Git reads HEAD into a separate index
+and checks out the baseline there. Fallow still compares both trees. Reuse
+successful path lists only within that process and project root. Remove
+the snapshot and path lists on exit. On timeout, stop the child process
+group before cleanup. Unknown worktree commands fail the check. Keep stock
+behavior for explicit probes, incompatible launchers, relative search paths
+or unavailable private storage.
+
 Limit output to six rows of at most 240 displayed characters, including middle
 elision that preserves the path prefix and diagnostic suffix. Neutralize control
 characters. Put verification, non-blocking effect, and scoped issue routing

@@ -99,7 +99,7 @@ def child_cpu():
     return usage.ru_utime + usage.ru_stime
 
 
-def measure(product, commands, home, workers, git, case):
+def measure(product, commands, home, workers, git, case, check_snapshot=False):
     root = home / f"{product}-{workers}"
     root.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -125,9 +125,11 @@ def measure(product, commands, home, workers, git, case):
         if phase == "PostToolUse":
             payload["tool_response"] = response
         raw = json.dumps(payload).encode()
+        trace = home / f"{root.name}-{index}.trace"
+        child_env = {**env, "GIT_TRACE": str(trace)} if check_snapshot and step == 1 else env
         barrier.wait()
         start = time.monotonic()
-        result = subprocess.run(command, input=raw, cwd=root, env=env, capture_output=True,
+        result = subprocess.run(command, input=raw, cwd=root, env=child_env, capture_output=True,
                                 timeout=21, check=True)
         elapsed = (time.monotonic() - start) * 1000
         if phase == "PreToolUse":
@@ -136,6 +138,14 @@ def measure(product, commands, home, workers, git, case):
         out = result.stdout
         problems = []
         if step == 1:
+            if check_snapshot:
+                calls = trace.read_bytes() if trace.is_file() else b""
+                if b"built-in: git worktree " in calls:
+                    problems.append("registered Git worktree command")
+                if calls.count(b"built-in: git read-tree ") != int(case != "update"):
+                    problems.append("unexpected HEAD snapshot count")
+                if b"built-in: git diff --name-only HEAD" not in calls:
+                    problems.append("missing changed-path discovery")
             if case in ("update-complexity", "update-threshold"):
                 name = next(iter(changes)).name
                 line = 4 if case == "update-complexity" else 1
@@ -182,7 +192,11 @@ def main():
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 2], choices=range(1, 51))
     parser.add_argument("--git", action="store_true", help="use a disposable repository with a commit")
     parser.add_argument("--case", choices=CASES, default="combined")
+    parser.add_argument("--check-snapshot", action="store_true",
+                        help="trace Git on tracked updates to verify the pinned snapshot path, adds overhead")
     args = parser.parse_args()
+    if args.check_snapshot and not args.case.startswith("update"):
+        parser.error("--check-snapshot requires an update case")
     if args.case.startswith("update") and not args.git:
         parser.error("update cases require --git for tracked preimages")
     fixture = NativeDispatchTests()
@@ -206,7 +220,7 @@ def main():
             fixture.apply(adapter, dispatch_build=(fixture.binary, fixture.checksum) if BINARY else None)
             for workers in dict.fromkeys(args.workers):
                 failures += measure(product, fixture.quality_commands(adapter, product),
-                                    fixture.home, workers, args.git, args.case)
+                                    fixture.home, workers, args.git, args.case, args.check_snapshot)
         if failures:
             raise SystemExit(f"{failures} callbacks with missing, unavailable or duplicate advice")
     finally:

@@ -26,6 +26,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -369,6 +370,38 @@ def _audit_environment(env: dict[str, str], stack: ExitStack, remaining: float) 
     return env
 
 
+def _snapshot_environment(env: dict[str, str], stack: ExitStack, binary: str, root: Path) -> dict[str, str]:
+    # Only a verified, compatible launcher puts this link on PATH.
+    if (not os.path.isabs(binary) or not os.path.isfile(binary)
+            or not all(os.path.isabs(part) for part in os.get_exec_path(env))):
+        return env
+    try:
+        parent = Path(tempfile.gettempdir()).resolve()
+        if parent.is_relative_to(root) or os.pathsep in str(parent):
+            return env
+        private = stack.enter_context(tempfile.TemporaryDirectory(dir=parent, prefix="mainframe-base-"))
+        (Path(private) / "git").symlink_to(binary)
+        return {**env, "MAINFRAME_FALLOW_SNAPSHOT": private}
+    except OSError:
+        return env
+
+
+def _run_snapshot(args, root, env, diff, remaining):
+    # A timeout must stop checkout and filter children before the parent
+    # removes their private directory. Fallow's handlers cannot run on SIGKILL.
+    with subprocess.Popen(args, cwd=root, env=env, text=True, start_new_session=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            stdout, stderr = child.communicate(diff, timeout=remaining)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+        return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
+
+
 def analyze(
     project_root: str | os.PathLike[str],
     affected_paths: Iterable[str | os.PathLike[str]],
@@ -399,6 +432,7 @@ def analyze(
         if not binary:
             return _unavailable()
         environment = os.environ.copy()
+        environment.pop("MAINFRAME_FALLOW_SNAPSHOT", None)
         environment.pop("MAINFRAME_FALLOW_SCREEN", None)
         environment.setdefault("GIT_OPTIONAL_LOCKS", "0")
         environment["FALLOW_TELEMETRY"] = "off"
@@ -426,14 +460,19 @@ def analyze(
             remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
                 raise TimeoutError
+            args = [binary, *command, *options]
+            if "MAINFRAME_FALLOW_SNAPSHOT" in env:
+                return _run_snapshot(args, root, env, diff_text, remaining)
             return subprocess.run(
-                [binary, *command, *options], input=diff_text,
+                args, input=diff_text,
                 capture_output=True, text=True, cwd=root, env=env, timeout=remaining, check=False,
             )
 
         if not direct:
             with ExitStack() as stack:
                 env = _audit_environment(environment, stack, timeout - (time.monotonic() - started))
+                if executable is None:
+                    env = _snapshot_environment(env, stack, binary, root)
                 audit = ("audit", "--base", "HEAD", "--gate", "new-only")
                 screen = (diff_bytes <= MAX_SCREEN_BYTES and executable is None
                           and not wholly_owned and len(affected) == 1

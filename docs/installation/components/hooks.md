@@ -155,9 +155,12 @@ CLI for audit and health. Verify the npm entry, runner and release CLI by SHA-25
 during preparation and on each direct launch. Keep the original launcher for
 version probes, explicit verification logging, changed or ambiguous packages
 and unavailable system OpenSSL. Preserve launcher ownership on upgrades.
-Only the verified launcher can honor the detector's
-[single-line audit shortcut](../../../hooks/README.md#adapt-mainframe-fallow-quality).
-Other launchers receive the usual `--gate new-only`. No extra binary is installed.
+Only the verified launcher handles the detector's
+[private HEAD snapshot and single-line shortcut](../../../hooks/README.md#adapt-mainframe-fallow-quality).
+Both Desktop adapters use the shared launcher. It uses the system
+`/bin/dash` when executable and otherwise `/bin/sh`. Other launchers receive
+the usual `--gate new-only` and may still register Git worktrees. No extra
+binary is installed.
 
 For [Semgrep 1.164.0](https://github.com/semgrep/semgrep/blob/v1.164.0/cli/src/semgrep/console_scripts/entrypoint.py),
 the [managed launcher](../../../installer/analyzer_launch.py) can dispatch

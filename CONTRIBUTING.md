@@ -259,7 +259,7 @@ Desktop adapters. See the [measurement method and local costs](.docs/hooks/resou
 ```sh
 python3 -B -m unittest discover -s hooks/tests -p 'test_*.py'
 PYTHONPATH=tests:hooks/tests:. python3 -B -m unittest \
-  test_hook_context test_codex_hook test_zcode_hook test_fallow_runtime test_semgrep_runtime \
+  test_hook_context test_codex_hook test_zcode_hook test_fallow_runtime test_fallow_snapshot test_semgrep_runtime \
   test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks \
   test_native_dispatch.NativeDispatchTests.test_database_companions_in_registered_desktop_callbacks
 ```
@@ -293,9 +293,14 @@ Update cases commit the original files before Codex Update or ZCode
 Edit. Expect only Oxlint for `update`. Check the exact file, line and function
 for a large single-line edit beside inherited complexity (`update-complexity`)
 and a short edit crossing the cognitive threshold (`update-threshold`).
-Check the reported launcher
-capability before comparing runtimes. Hook discovery includes
+Add `--check-snapshot` in a separate run with the pinned launcher to verify
+Git discovery, zero worktree commands and the expected snapshot count per
+operation. Tracing adds overhead. Hook discovery includes
 `test_fallow_screen` for fallback, malformed output and timeout behavior.
+Use `test_fallow_snapshot` for private Git checkout, path discovery,
+concurrent audits and process cleanup. Compare full and short edits
+separately. Check the [local measurements](.docs/hooks/resource-cost.md)
+before inferring a latency improvement from fewer Git calls.
 
 The batch fixture updates eight TypeScript files in one Codex patch.
 Expect one Oxlint warning and, with `MAINFRAME_TEST_NATIVE_BINARY`, one
