@@ -27,6 +27,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -96,6 +97,21 @@ def _finding_path(root: Path, value: object) -> Path | None:
     if not isinstance(value, str) or not value or "\n" in value or "\r" in value:
         return None
     return _inside(root, value)
+
+
+def _clone_member(root: Path, value: object, names: set[str]) -> Path | None:
+    # A report can contain every clone in the repository. Reject unrelated
+    # regular children of the resolved root with one lookup. Resolve all
+    # potential matches, links and nested paths through the normal boundary.
+    if isinstance(value, str):
+        parent, name = os.path.split(value)
+        if parent in ("", str(root)) and name not in names:
+            try:
+                if stat.S_ISREG(os.lstat(root / name).st_mode):
+                    return None
+            except (OSError, ValueError):
+                pass
+    return _finding_path(root, value)
 
 
 def _display(root: Path, value: object) -> str:
@@ -229,11 +245,12 @@ def build_advisory(
     if not isinstance(dead, dict) or not isinstance(complexity, dict) or not isinstance(duplication, dict):
         return None
 
-    unused = [
-        row
-        for row in _introduced(dead.get("unused_files"))
-        if _finding_path(root, row.get("path")) in wholly_owned
-    ]
+    rows: list[str] = []
+    if wholly_owned:
+        for finding in _introduced(dead.get("unused_files")):
+            path = _finding_path(root, finding.get("path"))
+            if path in wholly_owned:
+                rows.append(f"unused file: {path.relative_to(root).as_posix()}")
     boundaries = [
         row
         for row in _introduced(
@@ -249,9 +266,6 @@ def build_advisory(
         if _finding_path(root, row.get("path")) in affected
     ]
 
-    rows: list[str] = []
-    for finding in unused:
-        rows.append(f"unused file: {_display(root, finding.get('path'))}")
     for finding in _introduced(dead.get("circular_dependencies")):
         files = finding.get("files")
         if not isinstance(files, list):
@@ -271,14 +285,18 @@ def build_advisory(
         )
     for finding in complex_rows:
         rows.append(_complexity_row(root, finding))
+    names = {path.name for path in affected}
     for finding in _introduced(duplication.get("clone_groups")):
         instances = finding.get("instances")
         if not isinstance(instances, list):
             continue
         for instance in instances:
-            if isinstance(instance, dict) and _finding_path(root, instance.get("file")) in affected:
+            if not isinstance(instance, dict):
+                continue
+            path = _clone_member(root, instance.get("file"), names)
+            if path in affected:
                 rows.append(
-                    f"duplication: {_display(root, instance['file'])}:{_number(instance.get('start_line'))} "
+                    f"duplication: {path.relative_to(root).as_posix()}:{_number(instance.get('start_line'))} "
                     f"({_number(finding.get('line_count'))} lines)"
                 )
                 break
@@ -326,6 +344,52 @@ def _outside_git(created: Path, environment: dict[str, str]) -> bool:
     except OSError:
         return False
     return True
+
+
+def edit_diff(before: list[str], after: list[str], *, fromfile: str, tofile: str):
+    """Match unified_diff on newline-terminated lines with three lines of context."""
+    if before == after:
+        return
+    start = end = 0
+    if before and after:
+        # Below SequenceMatcher's autojunk threshold, disjoint replacement
+        # lines leave only the common prefix and suffix as matching blocks.
+        # Either longer side wins intact, then the other. Insertions and
+        # deletions can align across the gap, so leave those to difflib.
+        limit = min(len(before), len(after))
+        small = max(len(before), len(after)) < 200
+        if small:
+            while start < limit and before[start] == after[start]:
+                start += 1
+            while end < limit - start and before[-1 - end] == after[-1 - end]:
+                end += 1
+        if (not small or start + end == limit
+                or not set(before[start:len(before) - end]).isdisjoint(after)
+                or not set(after[start:len(after) - end]).isdisjoint(before)):
+            from difflib import unified_diff
+            yield from unified_diff(before, after, fromfile=fromfile, tofile=tofile)
+            return
+
+    first = max(0, start - 3)
+    skip = max(0, end - 3)
+
+    def span(lines):
+        count = len(lines) - first - skip
+        if not count:
+            return "0,0"
+        return str(first + 1) if count == 1 else f"{first + 1},{count}"
+
+    yield f"--- {fromfile}\n"
+    yield f"+++ {tofile}\n"
+    yield f"@@ -{span(before)} +{span(after)} @@\n"
+    for line in before[first:start]:
+        yield " " + line
+    for line in before[start:len(before) - end]:
+        yield "-" + line
+    for line in after[start:len(after) - end]:
+        yield "+" + line
+    for line in after[len(after) - end:len(after) - skip]:
+        yield " " + line
 
 
 def _screen_update(root: Path, path: Path, diff: str) -> bool:

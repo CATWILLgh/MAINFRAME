@@ -775,12 +775,17 @@ class ZCode:
         )
         dispatch_sha256 = None
         metrics = {}
+        preserved = []
         if not remove:
             if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
                     self.surface != "desktop" or self.version not in EXTENDED_HOOK_RUNTIMES):
                 raise Conflict("Local acceleration requires a fully mapped ZCode Desktop runtime.")
             if self.surface == "desktop" and self.version in CONTENT_UPDATE_RUNTIMES | SKILL_DELIVERY_RUNTIMES:
-                native_dispatch.preserve_bounded_transport(self, previous, artifacts)
+                bridge = previous.get("files", {}).get(str(self.hooks / "bridge.py"), {})
+                preserved = native_dispatch.preserve_bounded_transport(
+                    self, previous, artifacts, update_bridge=(self.version in CONTENT_UPDATE_RUNTIMES
+                                                            and bridge.get("sha256") in COMPATIBLE_UPDATE_BRIDGE_SHA256),
+                )
             dispatch_sha256, metrics = native_dispatch.prepare(
                 self, "zcode", previous, artifacts, dispatch_build, python_hooks)
         keep_dev_servers = retain_dev_servers(self, "zcode", previous, artifacts, remove)
@@ -945,6 +950,7 @@ class ZCode:
         retirement = {} if keep_dev_servers else retirement_report(previous, remove, "zcode")
         return changes, {**retirement, "dispatch_sha256": dispatch_sha256, "planned_delivery": planned,
                          **native_bundle.report(metrics),
+                         **({"preserved_hook_files": preserved} if preserved else {}),
                          "planned_verification": verified,
                          "unsupported_full_contracts": ({
                              **limitations,

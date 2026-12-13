@@ -52,7 +52,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tokenize
 from typing import Callable, Iterable, NamedTuple
 
 
@@ -276,6 +275,8 @@ def _line_offsets(text: str) -> list[int]:
 
 
 def _python_code_and_comments(text: str, spans=None) -> tuple[str, list[tuple[int, str, str]]] | None:
+    import tokenize
+
     buffer = list(text)
     offsets = _line_offsets(text)
     comments: list[tuple[int, str, str]] = []

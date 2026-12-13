@@ -85,6 +85,52 @@ git worktree remove --force "$dest"
         self.env.update(MAINFRAME_FALLOW_SNAPSHOT=str(self.tmp), TMPDIR=str(self.tmp),
                         MAINFRAME_FALLOW_ROOT=str(self.root), PATH=str(self.tmp) + ":" + self.env["PATH"])
 
+    def test_single_git_checkout_preserves_filter_cwd_and_live_index(self):
+        self.git("config", "filter.where.smudge", "pwd && cat")
+        (self.root / ".gitattributes").write_text("lib.ts filter=where\n")
+        self.git("add", ".gitattributes")
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                 "commit", "-qm", "filter", "--only", ".gitattributes")
+        linked = self.tmp.parent / "linked"
+        self.git("worktree", "add", "--detach", "--quiet", str(linked), "HEAD")
+        self.private_git()
+        for i, (cwd, overrides) in enumerate((
+            (self.root, {}), (linked, {}),
+            (self.root / "sub", {"GIT_DIR": "../.git", "GIT_WORK_TREE": ".."}),
+        )):
+            with self.subTest(cwd=cwd):
+                scratch = self.tmp / f"scratch{i}"
+                scratch.mkdir()
+                (scratch / "git").symlink_to(self.launcher)
+                trace = scratch / "trace"
+                env = dict(self.env, **overrides, MAINFRAME_FALLOW_SNAPSHOT=str(scratch),
+                           TMPDIR=str(scratch), GIT_TRACE=str(trace))
+                dest = scratch / f"fallow-audit-base-23-{i}"
+                index = cwd / self.git("-C", str(cwd), "rev-parse", "--git-path", "index").decode().rstrip("\n")
+                before = index.read_bytes()
+                subprocess.run([scratch / "git", "worktree", "add", "--detach", "--quiet", dest, "HEAD"],
+                               env=env, cwd=cwd, timeout=5, capture_output=True, check=True)
+                self.assertEqual((dest / "lib.ts").read_text(), f"{dest}\noriginal\n")
+                self.assertEqual(index.read_bytes(), before)
+                self.assertEqual(trace.read_text().count("built-in: git "), 1)
+
+    def test_checkout_filter_cannot_redirect_the_snapshot_marker(self):
+        self.git("config", "filter.move.smudge",
+                 'mv "$PWD" "$PWD.old" && ln -s "$TMPDIR/other" "$PWD" && cat')
+        (self.root / ".gitattributes").write_text("lib.ts filter=move\n")
+        self.git("add", ".gitattributes")
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                 "commit", "-qm", "filter", "--only", ".gitattributes")
+        self.private_git()
+        other = self.tmp / "other"
+        other.mkdir()
+        dest = self.tmp / "fallow-audit-base-23-456"
+        result = subprocess.run(["git", "worktree", "add", "--detach", "--quiet", dest, "HEAD"],
+                                env=self.env, cwd=self.root, timeout=5, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(dest.is_symlink())
+        self.assertFalse((other / ".git").exists())
+
     def test_discovery_reuses_only_one_process_and_preserves_bytes(self):
         for i in range(32):
             (self.root / f"word  {i}-ё.ts").touch()

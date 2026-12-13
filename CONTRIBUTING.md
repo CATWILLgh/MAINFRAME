@@ -259,7 +259,8 @@ Desktop adapters. See the [measurement method and local costs](.docs/hooks/resou
 ```sh
 python3 -B -m unittest discover -s hooks/tests -p 'test_*.py'
 PYTHONPATH=tests:hooks/tests:. python3 -B -m unittest \
-  test_hook_context test_codex_hook test_zcode_hook test_fallow_runtime test_fallow_snapshot test_semgrep_runtime \
+  test_quality_startup test_hook_context test_codex_hook test_zcode_hook test_fallow_runtime test_fallow_snapshot test_semgrep_runtime \
+  test_installer.InstallationTests.test_bounded_quality_upgrade_preserves_verified_bridges_and_detectors \
   test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks \
   test_native_dispatch.NativeDispatchTests.test_database_companions_in_registered_desktop_callbacks
 ```
@@ -270,6 +271,10 @@ CPU and buffering costs, disconnected member groups, cancellation, dispatch
 order, Node security under contention and unavailable checks. Verify registered
 commands in fresh profiles using the managed Semgrep.
 Expect one combined advisory, silent replay and no block on completion.
+Check rejected edits before Git or detector startup, exact unified diffs,
+alias attribution and isolated HEAD checkout with filters. Bounded upgrades
+must preserve verified prior code outside their scope and reject local drift.
+For timing comparisons use a release build matching each revision's bridges.
 Hook discovery runs `test_access_*.py` for direct SQL, dynamic statements,
 wrong receivers, unchanged results and the pagination boundary.
 Use `test_front_*.py` for repeated front removal, cheap reslices, early
@@ -315,7 +320,9 @@ PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case 
 Update cases commit the original files before Codex Update or ZCode
 Edit. Expect only Oxlint for `update`. Check the exact file, line and function
 for a large single-line edit beside inherited complexity (`update-complexity`)
-and a short edit crossing the cognitive threshold (`update-threshold`).
+and a short edit crossing the cyclomatic threshold (`update-threshold`).
+With Git, concurrent complexity cases must also report the exact clone
+in each worker's file. Reject duplicates, foreign paths and wrong spans.
 Add `--check-snapshot` in a separate run with the pinned launcher to verify
 Git discovery, zero worktree commands and the expected snapshot count per
 operation. Tracing adds overhead. Hook discovery includes

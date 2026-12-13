@@ -67,6 +67,10 @@ user roles and configuration; it never writes native trust hashes. Discovery,
 recipient delivery and native execution remain pending until observed on this
 surface. Other nearby versions and current-version CLI are not admitted.
 
+On bounded routes, `preserved_hook_files` lists older quality or bridge files
+kept outside the update scope. The installer checks ownership, digest and mode.
+Use a full supported update for the current hook code.
+
 Desktop **0.154.0-alpha.6.2** also supports a bounded update of an existing
 same-source installation. The installer recognizes the exact prerelease string
 from current-task metadata. It accepts only replacement of existing Markdown

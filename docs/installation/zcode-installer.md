@@ -22,6 +22,10 @@ existing same-source installation; other native-hook changes, roles, commands,
 and permissions remain blocked. Version detection reads the selected application's plist;
 it never starts the ZCode CLI, another model, or an app-server.
 
+On bounded routes, `preserved_hook_files` lists older quality or bridge files
+kept outside the update scope. The installer checks ownership, digest and mode.
+Use a full supported update for the current hook code.
+
 The agent does not develop the adapter during installation. Native mappings and
 known gaps belong to [zcode.md](native/zcode.md); mechanical behavior belongs to
 [installer/zcode.py](../../installer/zcode.py),

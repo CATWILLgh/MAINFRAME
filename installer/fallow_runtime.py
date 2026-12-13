@@ -67,11 +67,14 @@ SNAPSHOT_GIT = r'''if [ "$0" = "${TMPDIR-}/git" ] && [ "${MAINFRAME_FALLOW_SNAPS
   # Fallow removes the directory itself. No worktree was registered.
   [ "$2" = add ] || exit 0
   /bin/mkdir -m 700 "$dest"
-  GIT_DIR=$(git rev-parse --absolute-git-dir)
-  export GIT_DIR GIT_WORK_TREE="$dest" GIT_INDEX_FILE="$TMPDIR/index" GIT_NO_LAZY_FETCH=1
+  # Discover the repository from the original cwd. Git changes to the
+  # private work tree before running checkout filters.
+  repository=$PWD
   cd "$dest"
-  git -c core.hooksPath=/dev/null -c core.splitIndex=false -c core.fsmonitor=false \
-      read-tree --no-recurse-submodules -m -u HEAD
+  GIT_INDEX_FILE="$TMPDIR/index" GIT_NO_LAZY_FETCH=1 \
+    git -C "$repository" --work-tree="$dest" -c core.hooksPath=/dev/null -c core.splitIndex=false \
+        -c core.fsmonitor=false read-tree --no-recurse-submodules -m -u HEAD
+  [ ! -L "$dest" ] && [ "$dest" -ef . ] || exit 2
   : > .git
   exit 0
 fi

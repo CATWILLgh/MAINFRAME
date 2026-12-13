@@ -107,6 +107,23 @@ class QualityBudgetTests(unittest.TestCase):
             self.assertEqual(self.burst(advice(warning + extra), "security", git=True)[0], 1)
         self.assertEqual(self.burst(advice(warning + unused), "security")[0], 1)
 
+    def test_concurrent_complexity_requires_exact_owned_clone_only_with_git(self):
+        paths = [Path("service0.ts")]
+        for case, line, size in (("complexity", 1, 37), ("update-complexity", 4, 6), ("update-threshold", 1, 17)):
+            with self.subTest(case=case):
+                complexity = f"  - complexity: service0.ts:{line} `work0` (cyclomatic 17)"
+                warning = ("  - unused file: service0.ts\n" if case == "complexity" else "") + complexity
+                clone = f"\n  - duplication: service0.ts:1 ({size} lines)"
+                self.assertEqual(probe.finding_issues(warning + clone, case, 0, paths, True, workers=2), [])
+                for extra in ("", clone * 2, clone.replace("service0", "service1"), clone.replace(":1 ", ":2 "),
+                              clone.replace(f"({size} ", "(99 ")):
+                    self.assertTrue(probe.finding_issues(warning + extra, case, 0, paths, True, workers=2))
+                self.assertTrue(probe.finding_issues(warning + clone, case, 0, paths, True))
+                self.assertEqual(probe.finding_issues(warning, case, 0, paths, True), [])
+                if case == "complexity":
+                    self.assertEqual(probe.finding_issues(complexity, case, 0, paths, False, workers=2), [])
+                    self.assertTrue(probe.finding_issues(complexity + clone, case, 0, paths, False, workers=2))
+
     def test_batch_checks_the_clone_in_this_patch(self):
         warning = "  - part0-0.ts:100 — JavaScript no-async-promise-executor: rejection"
         if probe.BINARY:

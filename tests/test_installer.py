@@ -1315,6 +1315,54 @@ class InstallationTests(unittest.TestCase):
         self.assertIn("existing same-source installation", result.stderr)
         self.assertFalse(self.adapter.receipt_path.exists())
 
+    def test_bounded_quality_upgrade_preserves_verified_bridges_and_detectors(self):
+        for product, adapter, versions in (
+            ("codex", self.adapter, ("0.154.0-alpha.6.2", "0.162.0-alpha.17.2")),
+            ("zcode", ZCode(self.source, self.home, version="3.11.2.6792"), ("3.14.3.7762", "3.14.5.7961")),
+        ):
+            adapter.surface = "desktop"
+            original = adapter.artifacts
+            protected = {adapter.hooks / "bridge.py", adapter.hooks / "detectors/mainframe-code-quality.py"}
+
+            def prior_artifacts(*args):
+                artifacts = original(*args)
+                for path in protected:
+                    data, *fields = artifacts[path]
+                    artifacts[path] = (data + b"\n# prior build\n", *fields)
+                return artifacts
+
+            with patch.object(adapter, "artifacts", side_effect=prior_artifacts):
+                changes, _ = adapter.plan(True)
+                transact(changes, adapter.journal, adapter.allowed)
+            previous = adapter.receipt()
+            for version in versions:
+                with self.subTest(product=product, version=version):
+                    adapter.version = version
+                    changes, report = adapter.plan(True)
+                    self.assertEqual(set(report["preserved_hook_files"]), {"bridge.py", "detectors/mainframe-code-quality.py"})
+                    self.assertFalse(protected.intersection(c.path for c in changes if c.needed))
+                    if version == "3.14.5.7961":
+                        adapter.validate_skill_delivery(changes, previous)
+                    else:
+                        adapter.validate_content_update(changes, previous)
+            bridge = adapter.hooks / "bridge.py"
+            if product == "codex":
+                adapter.version = "0.163.0-alpha.11"
+                changes, report = adapter.plan(True)
+                adapter.validate_content_update(changes, previous)
+                self.assertIn(bridge, {c.path for c in changes if c.needed})
+                self.assertEqual(report["preserved_hook_files"], ["detectors/mainframe-code-quality.py"])
+            else:
+                adapter.version = "3.14.3.7762"
+                with patch("installer.zcode.COMPATIBLE_UPDATE_BRIDGE_SHA256", {core.digest(bridge.read_bytes())}):
+                    changes, report = adapter.plan(True)
+                    adapter.validate_content_update(changes, previous)
+                    self.assertIn(bridge, {c.path for c in changes if c.needed})
+                    self.assertEqual(report["preserved_hook_files"], ["detectors/mainframe-code-quality.py"])
+            bridge.write_bytes(b"locally modified")
+            with self.assertRaises(Conflict):
+                adapter.plan(True)
+
     def test_desktop_detector_update_converges_without_changing_native_contract(self):
         self.adapter.surface = "desktop"
         self.install()

@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -52,6 +51,8 @@ FALLOW_ATTRIBUTION_UNAVAILABLE = "Fallow unavailable (non-blocking). Ambiguous T
 
 
 def _begin_write(connection):
+    import sqlite3
+
     # SQLite's long busy backoff can starve the last writers in a synchronized burst.
     # Retry only lock acquisition, before any effects, within one bounded window.
     deadline = time.monotonic() + 0.75
@@ -100,6 +101,8 @@ def _event_database(state: Path, *, create: bool) -> Path | None:
 
 @contextmanager
 def _event_writer(database):
+    import sqlite3
+
     with closing(sqlite3.connect(database, timeout=0.75)) as connection, connection:
         _begin_write(connection)
         connection.execute(
@@ -415,6 +418,8 @@ def _addition_claims(data, state, workspace, patch, *, capture=False):
     """Both pre hooks share one expiring claim per absent path. A rival voids it for both."""
     if "\n*** Add File:" not in patch:
         return set()
+    import sqlite3
+
     try:
         owner = _event_key(data, "add:" + hashlib.sha256(patch.encode()).hexdigest())
         root, cwd = Path(workspace), Path(data["cwd"]).resolve(strict=True)
@@ -476,8 +481,9 @@ def _fallow_postimage(path: Path, limit: int):
         return _read_bounded(stream, limit), (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: set[Path]):
-    import difflib
+def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: set[Path], render=None):
+    if render is None:  # Older installed detectors.
+        from difflib import unified_diff as render
 
     root, cwd = Path(workspace), Path(data["cwd"]).resolve(strict=True)
     diffs, affected, created, images = [], [], [], {}
@@ -504,9 +510,9 @@ def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: 
         else:
             before = _reverse_update(after, body)
         relative = path.relative_to(root).as_posix()
-        diffs.extend(difflib.unified_diff([line + "\n" for line in before], [line + "\n" for line in after],
-                                        fromfile="/dev/null" if operation == "Add" else "a/" + relative,
-                                        tofile="b/" + relative))
+        diffs.extend(render([line + "\n" for line in before], [line + "\n" for line in after],
+                            fromfile="/dev/null" if operation == "Add" else "a/" + relative,
+                            tofile="b/" + relative))
         affected.append(str(path))
     diff = "".join(diffs)
     if len(diff.encode("utf-8")) > FALLOW_MAX_BYTES:
@@ -536,10 +542,14 @@ def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
     detector = _load_detector("mainframe-fallow-quality")
     if detector is None:
         return None
+    import sqlite3
+
     unavailable = None
     try:
         additions_verified = _addition_claims(data, state, workspace, patch)
-        affected, created, diff, images = _fallow_diff(data, workspace, patch, additions_verified=additions_verified)
+        affected, created, diff, images = _fallow_diff(
+            data, workspace, patch, additions_verified=additions_verified, render=getattr(detector, "edit_diff", None),
+        )
         if not affected or not diff:
             return None
         if not claim_event(data, state, "mainframe-fallow-quality:scan", ttl=30):
@@ -607,9 +617,24 @@ def _edit_verifier(data: dict, additions=()):
 def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
     if event == "SubagentStop" and _identity(data, "agent_id") is None:
         return None
-    workspace = _workspace(data)
     scope = _scope(data)
-    if workspace is None or scope is None:
+    if scope is None:
+        return None
+    if event in {"PreToolUse", "PostToolUse"}:
+        operation = _identity(data, "tool_use_id")
+        if data.get("tool_name") != "apply_patch" or operation is None:
+            return None
+        patch = _patch(data)
+        if event == "PreToolUse":
+            if patch is None:
+                return None
+            paths = _patch_paths(_edit_patch(data, patch))
+            if not paths:
+                return None
+    elif event not in {"Stop", "SubagentStop"}:
+        return None
+    workspace = _workspace(data)
+    if workspace is None:
         return None
     detector = _load_detector("mainframe-code-quality")
     if detector is None:
@@ -617,15 +642,6 @@ def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
     detector.NATIVE_FUNCTIONS = lambda: _load_detector("function_metrics")
 
     if event == "PreToolUse":
-        if data.get("tool_name") != "apply_patch":
-            return None
-        operation = _identity(data, "tool_use_id")
-        patch = _patch(data)
-        if operation is None or patch is None:
-            return None
-        paths = _patch_paths(_edit_patch(data, patch))
-        if not paths:
-            return None
         _addition_claims(data, state, workspace, patch, capture=True)
         result = detector.capture_before(
             scope, workspace, operation, paths,
@@ -636,12 +652,7 @@ def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
         return None
 
     if event == "PostToolUse":
-        if data.get("tool_name") != "apply_patch":
-            return None
-        operation = _identity(data, "tool_use_id")
-        if operation is None:
-            return None
-        additions = _addition_claims(data, state, workspace, _patch(data) or "")
+        additions = _addition_claims(data, state, workspace, patch or "")
         result = detector.record_after(
             scope,
             workspace,

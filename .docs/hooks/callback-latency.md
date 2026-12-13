@@ -1,8 +1,8 @@
 # Desktop callback budgets
 
-See [concurrent scanner launches](#coalescing-simultaneous-edits) for the
-latest comparison and saturation failures. The earlier measurements below
-establish the baseline protocol.
+See [Python startup and Fallow](#python-startup-and-fallow) for the latest
+comparison and [concurrent launches](#coalescing-simultaneous-edits) for
+saturation failures. The earlier measurements establish the baseline protocol.
 
 Local macOS ARM64, 10 logical CPUs, Python 3.14, Semgrep 1.164.0, Oxlint 1.67.0
 and Fallow 2.92.1. Compare `559dcd9` and `a3012f5` with the same
@@ -200,3 +200,52 @@ reached 7136 ms and max 7144 ms. This fixture repeats the same eight
 sources across callers. Distinct groups cannot share that Oxlint work.
 A five-second cutoff could drop every patch reply. Peak child RSS including
 setup reached 144,032 KiB on that run. This excludes simultaneous siblings.
+
+## Python startup and Fallow
+
+Compared with `0df721b` on the same platform and tool versions. Registered
+commands are unchanged. Rebuild the native dispatcher with the updated
+bridges. A previous dispatcher falls back to Python when the bridge differs.
+Bounded updates list verified older files they keep in `preserved_hook_files`.
+
+Twenty alternating warm pairs per adapter used the quality command alone
+in a temporary non-Git directory. Median elapsed ms for a PostToolUse
+missing its operation ID fell from 102 to 47 on Codex and 67 to 31 on ZCode.
+An empty Stop went from 99 to 96 and 68 to 66 respectively. Valid edits
+still need workspace discovery and state checks.
+
+For eight 100-line replacements with 98 repeated lines, the median cost
+of formatting the eight diffs in process fell from 7.64 to 0.06 ms over
+101 samples. The renderer matched [difflib](https://docs.python.org/3/library/difflib.html#difflib.unified_diff)
+on all 132,496 ordered pairs of sequences of length 0–5 over three lines.
+Use the standard matcher for ambiguous alignment or replacements with
+either side at least 200 lines. The verified launcher now uses one
+[Git invocation](https://git-scm.com/docs/git#Documentation/git.txt---work-treepath)
+instead of two to discover the repository and populate the private checkout.
+Each audit retains its own diff, Git view and attribution.
+
+The full probe ran combined edits on both adapters and eight-file patches
+on Codex at 1, 2, 5, 10, 20 and 50 workers, then repeated at 2 and 50.
+Tracked updates ran at 1, 2, 10 and 50. All 2,184 revised phase calls passed
+content checks including replay and Stop. Times below are milliseconds for
+50 PostToolUse callbacks, baseline → revised, CPU per call.
+
+| Case | First p95 | Repeat p95 | Repeat CPU | Revised under 2 s (first / repeat) |
+| --- | ---: | ---: | ---: | ---: |
+| Codex combined | 2395 → 3574 | 4029 → 3214 | 625 → 504 | 0 / 1 |
+| ZCode combined | 2667 → 3597 | 3803 → 3607 | 608 → 602 | 6 / 4 |
+| Codex eight-file patch | 6749 → 7937 | 7205 → 5866 | 1141 → 965 | 0 / 0 |
+
+The direction reversed between runs. These results establish savings in
+specific stages only. At 50 workers all combined responses finished within
+five seconds, but just one of 100 patch responses did. Peak child RSS in
+the patch repeats was 134,112 → 147,728 KiB including setup. Setting
+`FALLOW_THREADS=1 RAYON_NUM_THREADS=1` on the baseline gave a patch p95
+of 7352 ms. No worker cap or shared audit cache was introduced.
+
+A separate check exposed a probe error on both revisions. Concurrent
+complexity fixtures repeat branches across files. The probe now requires
+the exact additional Fallow clone (37, 6 or 17 lines for creation, large
+update or threshold crossing). All three Git cases passed on both adapters
+at 1, 2 and 10 workers, including snapshot traces on the two update cases.
+These diagnostic runs are outside the timing comparison.

@@ -154,6 +154,50 @@ class FallowQualityTests(unittest.TestCase):
             FALLOW.build_advisory(isolated, self.root, ["src/new.ts"])
         )
 
+    def test_edit_diff_matches_stdlib_and_skips_matching_only_for_proven_hunks(self):
+        def check(old, new, fast):
+            args = ([line + "\n" for line in old], [line + "\n" for line in new])
+            names = dict(fromfile="a/a b.ts", tofile="b/a b.ts")
+            expected = "".join(difflib.unified_diff(*args, **names))
+            with mock.patch.object(difflib, "unified_diff", wraps=difflib.unified_diff) as full:
+                self.assertEqual("".join(FALLOW.edit_diff(*args, **names)), expected)
+                self.assertEqual(full.call_count, int(not fast))
+
+        for left, right in ((0, 0), (1, 3), (3, 1), (6, 6), (0, 30), (98, 1), (1, 196)):
+            for before, after in (("x", "yy"), ("xx", "y")):
+                check("a" * left + before + "a" * right, "a" * left + after + "a" * right, True)
+        for old, new in (("", ""), ("", "a"), ("", "a" * 250), ("a", ""), ("a" * 150, "a" * 150)):
+            check(old, new, True)
+        for old, new in (("ab", "acab"), ("aaabc", "aaac"), ("axbyc", "a1b2c"),
+                         ("abc", "bac"), ("ab", "ba"), ("x" + "a" * 199, "y" + "a" * 199)):
+            check(old, new, False)
+
+    def test_partial_edit_skips_unused_paths_and_unrelated_plain_clone_members(self):
+        root = self.root.resolve()
+        edited = root / "src/new.ts"
+        edited.touch()
+        plain = root / "other.ts"
+        plain.touch()
+        (root / "alias.ts").symlink_to(edited)
+        (root / "nested").symlink_to(edited.parent, target_is_directory=True)
+        audit = report()
+        audit["dead_code"] = {"unused_files": [{"path": "unowned.ts", "introduced": True}]}
+        audit["complexity"] = {}
+        instances = [{"file": name, "start_line": i} for i, name in enumerate(
+            ("other.ts", str(plain), "alias.ts", "nested/new.ts"), 1)]
+        group = audit["duplication"]["clone_groups"][0]
+        group["instances"] = instances
+        with mock.patch.object(FALLOW, "_inside", wraps=FALLOW._inside) as resolve:
+            note = FALLOW.build_advisory(audit, root, [edited])
+        self.assertIn("duplication: src/new.ts:3", note)
+        walked = [str(call.args[1]) for call in resolve.call_args_list]
+        self.assertFalse({"unowned.ts", "other.ts", str(plain)}.intersection(walked))
+        (root / "alias.ts").unlink()
+        (root / "alias.ts").symlink_to(root.parent / "outside.ts")
+        self.assertIn("duplication: src/new.ts:4", FALLOW.build_advisory(audit, root, [edited]))
+        group["instances"] = instances[:3]
+        self.assertIsNone(FALLOW.build_advisory(audit, root, [edited]))
+
     def test_long_cycle_and_clone_point_to_the_edited_file(self) -> None:
         audit = report()
         cycle = ["src/a.ts", "src/b.ts", "src/c.ts", "src/new.ts", "src/d.ts"]

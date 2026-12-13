@@ -18,7 +18,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -61,6 +60,8 @@ def _native_value(data: dict, snake: str, camel: str):
 
 
 def _begin_write(connection):
+    import sqlite3
+
     # SQLite's long busy backoff can starve the last writers in a synchronized burst.
     # Retry only lock acquisition, before any effects, within one bounded window.
     deadline = time.monotonic() + 0.75
@@ -128,6 +129,8 @@ def claim_event(data: dict, state: Path, kind: str, *, ttl: int = EVENT_TTL) -> 
     key = hashlib.sha256(
         ("zcode\0" + kind + "\0" + scope + "\0" + operation).encode()
     ).hexdigest()
+    import sqlite3
+
     with closing(sqlite3.connect(database, timeout=0.75)) as connection, connection:
         _begin_write(connection)
         connection.execute(
@@ -173,6 +176,8 @@ def session_root(data: dict, state: Path, *, capture: bool = False) -> str | Non
     if not database:
         return None
     key = hashlib.sha256(("zcode\0session-root\0" + scope).encode()).hexdigest()
+    import sqlite3
+
     with closing(sqlite3.connect(database, timeout=0.75)) as connection, connection:
         if not capture:
             # Frequent shell calls need no writer until the retained root ages.
@@ -414,6 +419,16 @@ def _quality_dispatch(data: dict, state: Path, event: str) -> dict | None:
     tool = _native_value(data, "tool_name", "toolName")
     if cwd is None or not isinstance(scope, str) or not 0 < len(scope) <= MAX_ID_CHARS or not scope.isprintable() or not scope.strip():
         return None
+    if event in {"PreToolUse", "PostToolUse", "PostToolUseFailure"}:
+        identity = _event_identity(data)
+        if tool not in {"Write", "Edit"} or identity is None:
+            return None
+        if event == "PreToolUse":
+            paths = _edit_paths(data, cwd)
+            if not paths:
+                return None
+    elif event != "Stop":
+        return None
     detector = _load_detector("mainframe-code-quality")
     if detector is None:
         return None
@@ -421,10 +436,6 @@ def _quality_dispatch(data: dict, state: Path, event: str) -> dict | None:
     workspace = _project_root(cwd)
 
     if event == "PreToolUse":
-        identity = _event_identity(data)
-        paths = _edit_paths(data, cwd)
-        if tool not in {"Write", "Edit"} or identity is None or not paths:
-            return None
         result = detector.capture_before(
             scope,
             workspace,
@@ -438,9 +449,6 @@ def _quality_dispatch(data: dict, state: Path, event: str) -> dict | None:
         return None
 
     if event in {"PostToolUse", "PostToolUseFailure"}:
-        identity = _event_identity(data)
-        if tool not in {"Write", "Edit"} or identity is None:
-            return None
         result = detector.record_after(
             scope,
             workspace,
@@ -565,8 +573,9 @@ def _fallow_postimage(path: Path, limit: int):
         return _read_bounded(stream, limit), (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
-    import difflib
+def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str, *, render=None):
+    if render is None:  # Older installed detectors.
+        from difflib import unified_diff as render
 
     root = Path(workspace)
     path, before, after, created, wholly_owned = _edit_images(data, cwd, workspace, tool)
@@ -574,9 +583,9 @@ def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
     if observed[0] != after.encode("utf-8"):
         raise ValueError("addressed postimage changed")
     relative = path.relative_to(root).as_posix()
-    diff = "".join(difflib.unified_diff([line + "\n" for line in before.splitlines()], [line + "\n" for line in after.splitlines()],
-                                        fromfile="/dev/null" if created else "a/" + relative,
-                                        tofile="b/" + relative))
+    diff = "".join(render([line + "\n" for line in before.splitlines()], [line + "\n" for line in after.splitlines()],
+                          fromfile="/dev/null" if created else "a/" + relative,
+                          tofile="b/" + relative))
     if len(diff.encode("utf-8")) > FALLOW_MAX_BYTES:
         raise ValueError("oversized edit diff")
     return [str(path)], wholly_owned, diff, {path: observed}
@@ -596,7 +605,9 @@ def _fallow_dispatch(data: dict, state: Path, event: str) -> dict | None:
         return None
     workspace = _project_root(cwd)
     try:
-        affected, owned, diff, images = _fallow_diff(data, cwd, workspace, tool)
+        affected, owned, diff, images = _fallow_diff(
+            data, cwd, workspace, tool, render=getattr(detector, "edit_diff", None),
+        )
         if not diff:
             return None
         if not claim_event(data, state, "mainframe-fallow-quality:scan", ttl=30):

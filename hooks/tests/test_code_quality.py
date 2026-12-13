@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import tokenize
 import unittest
 from unittest import mock
 
@@ -74,7 +75,7 @@ class CodeQualityTests(unittest.TestCase):
             'message = "# HACK: just a string"\n'
         )
         with mock.patch.object(
-            QUALITY.tokenize, "generate_tokens", wraps=QUALITY.tokenize.generate_tokens,
+            tokenize, "generate_tokens", wraps=tokenize.generate_tokens,
         ) as tokens:
             findings = QUALITY.scan_text(source, ".py")
         self.assertEqual([row.line for row in findings], [2, 1])

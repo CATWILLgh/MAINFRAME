@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import sqlite3
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -57,14 +58,14 @@ class HookContextTests(unittest.TestCase):
             args = (data, root / "state", str(root), "*** Begin Patch\n*** Add File: a.ts\n+x\n*** End Patch\n")
             codex_hook._addition_claims(*args, capture=True)
             statements = []
-            connect = codex_hook.sqlite3.connect
+            connect = sqlite3.connect
 
             def traced(*args, **kwargs):
                 connection = connect(*args, **kwargs)
                 connection.set_trace_callback(statements.append)
                 return connection
 
-            with patch.object(codex_hook.sqlite3, "connect", traced):
+            with patch.object(sqlite3, "connect", traced):
                 for _ in range(2):
                     self.assertEqual(codex_hook._addition_claims(*args), {root / "a.ts"})
             self.assertFalse(any("count(" in sql.lower() for sql in statements))

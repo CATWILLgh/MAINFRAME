@@ -171,6 +171,28 @@ def _location(case, label, paths, index):
     return f"  - {paths[0].name}:{line} — "
 
 
+def _consume_clones(case, workers, paths, rows):
+    # Concurrent workers introduce the same branches in distinct files.
+    sizes = {"complexity": 37, "update-complexity": 6, "update-threshold": 17}
+    if case == "batch" and workers == 1:
+        clones = {f"  - duplication: {path.name}:2 (99 lines)" for path in paths}
+        clone = next((row for row in rows if row in clones), None)
+        if clone:
+            rows.remove(clone)
+        return bool(clone)
+    if case == "batch":
+        expected = [f"  - duplication: {path.name}:1 (100 lines)" for path in paths[:6]]
+        expected.append("  - ...and 2 more")
+    elif workers > 1 and case in sizes:
+        expected = [f"  - duplication: {paths[0].name}:1 ({sizes[case]} lines)"]
+    else:
+        return True
+    if rows[-len(expected):] != expected:
+        return False
+    del rows[-len(expected):]
+    return True
+
+
 def finding_issues(message, case, index, paths, git, *, workers=1):
     labels = expected_labels(case, index)
     problems = []
@@ -182,22 +204,8 @@ def finding_issues(message, case, index, paths, git, *, workers=1):
             rows.remove(unused)
         else:
             problems.append("missing unused file")
-    if git and case == "batch" and workers > 1:
-        # Other patches repeat all eight files. Fallow displays the first six groups.
-        expected = [f"  - duplication: {path.name}:1 (100 lines)" for path in paths[:6]]
-        expected.append("  - ...and 2 more")
-        if rows[-len(expected):] == expected:
-            del rows[-len(expected):]
-        else:
-            problems.append("wrong concurrent batch duplications")
-    elif git and case == "batch":
-        # One patch has just the shared body, with one affected instance displayed.
-        clones = {f"  - duplication: {path.name}:2 (99 lines)" for path in paths}
-        clone = next((row for row in rows if row in clones), None)
-        if clone:
-            rows.remove(clone)
-        else:
-            problems.append("missing batch duplication")
+    if git and not _consume_clones(case, workers, paths, rows):
+        problems.append("missing or misplaced duplication")
     matched = set()
     for label in labels:
         count = message.count(label)

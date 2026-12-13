@@ -11,18 +11,26 @@ from .function_metrics import ALL_PINS, BUNDLE, GROUPS, OPTIONAL, PINS
 from .core import Conflict, digest, observed, regular_bytes
 
 
-def preserve_bounded_transport(adapter, previous, artifacts):
-    """Content-only runtimes cannot activate or replace the optional parser transport."""
-    path = adapter.hooks / "detectors/function_metrics.py"
-    record = previous.get("files", {}).get(str(path))
-    if not record or not record.get("owned") or record.get("retain"):
-        return
-    _, mode, component, retain = artifacts[path]
-    data, actual_mode = observed(path)
-    if (record.get("component") != component or data is None or digest(data) != record.get("sha256")
-            or actual_mode != mode or record.get("mode") != mode):
-        raise Conflict("Preserve the missing or edited function metrics transport.")
-    artifacts[path] = (data, mode, component, retain)
+def preserve_bounded_transport(adapter, previous, artifacts, *, update_bridge=False):
+    """Keep verified installed code when this route cannot update quality hooks."""
+    preserved = []
+    paths = ["detectors/function_metrics.py", "detectors/mainframe-code-quality.py"]
+    if not update_bridge:
+        paths.append("bridge.py")
+    for relative in paths:
+        path = adapter.hooks / relative
+        record = previous.get("files", {}).get(str(path))
+        if not record or record.get("owned") is not True or record.get("retain"):
+            continue
+        planned, mode, component, retain = artifacts[path]
+        data, actual_mode = observed(path)
+        if (record.get("component") != component or data is None or digest(data) != record.get("sha256")
+                or actual_mode != mode or record.get("mode") != mode):
+            raise Conflict(f"Preserve the missing or edited hook file: {path}")
+        if planned != data:
+            artifacts[path] = (data, mode, component, retain)
+            preserved.append(relative)
+    return preserved
 
 
 def _structure_sample(language):

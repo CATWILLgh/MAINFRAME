@@ -809,12 +809,15 @@ class Codex:
         artifacts = {} if remove else self.artifacts(source, previous)
         keep_dev_servers = retain_dev_servers(self, "codex", previous, artifacts, remove)
         native_sha256 = dispatch_sha256 = None
+        preserved = []
         if not remove:
             if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
                     self.surface != "desktop" or self.version not in EXTENDED_DESKTOP_RUNTIMES):
                 raise Conflict("Local acceleration requires a fully mapped Codex Desktop runtime.")
             if self.surface == "desktop" and self.version in CONTENT_UPDATE_RUNTIMES:
-                native_dispatch.preserve_bounded_transport(self, previous, artifacts)
+                preserved = native_dispatch.preserve_bounded_transport(
+                    self, previous, artifacts, update_bridge=self.version in SELECTION_UPDATE_RUNTIMES,
+                )
             dispatch_sha256, metrics = native_dispatch.prepare(
                 self, "codex", previous, artifacts, dispatch_build, python_hooks)
             if dispatch_sha256 or python_hooks:
@@ -900,6 +903,8 @@ class Codex:
                        mode=config_snapshot[1] or 0o600, component="feedback permission"))
         report = {"target": str(self.codex), "runtime_version": self.version, "surface": self.surface,
                   "instruction_review": review_note, "permission_handoff": permission_note}
+        if preserved:
+            report["preserved_hook_files"] = preserved
         if remove:
             # Remove owned Codex adapter artifacts and preserve shared credential
             # support, native trust caches, and sessions.
