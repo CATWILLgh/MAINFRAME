@@ -2345,6 +2345,7 @@ def _semgrep_security_findings(
 
 
 _COST_CHANNEL = "resource-cost"
+_FRONT_CHANNEL = "queue-front-v1"
 _OBJECT_CHANNEL = "object-members-v1"
 _DB_CHANNEL = "database-advice"
 _ACCESS_CHANNEL = "db-plan-v1"
@@ -2417,7 +2418,7 @@ def _review(text, extension, issues, *, production=True):
     cost, structure = None, False
     try:
         cost = _cost_module(text, extension)
-        channels |= {_COST_CHANNEL}
+        channels |= {_COST_CHANNEL, _FRONT_CHANNEL}
     except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
         if issues is None:
             raise
@@ -2490,6 +2491,14 @@ def _scan_slot(state: Path, group: str, capacity: int, deadline: float):
     yield False
 
 
+def _python_channel(kind, label, cost):
+    if kind == "access":
+        return _ACCESS_CHANNEL
+    if not kind:
+        return _DB_CHANNEL
+    return _FRONT_CHANNEL if label == getattr(cost, "FRONT", None) else _COST_CHANNEL
+
+
 def _database_findings(text, extension, state=None, *, review=None):
     owner = _DB_OWNERS[extension]
     module = _database_module("statement" if owner in ("jdbc", "php") else owner)
@@ -2502,8 +2511,7 @@ def _database_findings(text, extension, state=None, *, review=None):
     if owner == "python":
         lines = text.splitlines()
         return [_occurrence(label, line, "scanner", _line_excerpt(lines, line, line),
-                            channel=(_ACCESS_CHANNEL if kind == "access" else
-                                     _COST_CHANNEL if kind else _DB_CHANNEL), blocking=False)
+                            channel=_python_channel(kind, label, cost), blocking=False)
                 for kind, line, label in module.findings(
                     text, cost, database=review.database, parse=_parse_python, access=access)]
 
@@ -2606,6 +2614,20 @@ def _semgrep_findings(
     return _parse_semgrep_findings(data, text, labels, channel)
 
 
+def _rule_channel(rule_id, default):
+    if rule_id.startswith("mainframe.access."):
+        return _ACCESS_CHANNEL
+    if rule_id.startswith("mainframe.cost."):
+        return _FRONT_CHANNEL if rule_id.endswith("-front") else _COST_CHANNEL
+    if rule_id in _SEMGREP_LABELS:
+        return _SEMGREP_SECURITY_CHANNEL
+    if rule_id.startswith("mainframe.go.hold-"):
+        return _GO_HOLD_CHANNEL
+    if default == _SEMGREP_GO_CHANNEL and rule_id.endswith(("-loop", "-repeat")):
+        return _GO_READ_CHANNEL
+    return default
+
+
 def _parse_semgrep_findings(output: bytes, text: str, labels: dict[str, str], channel: str) -> list[Occurrence]:
     try:
         raw = json.loads(output)
@@ -2643,12 +2665,7 @@ def _parse_semgrep_findings(output: bytes, text: str, labels: dict[str, str], ch
                 row,
                 "scanner",
                 _line_excerpt(lines, row, end_row),
-                channel=(_ACCESS_CHANNEL if rule_id.startswith("mainframe.access.") else
-                         _COST_CHANNEL if rule_id.startswith("mainframe.cost.") else
-                         _SEMGREP_SECURITY_CHANNEL if rule_id in _SEMGREP_LABELS else
-                         _GO_HOLD_CHANNEL if rule_id.startswith("mainframe.go.hold-") else
-                         _GO_READ_CHANNEL if channel == _SEMGREP_GO_CHANNEL
-                         and rule_id.endswith(("-loop", "-repeat")) else channel),
+                channel=_rule_channel(rule_id, channel),
                 blocking=False,
             )
         )
@@ -3664,8 +3681,9 @@ def _advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
 def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
     locations = []
     grouped = {}
+    groupable = {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL, _DB_CHANNEL, _COST_CHANNEL, _ACCESS_CHANNEL, _FRONT_CHANNEL}
     for path, row in rows:
-        if row.channel in {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL, _DB_CHANNEL, _COST_CHANNEL, _ACCESS_CHANNEL} and row.line is not None:
+        if row.line is not None and row.channel in groupable:
             grouped.setdefault((path, row.label), set()).add(row.line)
         else:
             locations.append(_finding_location(path, row, workspace))
@@ -3895,7 +3913,7 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
             before_channels = set(raw_channels)
             common_channels = before_channels.intersection(scan.channels)
             if scan.review_key and scan.review_key == before_record.get("review_key"):
-                common_channels.difference_update((_COST_CHANNEL, _OBJECT_CHANNEL, _ACCESS_CHANNEL))
+                common_channels.difference_update((_COST_CHANNEL, _OBJECT_CHANNEL, _ACCESS_CHANNEL, _FRONT_CHANNEL))
             if before_record.get("available") is not True:
                 common_channels.clear()
 

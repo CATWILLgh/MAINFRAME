@@ -7,9 +7,29 @@ _LOOP_MARKERS = {
     '.rs': ('Regex', 'read_to_string'), '.kt': ('Regex', 'readLines'),
     '.java': ('Pattern', 'readAllLines'), '.php': ('array_search', 'array_merge'),
 }
+_FRONT = {
+    '.rs': ('Rust', 'Vec', 'remove', 'fn $F(..., mut $Q: Vec<$E>, ...)', ('!$Q.is_empty()',), 'let'),
+    '.java': ('Java', 'ArrayList', 'remove', '$R $F(..., ArrayList<$E> $Q, ...)', ('(!$Q.isEmpty())',), '$T'),
+    '.kt': ('Kotlin', 'ArrayList', 'removeAt', 'fun $F(..., $Q: ArrayList<$E>, ...)',
+            ('($Q.isNotEmpty())', '(!$Q.isEmpty())'), 'val'),
+    '.php': ('PHP', 'array', 'array_shift', 'function $F(..., array $Q, ...)', ('(!empty($Q))', '($Q)'), ''),
+}
+
+
+def _front_candidate(text, suffix):
+    if 'while' not in text:
+        return False
+    _, collection, method, *_ = _FRONT[suffix]
+    if collection not in text or method not in text:
+        return False
+    if suffix == '.php':
+        return re.search(r'\barray\s+\$\w+', text)
+    return re.search(rf'\.\s*{method}\s*\(\s*0\s*\)', text)
 
 
 def candidate(text, suffix):
+    if _front_candidate(text, suffix):
+        return True
     if suffix == '.php' and 'curl_multi_getcontent' in text and 'curl_multi_exec' in text:
         return True
     if 'Semaphore' in text and ('acquire' in text or 'withPermit' in text):
@@ -74,7 +94,48 @@ def _php(text):
     ]
 
 
+def _front(text, suffix):
+    if not _front_candidate(text, suffix):
+        return
+    if suffix == '.rs':
+        if re.search(r'\b(?:struct|type|enum|as|trait)\s+Vec\b|::\s*(?:Vec\b|\*)|[{,]\s*Vec\s*[,}]', text):
+            return
+    elif suffix == '.php':
+        if re.search(r'\bnamespace\b|\bfunction\s+&?\s*array_shift\b', text, re.I):
+            return
+    elif (not re.search(r'(?m)^\s*import\s+java\.util\.ArrayList\s*(?:;|$)', text)
+          or re.search(r'\b(?:class|interface|record|enum|object|typealias|as)\s+ArrayList\b'
+                       r'|(?<!java\.util)\.\s*ArrayList\b', text)):
+        return
+    # Match the first statement of a typed function and the entire loop body.
+    # A reassignment, early exit or additional mutation invalidates this shape.
+    lang, _, method, header, conditions, declaration = _FRONT[suffix]
+    call = '$REMOVE($Q)' if suffix == '.php' else '$Q.$REMOVE(0)'
+    end = '' if suffix == '.kt' else ';'
+    assigned = f'{declaration} $ITEM = {call}{end}'
+
+    def loops(*bodies):
+        return {'pattern-either': [{'pattern': f'{header} {{ while {condition} {{ {body} }}\n... }}'}
+                                   for condition in conditions for body in bodies]}
+
+    patterns = [
+        {'pattern-either': [
+            loops(call + end, f'$USE({call}){end}'),
+            {'patterns': [
+                loops(assigned, assigned + '\n$USE($ITEM)' + end),
+                _match('$ITEM', r'^\$\w+$' if suffix == '.php' else r'^\w+$'),
+                {'metavariable-comparison': {'metavariable': '$ITEM', 'comparison': 'str($ITEM) != str($Q)'}},
+            ]},
+        ]},
+        _match('$REMOVE', f'^{method}$'), {'focus-metavariable': '$REMOVE'},
+    ]
+    if suffix in ('.java', '.kt'):
+        patterns.append({'pattern-inside': 'import java.util.ArrayList;\n...'})
+    yield 'front', f'{lang} CPU: repeated front removal. Compare a queue or a single pass', patterns
+
+
 def _cpu(text, suffix):
+    yield from _front(text, suffix)
     if 'for' not in text:
         return
     if suffix == '.php':

@@ -21,10 +21,13 @@ _ASYNC_CONTEXTS = {_CLIENT: _CLIENT, "asyncpg.create_pool": _POOL}
 _TIMEOUT = "Python resilience: check the outer deadline for HTTP timeout=None"
 _CHECKOUT = "Python concurrency: check pool capacity before a second checkout"
 _REUSE = "Python concurrency: check if isolation permits client or pool reuse"
+FRONT = "Python CPU: each removal moves the list tail. Compare deque.popleft()"
 _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
 def candidate(text):
+    if "while" in text and ("pop" in text or "[" in text and "1" in text):
+        return True
     if "asyncpg" in text and "acquire" in text:
         return True
     if "asyncio" in text and "CancelledError" in text and "except" in text:
@@ -162,6 +165,45 @@ def _copy_loop(stmt, previous):
                   left=ast.Name(id=source), op=ast.Add(), right=ast.List(elts=[ast.Name(id=item)])))]):
             if target == dest == source and item == stmt.target.id and target not in {item, stmt.iter.id}:
                 yield stmt.body[0].lineno, "Python memory: consider append to avoid copying the growing list"
+
+
+def _front_loop(stmt, objects):
+    """Only unconditional front removal, with no other use of the queue."""
+    if not isinstance(stmt.test, ast.Name) or objects.get(stmt.test.id) != _LIST:
+        return
+    queue = stmt.test.id
+    step, *tail = stmt.body
+    match step:
+        case ast.Assign(targets=[ast.Name(id=item)], value=ast.Subscript(
+                value=ast.Name(id=name), slice=ast.Constant(value=index))) if (
+                item != queue and name == queue and type(index) is int and index == 0 and tail):
+            step, *tail = tail  # Skip a leading item = queue[0].
+    for action in tail:
+        if not isinstance(action, ast.Expr) or not isinstance(action.value, ast.Call):
+            return
+        if any(isinstance(n, (ast.Yield, ast.YieldFrom)) or isinstance(n, ast.Name) and n.id == queue
+               for n in ast.walk(action)):
+            return
+    match step:
+        case ast.Assign(targets=[ast.Name(id=target)], value=ast.Subscript(
+                value=ast.Name(id=source), slice=ast.Slice(
+                    lower=ast.Constant(value=start), upper=None, step=None))):
+            if target == source == queue and type(start) is int and start == 1:
+                yield step.lineno, FRONT
+            return
+        case ast.Expr(value=ast.Call(func=ast.Name(id=consumer), args=[arg], keywords=[])) if consumer != queue:
+            call = arg
+        case ast.Expr():
+            call = step.value
+        case ast.Assign(targets=[ast.Name(id=item)]) if item != queue:
+            call = step.value
+        case _:
+            return
+    match call:
+        case ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr="pop"),
+                      args=[ast.Constant(value=index)], keywords=[]):
+            if name == queue and type(index) is int and index == 0:
+                yield call.lineno, FRONT
 
 
 def _list_loop(stmt, objects, bound):
@@ -450,6 +492,8 @@ def _block(body, imports, objects, held=None, last=None):
                     yield from _iterate(stmt, objects)
             yield from _loop(stmt, {k: v for k, v in imports.items() if k not in changed}, objects, changed)
         elif isinstance(stmt, (ast.Try, ast.While)):
+            if isinstance(stmt, ast.While):
+                yield from _front_loop(stmt, objects)
             yield from _handler(stmt, imports, objects)
         elif isinstance(stmt, (ast.With, ast.AsyncWith)):
             call = stmt.items[0].context_expr

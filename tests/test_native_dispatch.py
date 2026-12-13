@@ -143,6 +143,8 @@ class NativeDispatchTests(unittest.TestCase):
 
     def test_database_companions_in_registered_desktop_callbacks(self):
         cases = {
+            "drain.ts": ("let queue = [...items];\nwhile (queue.length) { consume(queue[0]); "
+                         "queue = queue.slice(1); }\n", "Node memory:"),
             "sample.ts": ("import { Pool } from 'pg';\nconst pool = new Pool();\n"
                           "async function load() { return await pool.query('SELECT id FROM items "
                           "ORDER BY random() LIMIT 1'); }\n", "DB sampling:"),

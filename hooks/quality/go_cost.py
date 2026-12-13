@@ -21,6 +21,12 @@ def _concat_candidate(text):
             and re.search(r'(?:\bvar\s+\w+\s+string|:=\s*"")\s*(?:;\s*)?for\b', text))
 
 
+def _front_candidate(text):
+    return ("copy" in text and "len" in text and "for" in text
+            and re.search(r"\bcopy\s*\(\s*(\w+)\s*,\s*\1\s*\[\s*1\s*:\s*\]", text)
+            and re.search(r"\bfor\s+len\s*\(\s*\w+\s*\)\s*>\s*0\s*\{", text))
+
+
 _CANCEL = re.compile(r",\s*_\s*:?=\s*\w+\s*\.\s*With(?:Timeout|Cancel|Deadline)(?:Cause)?\s*\(")
 
 
@@ -44,7 +50,7 @@ def candidate(text):
         return True
     if "context" in text and _CANCEL.search(text):
         return True
-    if _copy_candidate(text) or _concat_candidate(text):
+    if _copy_candidate(text) or _concat_candidate(text) or _front_candidate(text):
         return True
     if "range" in text and (
         "regexp" in text and re.search(_CPU_BODY + r'(?:Must)?Compile\s*\(\s*["`]', text)
@@ -179,6 +185,17 @@ def _cpu_rules(text, imports, db):
 
 
 def _memory_rules(text, imports, db):
+    # A dot import can replace either builtin without an explicit binding.
+    if (_front_candidate(text) and all(db._unshadowed(text, name) for name in ("copy", "len"))
+            and not re.search(r'\bfunc\s+(?:copy|len)\b|(?:\bcopy|\blen|[\s(;]\.)\s*["`]', text)):
+        yield _rule("front", "tail copied per item. Compare a head index and check retention", [
+            _either("for len($Q) > 0 { " + read +
+                    "$COPY($Q, $Q[1:]); $Q = $Q[:len($Q)-1] }"
+                    for read in ("", "$USE($Q[0]); ")),
+            db._matches("$Q", db._SIMPLE), db._matches("$COPY", "^copy$"),
+            {"focus-metavariable": "$COPY"},
+        ], category="memory")
+
     if _concat_candidate(text) and not re.search(r"\btype\s+string\b", text):
         loop = "\nfor $I, $PART := range $PARTS { $OUT += $PART }\n"
         yield _rule("concat", "growing string copied in loop. Compare strings.Builder", [

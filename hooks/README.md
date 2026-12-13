@@ -695,6 +695,12 @@ flag selected same-collection searches and sorting after each append. PHP
 covers same-array searches. Go, Rust, Java and Kotlin check recompiled
 literal patterns. Preserve equality, first matches, error timing and order.
 
+For queue drains, check repeated tail copies in Go and JS/TS and front
+removal in known Python lists, Rust vectors, JVM array lists and PHP arrays.
+Require a narrow loop over the same collection. Cheap Go reslices and a JS
+`shift()` alone do not qualify. Check movement, retained storage and aliasing
+before replacing the data structure.
+
 For memory, check direct whole-file or result buffering and repeated
 copying of a growing result. Node file copies require literal paths or
 string-typed parameters. Inspect [peak live data](../skills/mainframe-testing/references/performance.md#bound-live-data)

@@ -60,7 +60,9 @@ cannot establish acceptance.
 
 Compare operation counts and CPU time at increasing input sizes. Look for
 repeated scans, sorts and loop-invariant work. Preserve ordering, duplicates,
-equality and error timing. Check index memory and invalidation before caching.
+equality and error timing. For queues, count elements moved or copied on
+each removal. Compare a cursor or deque while checking retained storage,
+aliasing and FIFO order. Check index memory and invalidation before caching.
 
 ## Bound live data
 

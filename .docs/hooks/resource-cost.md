@@ -17,6 +17,18 @@ manual inspection still matters.
   repeats with identical inputs. For immediate iteration over
   [fully buffered lines](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html#readAllLines(java.nio.file.Path)),
   confirm peak memory, stream lifetime and partial failure semantics.
+- [PostgreSQL](https://www.postgresql.org/docs/current/queries-limit.html)
+  and [SQLite](https://www.sqlite.org/rowvalue.html#scrolling_window_queries)
+  can compute rows that a page discards. Compare the chosen
+  [ordering plan](https://www.postgresql.org/docs/current/indexes-ordering.html)
+  on representative data. A random sort and a block sample can select
+  [different distributions](https://www.postgresql.org/docs/current/sql-select.html#SQL-FROM).
+- Draining a [Python list](https://docs.python.org/3/library/collections.html#collections.deque)
+  or [Rust vector](https://doc.rust-lang.org/std/vec/struct.Vec.html#method.remove)
+  from the front can move the remainder on each removal. Distinguish an
+  [array copy](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/slice)
+  from a [Go reslice](https://go.dev/wiki/SliceTricks). Check aliasing and
+  retained memory as well as work per item.
 - [Method connectivity](https://www.isys.uni-klu.ac.at/PDF/1995-0043-MHBM.pdf#page=9)
   motivates reviewing explicit linked groups. The minimum sizes and exclusions
   are local noise controls. A split needs evidence about actual responsibilities.

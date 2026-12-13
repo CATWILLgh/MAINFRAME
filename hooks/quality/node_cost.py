@@ -9,6 +9,7 @@ _SEARCH = "Node CPU: compare repeated array scans with an index preserving equal
 _SORT = "Node CPU: compare sorting once after the loop if order permits"
 _ACCUMULATE = "Node memory: compare copying the growing result with collecting chunks"
 _COPY = "Node memory: compare whole-file buffering with a direct file copy"
+_FRONT = "Node memory: tail copied per item. Compare a head index and check retention"
 _RACE = "Node resilience: a timer winning Promise.race does not abort fetch"
 _RETRY = "Node resilience: bound retries and back off after fetch failures"
 _SIGNAL = "Node resilience: pass the discarded timeout signal to fetch"
@@ -113,6 +114,12 @@ def _copies(text):
             and re.search(r"\.writeFile\s*\([^();]{1,192},\s*await\s+\w+\s*\.\s*readFile\s*\(", text))
 
 
+def _front(text):
+    return ("while" in text and "slice" in text and "..." in text
+            and re.search(r"\blet\s+\w+\s*=\s*\[\s*\.\.\.\s*\w+\s*\]\s*(?:;\s*)?while\s*\(", text)
+            and re.search(r"\b(\w+)\s*=\s*\1\s*\.\s*slice\s*\(\s*1\s*\)", text))
+
+
 def _grows(text):
     return (("[]" in text or "Buffer.alloc(0)" in text)
             and ("[..." in text or ".concat" in text)
@@ -128,6 +135,18 @@ def _shadowed(text, name):
 
 
 def _memory(text, db):
+    if _front(text):
+        def drain(read):
+            return db._either(*(f"let $Q = [...$SOURCE];\nwhile ($Q.length{test}) {{ {read}$Q = $Q.$SLICE(1); }}"
+                                for test in ("", " > 0")))
+
+        yield "front", _FRONT, [
+            {"pattern-either": [
+                drain(""), {"patterns": [drain("$USE($Q[0]); "), db._matches("$USE", db._NAME)]},
+            ]},
+            db._matches("$Q", db._NAME), db._matches("$SOURCE", db._NAME),
+            db._matches("$SLICE", "^slice$"), {"focus-metavariable": "$SLICE"},
+        ]
     if _copies(text):
         # A FileHandle may read or write from its current position instead.
         path = r"""^(?:'[^']+'|"[^"]+")$"""
@@ -233,7 +252,7 @@ def _two_checkouts(text):
 
 
 def candidate(text):
-    if _search(text) or _sort(text) or _copies(text) or _grows(text):
+    if _search(text) or _sort(text) or _copies(text) or _grows(text) or _front(text):
         return True
     if _fetch(text) and (_parallel(text) or _race(text) or _retry(text) or _signal(text) or _dispatch(text)):
         return True
