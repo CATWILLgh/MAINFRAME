@@ -19,7 +19,30 @@ def _typed(name, kind):
     return {"metavariable-type": {"metavariable": name, "type": kind}}
 
 
-def _jdbc(text, java):
+def _jdbc_access(text, java, access, prepare, connection):
+    if not access or "executeQuery" not in text:
+        return
+    if re.search(r"\b(?:class|interface|object|typealias|as|record|enum)\s+(?:Connection|Statement)\b"
+                 r"|\bimport\s+(?!java\.sql\.)[\w.]+\.Statement\b", text):
+        return
+    # A prepared statement must be consumed immediately, before any rebinding.
+    execute = "$P.executeQuery()" + (";" if java else "")
+    assigned = ("$R" if java else "val") + " $ROW = " + execute
+    for slug, regex, _ in access:
+        yield "access", slug, [
+            {"pattern-either": [
+                {"patterns": [{"pattern": "$ST.executeQuery($SQL)"}, _typed("$ST", "java.sql.Statement")]},
+                {"patterns": [connection, {"pattern-either": [
+                    {"pattern": "$C.createStatement().executeQuery($SQL)"},
+                    {"pattern": "$C.prepareStatement($SQL).executeQuery()"},
+                    {"pattern": prepare + "\n" + execute},
+                    {"pattern": prepare + "\n" + assigned},
+                ]}]},
+            ]}, _match("$SQL", regex), {"focus-metavariable": "$SQL"},
+        ]
+
+
+def _jdbc(text, java, access):
     # Reject foreign imports even when the package basename matches.
     if not re.search(r"(?m)^\s*import\s+java\.sql\.", text):
         return
@@ -38,10 +61,11 @@ def _jdbc(text, java):
             {"focus-metavariable": "$URL"},
         ]
 
-    if "prepareStatement" not in text:
-        return
     connection = _typed("$C", "java.sql.Connection")
     prepare = ("$T" if java else "val") + " $P = $C.prepareStatement($SQL)" + end
+    yield from _jdbc_access(text, java, access, prepare, connection)
+    if "prepareStatement" not in text:
+        return
     if "executeQuery" in text and "select" in text.lower():
         if "for" in text:
             loop = ("for ($X $K : $L) { $P.$SET(1, $K); $R $ROW = $P.executeQuery(); ... }" if java else
@@ -78,10 +102,23 @@ def _jdbc(text, java):
         ]
 
 
-def _pdo(text):
+def _pdo(text, access):
     if re.search(r"\b(?:class|interface|trait)\s+PDO\b|\bnamespace\s|\buse\s+[^;\n]+\bPDO\b", text):
         return
     connection = _typed("$C", "PDO")
+    if access and ("query" in text or "execute" in text):
+        # A nested assignment can invalidate the type even after the block.
+        params = set(re.findall(r"\bPDO\s+&?(\$\w+)", text))
+        if params.intersection(re.findall(r"(\$\w+)\s*=(?![=>])", text)):
+            access = ()
+        for slug, regex, _ in access:
+            yield "access", slug, [
+                {"pattern-either": [
+                    {"pattern": "$C->query($SQL)"},
+                    {"pattern": "$C->prepare($SQL)->execute()"},
+                    {"pattern": "$P = $C->prepare($SQL); $P->execute();"},
+                ]}, connection, _match("$SQL", regex), {"focus-metavariable": "$SQL"},
+            ]
     if "prepare" in text and not re.search(r"\bfn\s*\(", text):
         yield "resource", "statement", [
             {"pattern": "$C->prepare($SQL);"}, connection,
@@ -113,20 +150,22 @@ def _pdo(text):
                 ]
 
 
-def rules_for(text, suffix):
+def rules_for(text, suffix, *, access=()):
     php = suffix == ".php"
     language = "php" if php else "java" if suffix == ".java" else "kotlin"
     owner = "PDO" if php else "JDBC"
     hints = {**_HINTS, "resource": ("retain the prepared statement or remove unused work" if php else
                                   "scope the dropped connection and close it")}
     rules, labels = [], {}
-    for kind, name, patterns in (_pdo(text) if php else _jdbc(text, suffix == ".java")):
+    plans = {slug: label for slug, _, label in access}
+    for kind, name, patterns in (_pdo(text, access) if php else _jdbc(text, suffix == ".java", access)):
         if php:
             patterns.append({"pattern-not-inside": "$C = $V;\n..."})
-        key = f"mainframe.{language}.db-{name}"
-        labels[key] = f"{owner} DB {kind}: {hints[kind]}"
+        key = f"mainframe.access.{language}-{name}" if kind == "access" else f"mainframe.{language}.db-{name}"
+        labels[key] = plans[name] if kind == "access" else f"{owner} DB {kind}: {hints[kind]}"
         rules.append({
-            "id": key, "languages": [language], "message": hints[kind], "severity": "WARNING",
+            "id": key, "languages": [language], "message": plans[name] if kind == "access" else hints[kind],
+            "severity": "WARNING",
             "patterns": patterns, "options": {"go_deeper_stmt": False, "go_deeper_expr": False},
         })
     return rules, labels

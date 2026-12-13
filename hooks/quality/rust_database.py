@@ -63,13 +63,44 @@ def _waits(start, transaction):
     ]
 
 
-def rules_for(text):
+def _access(text, plans):
+    if not plans or "fetch_" not in text or "query" not in text or "Pool" not in text:
+        return
+    if re.search(r"\b(?:struct|enum|trait|type)\s+sqlx\b|[{,]\s*sqlx\s*[,}]", text):
+        return
+    # Semgrep strips qualifiers from owned parameter types. Accept a basename
+    # only if every use of that name in this file spells the SQLx path.
+    pools = []
+    for path in _POOLS:
+        if path not in text:
+            continue
+        name = path.split("::")[-1]
+        rest = re.sub(rf"(?<![\w:]){path}\b", "", text)
+        if re.search(rf"(?:::|\b(?:struct|type|as|enum)\b)\s*{name}\b", rest):
+            continue
+        pools.append(path)
+        if not re.search(rf"\b{name}\b", rest):
+            pools.append(name)
+    if not pools:
+        return
+    pool = _receiver(text, pools)
+    for slug, regex, label in plans:
+        yield slug, label, [
+            _either("sqlx::query($SQL).$FETCH($DB).await", "sqlx::query($SQL).$FETCH(&$DB).await"),
+            *pool, _matches("$SQL", regex), _matches("$FETCH", "^fetch_(one|optional|all)$"),
+            {"pattern-not-inside": "async { ... }"},
+            {"pattern-not-inside": "async move { ... }"},
+            {"focus-metavariable": "$SQL"},
+        ]
+
+
+def rules_for(text, *, access=()):
     rules = []
 
-    def add(key, label, patterns):
+    def add(key, label, patterns, *, plan=False):
         rules.append({
-            "id": "mainframe.rust.db-" + key, "languages": ["rust"],
-            "message": "Rust DB " + label, "severity": "WARNING", "patterns": patterns,
+            "id": ("mainframe.access.rust-" if plan else "mainframe.rust.db-") + key, "languages": ["rust"],
+            "message": label if plan else "Rust DB " + label, "severity": "WARNING", "patterns": patterns,
             "options": {"go_deeper_stmt": False, "go_deeper_expr": False},
         })
 
@@ -77,6 +108,9 @@ def rules_for(text):
         return [], {}
     # Semgrep resolves a local module or renamed import as the real crate.
     sqlx = "sqlx" in text and not re.search(r"\b(?:mod|as)\s+sqlx\b|::\s*sqlx\s*;", text)
+    if sqlx:
+        for rule in _access(text, access):
+            add(*rule, plan=True)
     begin = sqlx and "begin" in text and "Pool" in text
     if begin and re.search(r"\blet\s+_\s*=", text):
         pool = _receiver(text, _POOLS)

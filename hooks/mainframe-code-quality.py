@@ -2347,6 +2347,7 @@ def _semgrep_security_findings(
 _COST_CHANNEL = "resource-cost"
 _OBJECT_CHANNEL = "object-members-v1"
 _DB_CHANNEL = "database-advice"
+_ACCESS_CHANNEL = "db-plan-v1"
 _DB_OWNERS = {
     ".go": "go", ".py": "python", ".rs": "rust",
     **dict.fromkeys(_NODE_EXTENSIONS, "node"),
@@ -2412,6 +2413,7 @@ def _review(text, extension, issues, *, production=True):
     # findings look like new edits. Existing DB and security limits still apply.
     if len(text) > 128_000 or extension == ".py" and text.count("\n") >= 8_000:
         return _Review(channels, database)
+    channels |= {_ACCESS_CHANNEL}
     cost, structure = None, False
     try:
         cost = _cost_module(text, extension)
@@ -2493,16 +2495,23 @@ def _database_findings(text, extension, state=None, *, review=None):
     module = _database_module("statement" if owner in ("jdbc", "php") else owner)
     review = review or _review(text, extension, None)
     cost = review.cost
+    access = ()
+    if (review.database and _ACCESS_CHANNEL in review.channels
+            and (owner == "python" or re.search(r"(?i)\border\s+by\s+", text))):
+        access = _quality_module("sql_access").patterns(text, python=owner == "python")
     if owner == "python":
         lines = text.splitlines()
         return [_occurrence(label, line, "scanner", _line_excerpt(lines, line, line),
-                            channel=_COST_CHANNEL if is_cost else _DB_CHANNEL, blocking=False)
-                for is_cost, line, label in module.findings(text, cost, database=review.database, parse=_parse_python)]
+                            channel=(_ACCESS_CHANNEL if kind == "access" else
+                                     _COST_CHANNEL if kind else _DB_CHANNEL), blocking=False)
+                for kind, line, label in module.findings(
+                    text, cost, database=review.database, parse=_parse_python, access=access)]
 
     suffix = _DB_SUFFIXES.get(extension, extension)
     rules, labels = [], {}
     if review.database:
-        rules, labels = module.rules_for(text, suffix) if owner in ("jdbc", "php") else module.rules_for(text)
+        rules, labels = (module.rules_for(text, suffix, access=access) if owner in ("jdbc", "php")
+                         else module.rules_for(text, access=access))
     if cost:
         extra, messages = (cost.rules_for(text, module) if owner in ("go", "node")
                            else cost.rules_for(text, suffix, module))
@@ -2634,7 +2643,8 @@ def _parse_semgrep_findings(output: bytes, text: str, labels: dict[str, str], ch
                 row,
                 "scanner",
                 _line_excerpt(lines, row, end_row),
-                channel=(_COST_CHANNEL if rule_id.startswith("mainframe.cost.") else
+                channel=(_ACCESS_CHANNEL if rule_id.startswith("mainframe.access.") else
+                         _COST_CHANNEL if rule_id.startswith("mainframe.cost.") else
                          _SEMGREP_SECURITY_CHANNEL if rule_id in _SEMGREP_LABELS else
                          _GO_HOLD_CHANNEL if rule_id.startswith("mainframe.go.hold-") else
                          _GO_READ_CHANNEL if channel == _SEMGREP_GO_CHANNEL
@@ -2651,7 +2661,7 @@ def _parse_semgrep_findings(output: bytes, text: str, labels: dict[str, str], ch
 
 
 def _review_key(text, spans):
-    # Compare only advisory cost and cohesion. Retain string literals, which
+    # Compare advisory cost, access and cohesion. Retain string literals, which
     # can change imports and SQL. Keep comments visible to the marker guards.
     if spans:
         pieces, offset = [], 0
@@ -3655,7 +3665,7 @@ def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> st
     locations = []
     grouped = {}
     for path, row in rows:
-        if row.channel in {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL, _DB_CHANNEL, _COST_CHANNEL} and row.line is not None:
+        if row.channel in {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL, _DB_CHANNEL, _COST_CHANNEL, _ACCESS_CHANNEL} and row.line is not None:
             grouped.setdefault((path, row.label), set()).add(row.line)
         else:
             locations.append(_finding_location(path, row, workspace))
@@ -3885,7 +3895,7 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
             before_channels = set(raw_channels)
             common_channels = before_channels.intersection(scan.channels)
             if scan.review_key and scan.review_key == before_record.get("review_key"):
-                common_channels.difference_update((_COST_CHANNEL, _OBJECT_CHANNEL))
+                common_channels.difference_update((_COST_CHANNEL, _OBJECT_CHANNEL, _ACCESS_CHANNEL))
             if before_record.get("available") is not True:
                 common_channels.clear()
 

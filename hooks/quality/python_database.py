@@ -28,6 +28,10 @@ _POINT = re.compile(
 _EXIT = (ast.Return, ast.Break, ast.Raise)
 
 
+class _Instance(str):
+    """Distinguish a client's qualified type from a direct import of that type."""
+
+
 def _path(expr, names):
     if isinstance(expr, ast.Name):
         return names.get(expr.id, "")
@@ -52,40 +56,52 @@ def _kind(method, asynchronous):
     return _CURSOR.get(method, "")
 
 
-def _read(call, awaited, names):
-    """Return a literal point lookup and simple positional inputs only."""
+def _query(call, awaited, names):
+    """Resolve direct SQL execution before classifying the literal query."""
     if call and isinstance(call.func, ast.Attribute) and call.func.attr in {"fetchone", "fetchall"}:
         if awaited or call.args or call.keywords:
             return
         call, _, awaited = _call(call.func.value, names)
-    if not call or call.keywords or len(call.args) < 2 or not isinstance(call.func, ast.Attribute):
+    if not call or call.keywords or not call.args or not isinstance(call.func, ast.Attribute):
         return
     receiver = call.func.value
     if not isinstance(receiver, ast.Name):
         return
     kind = names.get(receiver.id)
+    if not isinstance(kind, _Instance):
+        return
     sql = call.args[0]
     if not isinstance(sql, ast.Constant) or not isinstance(sql.value, str):
         return
-    if len(sql.value) > 2048 or not _POINT.fullmatch(sql.value):
+    if len(sql.value) > 2048:
         return
-    markers = re.findall(r'\?|%s|\$\d+', sql.value)
     if awaited and kind in {"asyncpg.Connection", "asyncpg.Pool"}:
-        args = call.args[1:]
-        if call.func.attr not in {"fetchrow", "fetch", "fetchval"}:
+        if call.func.attr not in {"fetchrow", "fetch", "fetchval", "execute"}:
             return
+    elif (awaited or call.func.attr != "execute" or len(call.args) > 2
+          or kind not in {"sqlite3.Connection", "sqlite3.Cursor", "psycopg.Connection",
+                          "psycopg.Cursor", "psycopg2.extensions.cursor"}):
+        return
+    return call, sql.value, kind
+
+
+def _read(call, sql, kind):
+    """Return a literal point lookup and simple positional inputs only."""
+    if len(call.args) < 2 or not _POINT.fullmatch(sql):
+        return
+    markers = re.findall(r'\?|%s|\$\d+', sql)
+    if kind.startswith("asyncpg."):
+        if call.func.attr == "execute":
+            return
+        args = call.args[1:]
         if markers != [f"${i + 1}" for i in range(len(args))]:
             return
-    elif (not awaited and call.func.attr == "execute"
-          and kind in {"sqlite3.Connection", "sqlite3.Cursor", "psycopg.Connection",
-                       "psycopg.Cursor", "psycopg2.extensions.cursor"}):
-        if len(call.args) != 2 or not isinstance(call.args[1], (ast.List, ast.Tuple)):
+    else:
+        if not isinstance(call.args[1], (ast.List, ast.Tuple)):
             return
         args = call.args[1].elts
         if markers != ["?" if kind.startswith("sqlite3.") else "%s"] * len(args):
             return
-    else:
-        return
     roots = [arg.value if isinstance(arg, ast.Attribute) else arg for arg in args]
     if roots and all(isinstance(root, ast.Name) for root in roots):
         return call, {root.id for root in roots}, all(isinstance(arg, ast.Name) for arg in args)
@@ -127,7 +143,11 @@ def _invalidate(stmt, names, key, hold):
     """A branch can rebind a name, release a hold or pass its owner elsewhere."""
     for node in ast.walk(stmt):
         changed = _binding(node)
-        if changed:
+        if changed == "*":
+            # A wildcard import can replace any earlier client or module.
+            names.clear()
+            key = hold = ""
+        elif changed:
             names.pop(changed, None)
             if key == changed:
                 key = ""
@@ -140,7 +160,7 @@ def _invalidate(stmt, names, key, hold):
     return key, hold
 
 
-def _block(body, names, unused, key="", hold="", *, enclosing=None):
+def _block(body, names, unused, key="", hold="", *, enclosing=None, access=()):
     """Keep provenance local to a straight-line block. Drop it on uncertain joins."""
     previous = None
     last = None
@@ -174,13 +194,13 @@ def _block(body, names, unused, key="", hold="", *, enclosing=None):
                 local = {name: kind for name, kind in local.items()
                          if max(last.get(name, 0), last.get("*", 0)) <= stmt.lineno}
             if isinstance(stmt, ast.ClassDef):
-                yield from _block(stmt.body, names.copy(), unused, enclosing=local)
+                yield from _block(stmt.body, names.copy(), unused, enclosing=local, access=access)
             else:
                 annotations = names if enclosing is not None else local.copy()
                 for arg in ast.iter_child_nodes(stmt.args):
                     if isinstance(arg, ast.arg):
-                        local[arg.arg] = _path(arg.annotation, annotations)
-                yield from _block(stmt.body, local, unused)
+                        local[arg.arg] = _Instance(_path(arg.annotation, annotations))
+                yield from _block(stmt.body, local, unused, access=access)
             continue
 
         output = kind = ""
@@ -193,23 +213,29 @@ def _block(body, names, unused, key="", hold="", *, enclosing=None):
             kind = _kind(method, awaited)
             if method in _CONNECT and kind and (isinstance(stmt, ast.Expr) or output == "_" and unused):
                 if method == "asyncpg.Pool.acquire":
-                    yield call.lineno, "Python DB resource: use async with or release the pool checkout"
+                    yield False, call.lineno, "Python DB resource: use async with or release the pool checkout"
                 else:
-                    yield call.lineno, "Python DB resource: keep and close the discarded connection or pool"
+                    yield False, call.lineno, "Python DB resource: keep and close the discarded connection or pool"
             if hold and _wait(call, method, awaited):
                 # Arguments execute before the request and can release the owner.
                 key, hold = _invalidate(call, names, key, hold)
                 if hold:
-                    yield call.lineno, f"Python DB wait: move HTTP or sleep outside the {hold} if safe"
-            read = _read(call, awaited, names)
+                    yield False, call.lineno, f"Python DB wait: move HTTP or sleep outside the {hold} if safe"
+            query = _query(call, awaited, names)
+            if query and access:
+                execution, sql, _ = query
+                for _, pattern, label in access:
+                    if re.fullmatch(pattern, sql):
+                        yield "access", execution.lineno, label
+            read = query and _read(*query)
             if read:
                 lookup, roots, stable = read
                 if key in roots:
-                    yield lookup.lineno, "Python DB per-item: measure query count and consider batching"
+                    yield False, lookup.lineno, "Python DB per-item: measure query count and consider batching"
                 elif stable:
                     signature = ast.dump(expr)
                     if signature == prior:
-                        yield lookup.lineno, "Python DB repeat: check freshness before reusing this lookup"
+                        yield False, lookup.lineno, "Python DB repeat: check freshness before reusing this lookup"
                     if (output and output not in roots) or isinstance(stmt, ast.Expr):
                         previous = signature
         elif isinstance(stmt, (ast.With, ast.AsyncWith)):
@@ -228,29 +254,29 @@ def _block(body, names, unused, key="", hold="", *, enclosing=None):
                 if item.optional_vars:
                     key, active = _invalidate(item.optional_vars, local, key, active)
                 if isinstance(item.optional_vars, ast.Name):
-                    local[item.optional_vars.id] = kind
-            yield from _block(stmt.body, local, unused, key, active)
+                    local[item.optional_vars.id] = _Instance(kind)
+            yield from _block(stmt.body, local, unused, key, active, access=access)
         elif isinstance(stmt, (ast.For, ast.AsyncFor)):
             local = names.copy()
             _invalidate(stmt.target, local, key, hold)
             simple = isinstance(stmt.target, ast.Name) and isinstance(stmt.iter, ast.Name)
             item_key = stmt.target.id if simple else ""
-            yield from _block(stmt.body, local, unused, item_key, hold)
+            yield from _block(stmt.body, local, unused, item_key, hold, access=access)
         elif isinstance(stmt, (ast.If, ast.Try, ast.While)):
             if isinstance(stmt, (ast.If, ast.While)):
                 key, hold = _invalidate(stmt.test, names, key, hold)
-            yield from _block(stmt.body, names.copy(), unused, key, hold)
+            yield from _block(stmt.body, names.copy(), unused, key, hold, access=access)
             if isinstance(stmt, ast.If):
-                yield from _block(stmt.orelse, names.copy(), unused, key, hold)
+                yield from _block(stmt.orelse, names.copy(), unused, key, hold, access=access)
 
         if isinstance(stmt, _EXIT):
             break
         key, hold = _invalidate(stmt, names, key, hold)
         if output and kind:
-            names[output] = kind
+            names[output] = _Instance(kind)
 
 
-def findings(text, cost=None, *, database=True, parse=None):
+def findings(text, cost=None, *, database=True, parse=None, access=()):
     database = database and any(marker in text for marker in (
         "connect", "create_pool", "acquire", "execute", "fetch", "sleep", "requests", "httpx"))
     if not database and not cost:
@@ -262,8 +288,7 @@ def findings(text, cost=None, *, database=True, parse=None):
         if database:
             unused = not any(isinstance(n, ast.Name) and n.id == "_" and isinstance(n.ctx, ast.Load)
                              for n in ast.walk(tree))
-            for line, label in _block(tree.body, {}, unused):
-                yield False, line, label
+            yield from _block(tree.body, {}, unused, access=access)
         if cost:
             for line, label in cost.findings(tree):
                 yield True, line, label

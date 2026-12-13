@@ -106,6 +106,11 @@ relevant concurrency and bound affected cost. Read scans are irrelevant here.
   statistics or row-estimate errors. An index scan can be slower than a table
   scan. Accept a justified plan that meets the result and cost budget. Forcing
   index use is a diagnostic experiment, not acceptance evidence.
+- For deep pages, compare rows visited on early and late pages. Before
+  switching to a cursor, prove deterministic ordering with a unique tie-breaker,
+  null handling and behavior across concurrent changes. Preserve random page
+  access where required. For random samples, check scan and sort work, sample
+  size, filters and selection probabilities before changing algorithms.
 - Compare affected insert/update/delete throughput and latency, index size,
   WAL/I/O and maintenance cost where relevant. Included or frequently changed
   columns can increase storage and write work. Do not judge a read improvement

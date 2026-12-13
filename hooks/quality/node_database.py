@@ -38,6 +38,7 @@ _CLIENT = {"pattern-either": [
     _pg("Client", "$DB"),
     {"patterns": [_POOL, {"pattern-inside": "const $DB = await $POOL.connect();\n..."}]},
 ]}
+_PG_QUERY = {"pattern-either": [_pg("Pool", "$DB"), _CLIENT]}
 _PRISMA = {"pattern-either": [
     {"pattern-inside": f"import {{ PrismaClient{alias} }} from '@prisma/client';\n...\n"
                        f"const $DB = new {constructor}(...);\n..."}
@@ -64,7 +65,7 @@ def _checkout():
 
 def _reads(prisma, loop, repeat):
     # Serial awaits only. Promise.all and same-tick Prisma lookups may batch.
-    owner = _PRISMA if prisma else {"pattern-either": [_pg("Pool", "$DB"), _CLIENT]}
+    owner = _PRISMA if prisma else _PG_QUERY
     constraint = _matches("$METHOD", f"^{_FIND}$") if prisma else _matches("$SQL", _SELECT)
     name = "prisma" if prisma else "pg"
     if loop:
@@ -152,11 +153,29 @@ def _checks(text):
             yield from _waits(text, True)
 
 
-def rules_for(text):
-    rules = [
-        {"id": "mainframe.node.db-" + key, "languages": ["javascript", "typescript"],
-         "severity": "WARNING", "message": label, "patterns": patterns,
-         "options": {"constant_propagation": False, "go_deeper_stmt": False, "go_deeper_expr": False}}
-        for key, label, patterns in _checks(text)
-    ]
+def _rule(key, label, patterns):
+    return {"id": key, "languages": ["javascript", "typescript"],
+            "severity": "WARNING", "message": label, "patterns": patterns,
+            "options": {"constant_propagation": False, "go_deeper_stmt": False, "go_deeper_expr": False}}
+
+
+def _local_loaders():
+    # Semgrep normalizes require("pg") even for a locally supplied loader.
+    for arg in ("require", "require: $TYPE", "{require}"):
+        yield {"pattern-not-inside": f"function $F(..., {arg}, ...) {{ ... }}"}
+        yield {"pattern-not-inside": f"(..., {arg}, ...) => {{ ... }}"}
+    for binding in ("const require = $X;", "const {require} = $X;", "function require(...) { ... }",
+                    "import require from '$X';", "import {require} from '$X';"):
+        yield {"pattern-not-inside": binding + "\n..."}
+
+
+def rules_for(text, *, access=()):
+    rules = [_rule("mainframe.node.db-" + key, label, patterns) for key, label, patterns in _checks(text)]
+    if access and "query" in text and "new" in text and re.search(r"""['"]pg['"]""", text):
+        shadows = list(_local_loaders()) if re.search(r"""\brequire\s*\(\s*['"]pg['"]""", text) else []
+        for slug, regex, label in access:
+            rules.append(_rule("mainframe.access.pg-" + slug, label, [
+                _PG_QUERY, {"pattern": "$DB.query($SQL, ...)"}, *shadows,
+                _matches("$SQL", r"""^['"]"""), _matches("$SQL", regex),
+            ]))
     return rules, {rule["id"]: rule["message"] for rule in rules}

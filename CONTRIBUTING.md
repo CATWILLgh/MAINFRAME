@@ -270,6 +270,9 @@ CPU and buffering costs, disconnected member groups, cancellation, dispatch
 order, Node security under contention and unavailable checks. Verify registered
 commands in fresh profiles using the managed Semgrep.
 Expect one combined advisory, silent replay and no block on completion.
+Hook discovery runs `test_access_*.py` for direct SQL, dynamic statements,
+wrong receivers, unchanged results and the pagination boundary. Verify
+`quality/sql_access.py` via `test_database_companions_in_registered_desktop_callbacks`.
 
 For optional callback timings, put the original Fallow, Oxlint and Semgrep
 executables first on PATH. The [probe](tests/probes/quality_budget.py) uses

@@ -143,6 +143,12 @@ class NativeDispatchTests(unittest.TestCase):
 
     def test_database_companions_in_registered_desktop_callbacks(self):
         cases = {
+            "sample.ts": ("import { Pool } from 'pg';\nconst pool = new Pool();\n"
+                          "async function load() { return await pool.query('SELECT id FROM items "
+                          "ORDER BY random() LIMIT 1'); }\n", "DB sampling:"),
+            "page.py": ('import sqlite3\ndb = sqlite3.connect(path)\n'
+                        'rows = db.execute("SELECT id FROM items ORDER BY id LIMIT 25 OFFSET 10000").fetchall()\n',
+                        "DB pagination:"),
             "group.py": ("class Handler:\n" + "".join(
                 f"    def run{i}(self, n):\n        self.{field} += n\n        return self.{field}\n"
                 for i, field in enumerate(["first"] * 4 + ["second"] * 4)), "Python structure:"),

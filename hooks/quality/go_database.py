@@ -260,7 +260,7 @@ def _hold_rules(text, imports, first):
                     yield rule
 
 
-def rules_for(text):
+def rules_for(text, *, access=()):
     discard = _GO_DB_DISCARD.search(text)
     # Text can only rule out an expensive scan. Semgrep must prove the match.
     first = _SELECT.search(text) if "Query" in text else None
@@ -268,7 +268,7 @@ def rules_for(text):
     loops = reads and "for" in text and _LOOP_SOURCE.search(text)
     repeat = reads and text.count("Scan") >= 2 and _SELECT.search(text, first.end())
     acquisition = _ACQUIRE.search(text) if "net/http" in text or "Sleep" in text or "After" in text else None
-    if not (discard or loops or repeat or acquisition):
+    if not (discard or loops or repeat or acquisition or (access and first)):
         return [], {}
     calls = {}
     in_loop = set()
@@ -294,12 +294,20 @@ def rules_for(text):
                     hint = _GO_DB_HINTS[method.removesuffix("Context").removesuffix("Tx")]
                     labels[key] = prefix + hint
                     rules.append(_typed_rule(alias, types, key, hint, [_discard(method)]))
-                if not reads or not method.startswith("Query"):
+                if not (reads or access) or not method.startswith("Query"):
                     continue
                 # A prepared sql.Stmt takes bindings only, never SQL text.
                 receivers = types.replace(" *Stmt", "")
                 context = "$CTX, " if package != "sql" or method.endswith("Context") else ""
                 call = f"$DB.{method}({context}$SQL"
+                for slug, regex, label in access:
+                    rule_id = f"mainframe.access.go-{package}-{method.lower()}-{slug}"
+                    rule = _typed_rule(alias, receivers, rule_id, label, [
+                        {"pattern": call + ", ...)"}, _matches("$SQL", regex),
+                    ])
+                    rule["options"] = {"constant_propagation": False}
+                    labels[rule_id] = label
+                    rules.append(rule)
                 if method in in_loop:
                     labels[key + "-loop"] = prefix + _PER_ITEM
                     loop = _typed_rule(alias, receivers, key + "-loop", _PER_ITEM, _per_item(call))

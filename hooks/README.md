@@ -588,7 +588,17 @@ actual path before changing release, batching or transaction boundaries.
 | [Java, Kotlin and PHP](quality/statement_database.py) | Dropped JDBC connections or PDO prepares, prepared point reads, selected synchronous calls after a JDBC write with autocommit disabled or a PDO transaction start. |
 | [Go](quality/go_database.py) | See the resource, read and wait patterns below. |
 
-Python uses the standard AST on candidates up to 128,000 characters and
+[SQL access advice](quality/sql_access.py) checks direct literal single-table
+reads on known clients. Review ordered pages skipping 10,000 or more rows
+and `ORDER BY random() LIMIT n`. This threshold selects reviews, not a query
+budget. Skip dynamic SQL, joins and wrappers. For Node, require plain
+single or double quotes. Verify
+[actual plans and result semantics](../skills/mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
+No database access or separate analyzer pass is required.
+
+Python shares one successful parse per single-file edit across docstrings,
+growth and eligible deferred checks. Revalidate the source revision first.
+Release trees between files and edits. Python database analysis covers up to 128,000 characters and
 fewer than 8,000 newlines. Other stacks share eight native Semgrep slots per private
 adapter state directory. Use one process per candidate snapshot with a
 two-second limit inside the five-second edit budget. Defer DB work until
