@@ -150,6 +150,10 @@ The native launchers use the shared runtime path. Plan reports missing support
 without mutation. Apply and verify check the actual executable and report its
 version. Preparation and verification check executable versions and required
 modules; newer stable candidates also pass bounded compatibility samples.
+Both Desktop installers ship [Go database rules](../../../hooks/quality/go_database.py)
+under `detectors/quality/` with the code-quality hook. They reuse managed
+Semgrep without a Go SDK, Rust acceleration or repository dependencies.
+Keep its compatibility sample sensitive to both resource and read advice.
 Keep hook execution bounded with isolated scanner configuration and disabled
 telemetry. Check a new tool release against the full hook suite before raising
 the tested minimum or changing the provisioned release.

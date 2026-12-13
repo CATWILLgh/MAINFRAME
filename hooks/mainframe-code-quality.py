@@ -36,10 +36,11 @@ import ast
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
-from functools import partial
+from functools import lru_cache, partial
 from itertools import islice
 import fcntl
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -1067,6 +1068,7 @@ _NODE_CORRECTNESS_CHANNEL = "node-correctness-advice"
 _NODE_TEST_CHANNEL = "node-test-advice"
 _SEMGREP_SECURITY_CHANNEL = "semgrep-security-advice"
 _SEMGREP_GO_CHANNEL = "semgrep-go-advice"
+_GO_READ_CHANNEL = "go-read-advice"
 _SYNTAX_CHANNEL = "syntax"
 _DUPLICATE_KEY_CHANNEL = "duplicate-key"
 _WORKFLOW_DIRECTORY = (".github", "workflows")
@@ -1234,92 +1236,6 @@ _SEMGREP_EXEC_CANDIDATE = re.compile(
     r"[\s\S]{0,400}?\.exec(?:Sync)?\s*\("
 )
 _SEMGREP_TLS_CANDIDATE = re.compile(r"\brejectUnauthorized\s*:\s*false\b")
-# Group methods by actual receiver. Each candidate snapshot gets one Semgrep process.
-_GO_DB_APIS = {
-    "database/sql": ("sql", {
-        "Query QueryRow": "*DB *Tx *Stmt",
-        "QueryContext QueryRowContext": "*DB *Conn *Tx *Stmt",
-        "Begin Conn Prepare": "*DB",
-        "BeginTx PrepareContext": "*DB *Conn",
-    }),
-    "github.com/jackc/pgx/v5/pgxpool": ("pgxpool", {
-        "Query QueryRow Begin BeginTx SendBatch": "*Pool *Conn",
-        "Acquire": "*Pool",
-    }),
-    "github.com/jackc/pgx/v5": ("pgx", {
-        "Query QueryRow Begin SendBatch": "*Conn Tx",
-        "BeginTx": "*Conn",
-    }),
-}
-_GO_DB_HINTS = {
-    "Query": "call rows.Close and check rows.Err, or use Exec if no rows are needed",
-    "QueryRow": "call Scan and check its error to finish the query",
-    "Begin": "keep the transaction and ensure Commit or Rollback on every path",
-    "Conn": "return the connection with Close after use",
-    "Acquire": "return the connection with Release after use",
-    "Prepare": "keep the statement and Close it after use",
-    "SendBatch": "Close batch results and check the error before reusing the connection",
-}
-_GO_DB_DISCARD = re.compile(r"\b_\s*(?:,(?!\s*\w+\s*:?=\s*range\b)|=[^=])")
-_GO_DB_METHODS = {name for _, groups in _GO_DB_APIS.values() for names in groups for name in names.split()}
-_GO_DB_CALL = re.compile(r"\.\s*(" + "|".join(sorted(_GO_DB_METHODS)) + r")\s*\(")
-_GO_HEADER = re.compile(r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"[^"\n]*"|`[^`]*`|\w+|[^\s]')
-
-
-def _go_db_imports(text):
-    # Semgrep resolves both aliases and package basenames. A foreign path with
-    # the same last segment can satisfy an otherwise correct type constraint.
-    imports = {}
-    previous = ""
-    for match in _GO_HEADER.finditer(text):
-        token = match[0]
-        if token in {"const", "var", "type", "func"}:
-            break
-        if token.startswith(("//", "/*")):
-            continue
-        if token.startswith(('"', "`")):
-            path = token[1:-1]
-            if "\\" in path:
-                return
-            default = re.sub(r"/v[0-9]+$", "", path).rsplit("/", 1)[-1]
-            alias = previous if previous not in {"import", "(", ";", ""} else default
-            imports[path] = (alias, default)
-            previous = ""
-        else:
-            previous = token
-    for path, (alias, _) in imports.items():
-        if path not in _GO_DB_APIS or alias == "_" or not re.fullmatch(r"[a-zA-Z_]\w*", alias):
-            continue
-        if not any(alias in names for other, names in imports.items() if other != path):
-            yield alias, *_GO_DB_APIS[path]
-
-
-def _go_db_rule(alias, receiver_types, method, rule_id, hint):
-    call = f"$DB.{method}(...)"
-    if method.startswith("QueryRow") or method == "SendBatch":
-        discard = {"pattern": f"_ = {call}"}
-    else:
-        assign = f"$RESOURCE, $ERR := {call}\n"
-        # A short declaration can reuse a variable already captured by a cleanup.
-        named = {"patterns": [
-            {"pattern-either": [
-                {"pattern": assign + "_ = $RESOURCE\nreturn $ERR"},
-                {"pattern": assign + "if $ERR != nil { return $ERR }\n_ = $RESOURCE\nreturn nil"},
-            ]},
-            {"pattern-not-inside": "func $F(...) { ...; var $RESOURCE $TYPE; ... }"},
-            {"pattern-not-inside": "func $F(...) { ...; defer $G(...); ... }"},
-            {"pattern-not-inside": "func $F(...) { ...; $G(..., func(...) { ... }, ...); ... }"},
-        ]}
-        discard = {"pattern-either": [{"pattern": f"_, $ERR = {call}"}, named]}
-    types = [("*" if t.startswith("*") else "") + alias + "." + t.lstrip("*")
-             for t in receiver_types.split()]
-    return {
-        "id": rule_id, "languages": ["go"], "message": hint, "severity": "WARNING",
-        "patterns": [
-            discard,
-            {"metavariable-type": {"metavariable": "$DB", "types": types}},
-        ],
-    }
 
 
 def _state_key(name: str) -> str:
@@ -2295,23 +2211,51 @@ def _semgrep_security_findings(
     return _semgrep_findings(text, extension, _SEMGREP_CONFIG, _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL)
 
 
-def _go_db_findings(text: str) -> list[Occurrence]:
-    if not any(path in text for path in _GO_DB_APIS) or not _GO_DB_DISCARD.search(text):
-        return []
-    calls = {match[1] for match in _GO_DB_CALL.finditer(text)}
-    if not calls:
-        return []
-    rules, labels = [], {}
-    for alias, package, groups in _go_db_imports(text):
-        for methods, types in groups.items():
-            for method in sorted(calls.intersection(methods.split())):
-                key = f"mainframe.go.{package}-{method.lower()}"
-                hint = _GO_DB_HINTS[method.removesuffix("Context").removesuffix("Tx")]
-                labels[key] = f"Go {package}.{method}: {hint}"
-                rules.append(_go_db_rule(alias, types, method, key, hint))
+@lru_cache(maxsize=1)
+def _go_database_rules():
+    path = Path(__file__).parent / "quality/go_database.py"
+    if path.parent.is_symlink() or path.is_symlink():
+        raise RuntimeError("linked Go rules")
+    spec = importlib.util.spec_from_file_location("mainframe_go_database", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.rules_for
+
+
+@contextmanager
+def _go_scan_slot(state: Path | None):
+    """Bound concurrent native scans per private adapter state, across processes."""
+    deadline = _SCAN_DEADLINE.get()
+    if state is None or deadline is None:
+        yield  # Isolated analyzer probe outside a hook.
+        return
+    # Use the existing short-lived claim lifecycle, including stale cleanup.
+    # Rotate the first choice so simultaneous edits spread across the slots.
+    slots = [state / (hashlib.sha256(f"go-db-slot:{i}".encode()).hexdigest()[:32] + ".json.lock")
+             for i in range(8)]
+    offset, attempts = os.getpid(), len(slots)
+    while time.monotonic() < deadline:
+        for _ in range(attempts):
+            offset += 1
+            with _try_claim(slots[offset % len(slots)], lease=False) as acquired:
+                if acquired:
+                    yield
+                    return
+        # Sweep once, then probe a pair per tick to limit filesystem contention.
+        attempts = 2
+        time.sleep(min(0.025, max(0, deadline - time.monotonic())))
+    raise _ScanBudgetExpired("Go database scan admission timed out")
+
+
+def _go_db_findings(text: str, state: Path | None = None) -> list[Occurrence]:
+    try:
+        rules, labels = _go_database_rules()(text)
+    except (ImportError, SyntaxError) as error:
+        raise RuntimeError("invalid Go rules") from error
     if not rules:
         return []
-    return _semgrep_findings(text, ".go", {"rules": rules}, labels, _SEMGREP_GO_CHANNEL, native=True)
+    with _go_scan_slot(state):
+        return _semgrep_findings(text, ".go", {"rules": rules}, labels, _SEMGREP_GO_CHANNEL, native=True)
 
 
 def _semgrep_findings(
@@ -2412,7 +2356,8 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
                 row,
                 "scanner",
                 _line_excerpt(lines, row, end_row),
-                channel=channel,
+                channel=(_GO_READ_CHANNEL if channel == _SEMGREP_GO_CHANNEL
+                         and rule_id.endswith(("-loop", "-repeat")) else channel),
                 blocking=False,
             )
         )
@@ -2516,15 +2461,15 @@ def _ensure_private_directory(path: Path) -> None:
 
 
 @contextmanager
-def _try_claim(lock: Path):
-    """Keep the original mkdir protocol. Only reclaim a stale, unlocked inode."""
+def _try_claim(lock: Path, *, lease=True):
+    """Keep the legacy mkdir lease for state. Scan slots only need a live flock."""
     stale = None
     try:
         lock.mkdir(mode=0o700)
     except FileExistsError:
         try:
             stale = lock.lstat()
-            if time.time() - stale.st_mtime <= LOCK_MAX_AGE_SECONDS:
+            if lease and time.time() - stale.st_mtime <= LOCK_MAX_AGE_SECONDS:
                 yield False
                 return
         except FileNotFoundError:
@@ -2823,14 +2768,8 @@ def _scan_source(
             channels.update(syntax_channels)
             if issue:
                 issues.append(issue)
-        if extension == ".go":
-            try:
-                rows.extend(_go_db_findings(text))
-                channels.add(_SEMGREP_GO_CHANNEL)
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                issues.append(ScanIssue(
-                    "scanner:semgrep-go", "Semgrep Go database review was unavailable for a candidate Go edit.",
-                ))
+        if extension == ".go" and "database/sql" not in text and "github.com/jackc/pgx/v5" not in text:
+            channels.update((_SEMGREP_GO_CHANNEL, _GO_READ_CHANNEL))
         channel, findings, issue = _scan_file_advice(text, extension, path, workspace)
         if channel:
             channels.add(channel)
@@ -2887,7 +2826,31 @@ def _revision_matches(path: Path, workspace: Path, revision: str | None) -> bool
     return source is not None and source.revision == revision
 
 
-def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float) -> dict[Path, ScanResult]:
+def _add_go_advice(scans, workspace, deadline, state):
+    # Finish core checks for every file before waiting for a shared scan slot.
+    token = _SCAN_DEADLINE.set(deadline)
+    try:
+        for path, scan in scans.items():
+            if path.suffix.lower() != ".go" or scan.revision is None or _SEMGREP_GO_CHANNEL in scan.channels:
+                continue
+            try:
+                if time.monotonic() >= deadline:
+                    raise _ScanBudgetExpired("Go review has no remaining edit budget")
+                source = _read_source(path, workspace)
+                if source is None or source.revision != scan.revision:
+                    raise ValueError("Go review snapshot changed after core scanning")
+                rows = _go_db_findings(source.text, state)
+                scans[path] = scan._replace(rows=scan.rows + rows,
+                                            channels=scan.channels | {_SEMGREP_GO_CHANNEL, _GO_READ_CHANNEL})
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                issue = ScanIssue("scanner:semgrep-go", "Semgrep Go database review was unavailable for a candidate Go edit.")
+                scans[path] = scan._replace(issues=scan.issues + (issue,))
+    finally:
+        _SCAN_DEADLINE.reset(token)
+
+
+def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
+                     state: Path | None = None) -> dict[Path, ScanResult]:
     # State serialization sorts paths. Keep growth-only files behind established checks on both passes.
     scans = {}
     deferred = []
@@ -2918,6 +2881,7 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float) ->
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
     finally:
         _SCAN_DEADLINE.reset(token)
+    _add_go_advice(scans, workspace, deadline, state)
     for path in deferred:
         scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline)
     _add_native_growth(scans, workspace, deadline)
@@ -3159,7 +3123,7 @@ def capture_before(
                     "The edit named more code paths than one bounded hook pass can inspect.",
                 )
             )
-        for selected_path, scan in _read_edit_scans(selected, workspace, deadline).items():
+        for selected_path, scan in _read_edit_scans(selected, workspace, deadline, path.parent).items():
             issues.extend(scan.issues)
             snapshots[str(selected_path)] = {
                 "available": scan.revision is not None,
@@ -3246,7 +3210,18 @@ def _advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
 
 
 def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
-    locations = [_finding_location(path, row, workspace) for path, row in rows]
+    locations = []
+    reads = {}
+    for path, row in rows:
+        if row.channel == _GO_READ_CHANNEL and row.line is not None:
+            reads.setdefault((path, row.label), set()).add(row.line)
+        else:
+            locations.append(_finding_location(path, row, workspace))
+    for (path, label), lines in reads.items():
+        numbers = ",".join(map(str, sorted(lines)[:MAX_MESSAGE_ROWS]))
+        if len(lines) > MAX_MESSAGE_ROWS:
+            numbers += f" (+{len(lines) - MAX_MESSAGE_ROWS})"
+        locations.append(f"{_display_path(path, workspace)}:{numbers} — {label}")
     body = _bounded_locations(locations)
     if any(row.channel != _SEMGREP_SECURITY_CHANNEL for _, row in rows):
         return (
@@ -3420,7 +3395,7 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
                 continue
             before_record = {**before_record, "verified": source.revision}
         before_records[file_path] = before_record
-    scanned = _read_edit_scans(before_records, workspace, deadline)
+    scanned = _read_edit_scans(before_records, workspace, deadline, path.parent)
     issues.extend(issue for scan in scanned.values() for issue in scan.issues)
 
     new_rows: list[tuple[Path, Occurrence]] = []

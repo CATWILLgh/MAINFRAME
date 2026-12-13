@@ -58,15 +58,23 @@ def _analyzer(root: Path, workspace: Path, tool: str) -> bool:
             'func work(pool *pgxpool.Pool, db *s.DB) error {\n'
             '  _, err := pool.Query(ctx, "SELECT 1")\n'
             '  _, _ = db.BeginTx(ctx, nil)\n'
-            '  _ = db.QueryRow("SELECT 1").Scan(&value)\n  return err\n}\n'
+            '  _ = db.QueryRow("SELECT 1").Scan(&value)\n'
+            '  for _, id := range ids {\n'
+            '    if err := db.QueryRow("SELECT v FROM t WHERE k=?", id).Scan(&v); err != nil { return err }\n'
+            '  }\n'
+            '  pool.QueryRow(ctx, "SELECT v FROM t WHERE k=$1", key).Scan(&v)\n'
+            '  pool.QueryRow(ctx, "SELECT v FROM t WHERE k=$1", key).Scan(&other)\n'
+            '  return err\n}\n'
         )
         findings = quality._go_db_findings(go)
-        if len(findings) != 2:
+        if len(findings) != 4:
             return False
         checks = (
             (quality._semgrep_security_findings(tls, ".mts"), "JavaScript security review:", 1),
             (findings, "Go pgxpool.Query:", 5),
             (findings, "Go sql.BeginTx:", 6),
+            (findings, "Go sql.QueryRow: per-item", 9),
+            (findings, "Go pgxpool.QueryRow: possible repeated", 11),
         )
     elif tool == "yamllint":
         checks = (

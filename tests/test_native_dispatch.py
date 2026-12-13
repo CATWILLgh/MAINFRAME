@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from installer import runtime
 from installer.codex import Codex, CURRENT_DESKTOP_RUNTIME as CODEX
 from installer.zcode import ZCode, CURRENT_DESKTOP_RUNTIME as ZCODE, hook_registration, TODO_HOOK
 from installer.core import Conflict, digest, transact
@@ -138,6 +139,57 @@ class NativeDispatchTests(unittest.TestCase):
             return shlex.split(hook["command"]) if product == "codex" else [hook["command"], *hook["args"]]
 
         return command
+
+    def test_go_read_rules_ship_with_standard_desktop_callbacks(self):
+        # Prepare the real shared shim, then remove Semgrep from the caller's PATH.
+        with patch.object(runtime, "_managed_python", side_effect=AssertionError("install Semgrep before tests")):
+            self.assertTrue(runtime.ensure(self.home, ("semgrep",))["ready"])
+        self.assertTrue(runtime._check_analyzer("semgrep", runtime.runtime_bin(self.home) / "semgrep"))
+        clean_path = os.pathsep.join(folder for folder in os.defpath.split(os.pathsep)
+                                     if not shutil.which("semgrep", path=folder))
+        environment = dict(os.environ, PATH=clean_path or str(self.home), HOME=str(self.home), PYTHONPATH="")
+        for product in ("codex", "zcode"):
+            with self.subTest(product=product):
+                adapter = self.adapter(product)
+                self.apply(adapter)
+                command = self.quality_commands(adapter, product)
+                project = self.home / ("project-" + product)
+                project.mkdir()
+                path = project / "store.go"
+                source = (
+                    'package store\nimport "database/sql"\n'
+                    'func work(db *sql.DB, ids []int) {\n'
+                    '  for _, id := range ids {\n'
+                    '    db.QueryRow("SELECT name FROM customers WHERE id = ?", id).Scan(&name)\n'
+                    '  }\n'
+                    '  _, _ = db.Begin()\n}\n'
+                )
+                data = dict(session_id="test", tool_use_id="add", cwd=str(project))
+                if product == "codex":
+                    patch_text = ("*** Begin Patch\n*** Add File: store.go\n"
+                                  + "".join("+" + line for line in source.splitlines(True))
+                                  + "*** End Patch\n")
+                    data.update(tool_name="apply_patch", tool_input={"command": patch_text})
+                else:
+                    data.update(tool_name="Write", tool_input={"file_path": str(path), "content": source})
+                run(command("PreToolUse"), dict(data, hook_event_name="PreToolUse"), cwd=project, env=environment)
+                path.write_text(source)
+                post = dict(data, hook_event_name="PostToolUse", tool_response={"ok": True})
+                result = json.loads(run(command("PostToolUse"), post, cwd=project, env=environment))
+                advice = result["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("store.go:5 — Go sql.QueryRow: per-item", advice)
+                self.assertIn("store.go:7 — Go sql.Begin:", advice)
+                self.assertNotIn("customers", advice)
+                self.assertFalse(run(command("PostToolUse"), post, cwd=project, env=environment))
+                self.assertFalse(run(command("Stop"), dict(data, hook_event_name="Stop"), cwd=project, env=environment))
+                companion = adapter.hooks / "detectors/quality/go_database.py"
+                self.assertEqual(adapter.receipt()["files"][str(companion)]["component"],
+                                 "hooks.mainframe-code-quality")
+                self.assertEqual(adapter.plan()[1]["changes"], [])
+                companion.write_bytes(b"# user changes\n")
+                with self.assertRaises(Conflict):
+                    adapter.plan()
+                self.assertEqual(companion.read_bytes(), b"# user changes\n")
 
     @unittest.skipUnless(BINARY, "requires the compiled hook CLI")
     def test_go_growth_in_registered_edit_callbacks(self):
@@ -380,13 +432,18 @@ class NativeDispatchTests(unittest.TestCase):
         self.apply(adapter)
         adapter.version = "4.2.0.11320"
         self.apply(adapter)
-        # Simulate the first scoped upgrade from a pre-metrics receipt.
-        companion = adapter.hooks / "detectors/function_metrics.py"
+        # First scoped upgrade from a receipt predating both companions.
+        metrics = adapter.hooks / "detectors/function_metrics.py"
+        rules = adapter.hooks / "detectors/quality/go_database.py"
         previous = adapter.receipt()
-        del previous["files"][str(companion)]
+        for companion in (metrics, rules):
+            del previous["files"][str(companion)]
+        previous["directories"].remove(str(rules.parent))
         adapter.receipt_path.write_text(json.dumps(previous))
-        invoke("plan", *flags, fails=True)  # Existing unowned support must be preserved.
-        companion.unlink()
+        for companion in (metrics, rules):
+            invoke("plan", *flags, fails=True)  # Existing unowned support must be preserved.
+            companion.unlink()
+        rules.parent.rmdir()
         doc = json.loads(adapter.config.read_bytes())
         events = doc["hooks"]["events"]
         events["PreToolUse"][0]["hooks"][0]["enabled"] = False
@@ -399,6 +456,8 @@ class NativeDispatchTests(unittest.TestCase):
         detector = self.root / "hooks/mainframe-code-quality.py"
         detector.write_bytes(detector.read_bytes() + b"\n")
         handoff = invoke("apply", *flags)["native_acceptance"]
+        self.assertIn(str(rules.parent), adapter.receipt()["directories"])
+        self.assertEqual(rules.read_bytes(), (self.root / "hooks/quality/go_database.py").read_bytes())
         for event in ("Bash", "TODO", "Stop", "Edit", "Fallow"):
             self.assertIn(event, handoff)
         self.assertEqual((adapter.hooks / "detectors" / detector.name).read_bytes(), detector.read_bytes())

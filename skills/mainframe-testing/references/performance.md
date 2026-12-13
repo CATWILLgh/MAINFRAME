@@ -123,9 +123,12 @@ Trace connection acquisition, each query or batch, transaction lifetime, and
 resource release. Measure pool wait separately from execution, and identify
 the waiter and holder before calling a timeout a lock or pool problem. Count
 statements, rows and bytes per useful result across small and large inputs.
-Inspect plan rows, loops and I/O where relevant. Compare bounded batches or
-set operations when work grows per item. Preserve ordering, pagination,
-authorization and write semantics when replacing or batching queries.
+Inspect plan rows, loops and I/O where relevant. For suspected N+1 reads,
+compare one item, many distinct keys and repeated keys. Count statements
+and network round trips separately. Compare bounded batches or set operations
+while preserving order, duplicates, missing rows, pagination, authorization
+and write semantics. Verify bindings, intervening writes and required
+freshness before reusing a result.
 
 When repeated reads persist state, compare the first import, an unchanged
 replay, and a real update. Count executed statements and rows affected by writes

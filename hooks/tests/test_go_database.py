@@ -18,13 +18,18 @@ import (
 '''
 
 
+def inspect_snapshot(text):
+    path = Path("worker.go")
+    with patch.object(q, "_scan_syntax_advice", return_value=([], set(), None)), \
+         patch.object(q, "_read_source", return_value=q.SourceSnapshot(text, True)):
+        return q._read_edit_scans([path], Path("."), q.time.monotonic() + 5)[path]
+
+
 def scan(text):
-    source = q.SourceSnapshot(text, True)
-    with patch.object(q, "_scan_syntax_advice", return_value=([], set(), None)):
-        result = q._scan_source(source, ".go", Path("worker.go"), Path("."), include_advisory=True)
+    result = inspect_snapshot(text)
     if result.issues:
         raise AssertionError(result.issues)
-    return [row for row in result.rows if row.channel == q._SEMGREP_GO_CHANNEL]
+    return [row for row in result.rows if row.channel in {q._SEMGREP_GO_CHANNEL, q._GO_READ_CHANNEL}]
 
 
 class GoDatabaseTests(unittest.TestCase):
@@ -153,10 +158,8 @@ func cleanup(t *testing.T, db *s.DB) error {
             output = json.dumps({"results": [{"check_id": "mainframe.go.sql-begin",
                                               "start": position, "end": {"line": 7}}]})
             process = subprocess.CompletedProcess([], 0, output, "")
-            with self.subTest(position=position), patch.object(q, "_run_scanner", return_value=process), \
-                 patch.object(q, "_scan_syntax_advice", return_value=([], set(), None)):
-                result = q._scan_source(q.SourceSnapshot(text, True), ".go", Path("store.go"),
-                                        Path("."), include_advisory=True)
+            with self.subTest(position=position), patch.object(q, "_run_scanner", return_value=process):
+                result = inspect_snapshot(text)
                 self.assertEqual([issue.key for issue in result.issues], ["scanner:semgrep-go"])
                 self.assertNotIn(q._SEMGREP_GO_CHANNEL, result.channels)
                 self.assertTrue(any(row.blocking and "TODO" in row.label for row in result.rows))

@@ -22,7 +22,7 @@ from .dev_servers import (NAME as DEV_SERVERS, controlled_hooks, dev_servers_han
                           retained_registration, retirement_report, retire_marker, retire_registration)
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, reconcile_files, regular_bytes, retire_recorded_legacy_file)
-from .shared import (BEGIN, END, DSH_PLUGINS, _instruction, inventory, plan_skill_delivery,
+from .shared import (BEGIN, END, DSH_PLUGINS, _instruction, inventory, plan_skill_delivery, quality_support,
                      MAPPED_ROLES, READ_ONLY_ROLES, required_method, render_skill_artifacts, unsupported_dsh_plugins)
 from .state import component_keys, reconcile_state, set_component
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, download_hook_release, hook_release_pin, runtime_bin
@@ -489,8 +489,8 @@ class Codex:
             source_path = self.root / source["components"]["hooks"][name]["source"]
             add(self.hooks / "detectors" / source_path.name, source_path.read_bytes(), "hooks." + name)
         add(self.hooks / "bridge.py", Path(__file__).with_name("codex_hook.py").read_bytes(), "hook transport")
-        add(self.hooks / "detectors/function_metrics.py", Path(__file__).with_name("function_metrics.py").read_bytes(),
-            "hooks.mainframe-code-quality")
+        for path, (data, mode, component, retain) in quality_support(self.root, self.hooks).items():
+            add(path, data, component, mode, retain)
         add(self.hooks / "skill_profiles.py", Path(__file__).with_name("skill_profiles.py").read_bytes(), "hooks.mainframe-skill-reminder")
         add(self.hooks / "skill_reminder.py", Path(__file__).with_name("codex_skill_reminder.py").read_bytes(), "hooks.mainframe-skill-reminder")
         helper = self.home / ".local/bin/mainframe-secret"

@@ -19,6 +19,21 @@ MAPPED_ROLES = READ_ONLY_ROLES | {
 }
 
 
+def quality_support(root: Path, hooks: Path) -> dict:
+    """Ship the same private quality companions with both Desktop bridges."""
+    rules = regular_bytes(root / "hooks/quality/go_database.py")
+    if not rules:
+        raise Conflict("Missing Go database rules for the code-quality hook.")
+    detectors = hooks / "detectors"
+    return {
+        detectors / relative: (data, 0o600, "hooks.mainframe-code-quality", False)
+        for relative, data in (
+            ("quality/go_database.py", rules),
+            ("function_metrics.py", Path(__file__).with_name("function_metrics.py").read_bytes()),
+        )
+    }
+
+
 def required_method(text: str, name: str, skills: dict) -> str:
     methods = re.findall(r"^Required method: \[([^]]+)\]", text, re.M)
     if len(methods) != 1 or methods[0] not in skills:

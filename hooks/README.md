@@ -320,7 +320,8 @@ Treat `mainframe-code-quality.py` as one component with these fixed effects:
   error styling, and missing integrity/CORS on supported external resources;
 - a post-edit advisory for newly introduced errors in shell scripts, GitHub
   Actions workflows, Kubernetes workloads, or recognized PostgreSQL migrations;
-- a post-edit advisory for discarded Go database resources;
+- a post-edit advisory for discarded Go database resources, per-item reads
+  and adjacent repeat lookups;
 - context-dependent Semgrep review advice that never blocks completion;
 - a `new-growth-pressure` structure advisory on first crossing or substantial
   further growth of a file or supported function;
@@ -564,7 +565,11 @@ embedded checks for dynamic child-process execution and disabled TLS
 verification. For Go, select typed rules from the edited file's imports and
 calls. Run one native Semgrep process per candidate snapshot with a two-second
 limit inside the shared five-second scan budget. Compare before and after on
-the same advisory channel.
+matching channels. At most eight Go scans run concurrently per private adapter
+state directory. Run core checks across files first and verify the source
+revision before scanning. Waiting uses the edit budget and short-lived
+directory locks outside the state writer. A dead owner releases capacity.
+Expiry reports unavailable coverage once per scope.
 
 | Go API | Review explicit discards of |
 | --- | --- |
@@ -576,6 +581,15 @@ Suppress the latter when a prior binding, defer or callback makes cleanup
 uncertain. Skip ambiguous import names, dot imports and unknown types. Bare calls,
 constructor inference, transfers across files and cleanup on arbitrary paths
 are outside this check. A finding cannot establish pool saturation or query cost.
+
+The [Go rules](quality/go_database.py) also flag potential N+1 reads when a
+range element, field, indexed value or scanned row key feeds a typed lookup.
+Check adjacent `QueryRow` / `QueryRowContext` scans for the same simple key
+and literal lookup outside loops. Require a narrow SELECT with parameterized
+equality predicates. Skip dynamic SQL, locks, pagination, prepared statements
+without visible SQL and unknown receivers. Group new locations by file and
+message. Neither equal inputs at runtime nor safe caching follows from syntax.
+Verify query count and freshness with the [database cost method](../skills/mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking).
 
 Semgrep runs the selected embedded rules locally with one job, bounded file
 and memory limits, disposable settings, version checks disabled, and metrics

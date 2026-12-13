@@ -20,7 +20,7 @@ from .dev_servers import (NAME as DEV_SERVERS, supported as supports_dev_servers
 from .core import (Change, Conflict, digest, encode_json, json_change, migrate_disabled_markers,
                    observed, regular_bytes, reconcile_files, retire_recorded_legacy_file)
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, runtime_bin
-from .shared import (inventory, _instruction, plan_skill_delivery, render_skill_artifacts,
+from .shared import (inventory, _instruction, plan_skill_delivery, quality_support, render_skill_artifacts,
                      MAPPED_ROLES, READ_ONLY_ROLES as READ_ONLY, required_method, unsupported_dsh_plugins)
 from .state import reconcile_state, set_component
 
@@ -456,8 +456,7 @@ class ZCode:
             or self.version in EXTENDED_HOOK_RUNTIMES}
         detectors[self.hooks / "bridge.py"] = (
             Path(__file__).with_name("zcode_hook.py").read_bytes(), 0o600, "hook transport", False)
-        detectors[self.hooks / "detectors/function_metrics.py"] = (
-            Path(__file__).with_name("function_metrics.py").read_bytes(), 0o600, "hooks.mainframe-code-quality", False)
+        detectors.update(quality_support(self.root, self.hooks))
         return detectors
 
     def artifacts(self, source, previous=None):
@@ -987,10 +986,11 @@ class ZCode:
                 selected[str(path)] = record
         for path, (_, _, component, _) in artifacts.items():
             record = files.get(str(path), {})
-            if path == self.hooks / "detectors/function_metrics.py" and str(path) not in files:
-                # The first scoped upgrade from a pre-metrics profile may create this companion.
+            if path in (self.hooks / "detectors/function_metrics.py",
+                        self.hooks / "detectors/quality/go_database.py") and str(path) not in files:
+                # First scoped upgrade from a profile predating this companion.
                 if observed(path)[0] is not None:
-                    raise Conflict("Preserve the unowned function metrics transport.")
+                    raise Conflict(f"Preserve the unowned quality companion: {path}")
                 continue
             if record.get("component") != component or not path.is_file():
                 raise Conflict("Missing receipted ZCode hook support file.")
@@ -999,6 +999,9 @@ class ZCode:
             raise Conflict("Scoped hook updates require owned hook files.")
         checksum, metrics = native_dispatch.prepare(self, "zcode", receipt, artifacts, dispatch_build, python_hooks)
         changes, records = reconcile_files(artifacts, selected, self.allowed)
+        directories = set(receipt.get("directories", []))
+        directories.update(str(p.parent) for p in artifacts if not p.parent.exists())
+        receipt["directories"] = sorted(directories)
         for path in selected.keys() - records.keys():
             del files[path]
         files.update(records)

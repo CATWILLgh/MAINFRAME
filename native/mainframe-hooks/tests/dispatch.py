@@ -35,6 +35,8 @@ class Layout:
         self.bridge = self.home / "mainframe/hooks/bridge.py"
         self.detectors = self.bridge.parent / "detectors"
         self.detectors.mkdir(parents=True)
+        (self.detectors / "quality").mkdir()
+        shutil.copyfile(ROOT / "hooks/quality/go_database.py", self.detectors / "quality/go_database.py")
         shutil.copyfile(ROOT / "installer" / (product + "_hook.py"), self.bridge)
         for source in (ROOT / "hooks").glob("*.py"):
             shutil.copyfile(source, self.detectors / source.name)
