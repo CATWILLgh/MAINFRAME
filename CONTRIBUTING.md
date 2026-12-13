@@ -281,7 +281,8 @@ setup and cannot establish aggregate memory use. Use `--case clean` for the
 negative control. Hook discovery runs `test_node_overlap` for concurrent
 analysis, deadlines and fallback and `test_quality_cleanup` for bounded state
 sweeps and replacement races. Use `test_marker_runs` for line and offset parity
-across language profiles. Test discovery runs `test_quality_budget`. Compare identical cases
+across language profiles. `test_python_reuse` checks parse counts, changed
+revisions, invalid syntax and isolation across edits. Test discovery runs `test_quality_budget`. Compare identical cases
 and concurrency across revisions. Omit `--git` for directories outside Git.
 
 ```sh

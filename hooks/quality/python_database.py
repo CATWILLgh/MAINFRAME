@@ -250,7 +250,7 @@ def _block(body, names, unused, key="", hold="", *, enclosing=None):
             names[output] = kind
 
 
-def findings(text, cost=None, *, database=True):
+def findings(text, cost=None, *, database=True, parse=None):
     database = database and any(marker in text for marker in (
         "connect", "create_pool", "acquire", "execute", "fetch", "sleep", "requests", "httpx"))
     if not database and not cost:
@@ -258,7 +258,7 @@ def findings(text, cost=None, *, database=True):
     if len(text) > 128_000 or text.count("\n") >= 8_000:
         raise ValueError("Python database analysis limit")
     try:
-        tree = ast.parse(text)
+        tree = (parse or ast.parse)(text)
         if database:
             unused = not any(isinstance(n, ast.Name) and n.id == "_" and isinstance(n.ctx, ast.Load)
                              for n in ast.walk(tree))

@@ -239,10 +239,17 @@ _CHAR_LITERAL = re.compile(r"'(?:\\.|[^'\\\n])'")
 _HEREDOC = re.compile(r"<<([-~]?)\s*\\?(['\"]?)([A-Za-z_]\w*)\2")
 
 
+_PYTHON_PARSER = ContextVar("python_parser", default=None)
+
+
+def _parse_python(text):
+    return (_PYTHON_PARSER.get() or ast.parse)(text)
+
+
 def _python_docstrings(text: str) -> list[tuple[int, str, str]]:
     rows: list[tuple[int, str, str]] = []
     try:
-        tree = ast.parse(text)
+        tree = _parse_python(text)
         for node in ast.walk(tree):
             if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 value = ast.get_docstring(node, clean=False)
@@ -289,7 +296,7 @@ def _python_code_and_comments(text: str, spans=None) -> tuple[str, list[tuple[in
     except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
         return None
     try:
-        if text:
+        if "'" in text or '"' in text:
             comments.extend(_python_docstrings(text))
     except Exception:
         comments.clear()
@@ -1427,7 +1434,7 @@ def _growth_metrics(text: str, extension: str, *, review=None) -> GrowthMetrics 
     functions = None
     if extension in _PYTHON_EXTENSIONS:
         try:
-            tree = ast.parse(text)
+            tree = _parse_python(text)
             visitor = _FunctionMetricVisitor()
             visitor.visit(tree)
             functions = visitor.functions
@@ -2490,7 +2497,7 @@ def _database_findings(text, extension, state=None, *, review=None):
         lines = text.splitlines()
         return [_occurrence(label, line, "scanner", _line_excerpt(lines, line, line),
                             channel=_COST_CHANNEL if is_cost else _DB_CHANNEL, blocking=False)
-                for is_cost, line, label in module.findings(text, cost, database=review.database)]
+                for is_cost, line, label in module.findings(text, cost, database=review.database, parse=_parse_python)]
 
     suffix = _DB_SUFFIXES.get(extension, extension)
     rules, labels = [], {}
@@ -3031,10 +3038,10 @@ def _scan_node(text, extension, path, include_advisory, node_batch, state, pendi
     lint = partial(_scan_oxlint, text, path, include_advisory, node_batch,
                    include_advisory and _js_test_file(path), ox)
     worker = None
+    security = include_advisory and _semgrep_candidate(text)
     # Single-file Oxlint and Semgrep have independent admission limits.
     # Preserve the enclosing deadline, batch ownership and diagnostic order.
-    if (include_advisory and state is not None and node_batch is None
-            and _SCAN_DEADLINE.get() is not None and _semgrep_candidate(text)):
+    if security and state is not None and node_batch is None and _SCAN_DEADLINE.get() is not None:
         from threading import Thread
 
         worker = Thread(target=copy_context().run, args=(lint,))
@@ -3049,7 +3056,7 @@ def _scan_node(text, extension, path, include_advisory, node_batch, state, pendi
     try:
         if include_advisory:
             recovery_native = None
-            if pending and _semgrep_candidate(text):
+            if pending and security:
                 # Brief contention should not launch a standalone process per
                 # caller. Reserve time for security if the combined pass fails.
                 try:
@@ -3246,16 +3253,33 @@ def _add_database_advice(scans, workspace, deadline, state):
                            else f"DB and resource review unavailable for {extension}.")
                 issue = ScanIssue(f"scanner:{key}", message)
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
+            finally:
+                if len(scans) > 1 and extension == ".py" and (parse := _PYTHON_PARSER.get()):
+                    parse.cache_clear()
     finally:
         _SCAN_DEADLINE.reset(token)
 
 
 def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
                      state: Path | None = None, *, after_edit=False) -> dict[Path, ScanResult]:
+    paths = list(paths)
+    if not any(path.suffix.lower() in _PYTHON_EXTENSIONS for path in paths):
+        return _scan_edits(paths, workspace, deadline, state, after_edit)
+    # Share a successful parse by exact text. Never retain a tree in ScanResult
+    # or across edits. A batch releases each tree before visiting the next file.
+    parse = lru_cache(maxsize=1)(ast.parse)
+    token = _PYTHON_PARSER.set(parse)
+    try:
+        return _scan_edits(paths, workspace, deadline, state, after_edit)
+    finally:
+        _PYTHON_PARSER.reset(token)
+        parse.cache_clear()
+
+
+def _scan_edits(paths, workspace, deadline, state, after_edit):
     # State serialization sorts paths. Keep growth-only files behind established checks on both passes.
     scans = {}
     deferred = []
-    paths = list(paths)
     batch = None
     if len(paths) > 1:
         nodes = {p: _js_test_file(p) for p in paths if p.suffix.lower() in _NODE_EXTENSIONS}
@@ -3266,6 +3290,8 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
         else:
             scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline,
                                      state=state, node_batch=batch)
+            if len(paths) > 1 and path.suffix.lower() in _PYTHON_EXTENSIONS:
+                _PYTHON_PARSER.get().cache_clear()
     web_deadline = min(deadline, time.monotonic() + _WEB_SCAN_BUDGET_SECONDS)
     token = _SCAN_DEADLINE.set(web_deadline)
     try:
