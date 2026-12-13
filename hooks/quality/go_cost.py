@@ -1,0 +1,117 @@
+"""Conservative Go pool, transport and goroutine checks for the shared scan."""
+import re
+
+_SQL = "database/sql"
+_PGX = "github.com/jackc/pgx/v5/pgxpool"
+_HTTP = "net/http"
+_POOLS = {_SQL: ("sql", "DB", "Conn"), _PGX: ("pgxpool", "Pool", "Acquire")}
+_CHECKOUT = re.compile(r"\.\s*(BeginTx|Begin|Acquire|Conn)\s*\(")
+_WORK = re.compile(r"\.\s*(?:(?:Query(?:Row)?|Exec)(?:Context)?|Begin(?:Tx)?|Conn|Acquire|Get|Post(?:Form)?|Do|Head)\s*\(")
+_GO = re.compile(r"\bgo\s+")
+_NEW = re.compile(r"\.\s*(?:Open|New)\s*\(|\.\s*Transport\s*\{")
+
+
+def candidate(text):
+    if not any(path in text for path in (*_POOLS, _HTTP)):
+        return False
+    if "range" in text:
+        launch = _GO.search(text)
+        if _NEW.search(text) or launch and _WORK.search(text, launch.end()):
+            return True
+    first = _CHECKOUT.search(text) if "defer" in text else None
+    return bool(first and _WORK.search(text, first.end()))
+
+
+def _rule(name, message, patterns):
+    return {
+        "id": "mainframe.cost.go-" + name, "message": "Go concurrency: " + message,
+        "severity": "WARNING", "languages": ["go"], "patterns": patterns,
+        "options": {"go_deeper_stmt": False, "go_deeper_expr": False},
+    }
+
+
+def _either(forms):
+    return {"pattern-either": [{"pattern": form} for form in forms]}
+
+
+def _fanout(name, methods, receiver, db):
+    # The entire loop must launch work directly. A pacing operation before
+    # dispatch, a wait after it or a limiter inside the closure breaks the match.
+    call = "$SITE.$METHOD(..., $ITEM, ...)"
+    launches = ["go " + call]
+    for statement in (call, "$R, $ERR := " + call, call + ".Scan(...)"):
+        launches.extend([
+            "go func() { " + statement + "; ... }()",
+            "$WG.Add(1); go func() { defer $WG.Done(); " + statement + "; ... }()",
+        ])
+    return _rule("fanout-" + name, "goroutine per item. Check limits and wait times", [
+        _either("for $I, $ITEM := range $LIST { " + launch + " }" for launch in launches),
+        db._matches("$METHOD", "^(" + methods + ")$"), receiver,
+        {"focus-metavariable": "$SITE"},
+    ])
+
+
+def _nested(name, alias, kind, checkout, db):
+    # No intervening statements: a helper might release the connection or
+    # replace the pool. Anchor the finding at the second checkout.
+    begin = "$C, $ERR := $DB.$OPEN(...)\nif $ERR != nil { return ... }\ndefer $C.$END(...)\n"
+    call = "$DB.$METHOD(...)"
+    return _rule("nested-" + name, "second request to held pool. Check capacity waits", [
+        _either(begin + form + "\n" for form in (call, "$R, $E := " + call, call + ".Scan(...)")),
+        {"metavariable-type": {"metavariable": "$DB", "type": "*" + alias + "." + kind}},
+        db._matches("$DB", db._SIMPLE),
+        db._matches("$OPEN", "^(BeginTx|Begin|" + checkout + ")$"),
+        db._matches("$END", "^(Rollback|Commit|Close|Release)$"),
+        db._matches("$METHOD", "^(BeginTx|Begin|Query(Row)?(Context)?|Exec(Context)?|" + checkout + ")$"),
+        {"focus-metavariable": "$METHOD"},
+    ])
+
+
+def _build(name, alias, db):
+    patterns = [db._matches("$PKG", "^" + alias + "$"), {"focus-metavariable": "$PKG"}]
+    if name == "http":
+        form = "$CLIENT := &$PKG.Client{Transport: &$PKG.Transport{}}"
+        message = "fresh HTTP transport in loop. Check connection reuse"
+    else:
+        call = 'Open("...", $DSN)' if name == "sql" else "New($CTX, $DSN)"
+        form = "$POOL, $ERR := $PKG." + call
+        message = "pool created in loop. Check reuse for the same DSN"
+        patterns.extend([
+            {"pattern-not": "for ... { ...; $DSN = $NEXT; ... }"},
+            db._matches("$DSN", r'^(?:[a-zA-Z_]\w*|"[^"]*"|`[^`]*`)$'),
+            {"metavariable-comparison": {"metavariable": "$DSN",
+             "comparison": "str($DSN) != str($ITEM) and str($DSN) != str($I)"}},
+        ])
+    return _rule("build-" + name, message, [
+        {"pattern": "for $I, $ITEM := range $LIST { " + form + "; ... }"},
+        {"pattern-not": "for ... { ...; return ... }"},
+        {"pattern-not": "for ... { ...; break }"},
+        *patterns,
+    ])
+
+
+def rules_for(text, db):
+    if not candidate(text):
+        return [], {}
+    rules = []
+    imports = dict(db._imports(text))
+    fanout = "range" in text and _GO.search(text) and _WORK.search(text)
+    for path in (*_POOLS, _HTTP):
+        alias = imports.get(path)
+        if not alias:
+            continue
+        http = path == _HTTP
+        name, kind, checkout = ("http", "Client", "") if http else _POOLS[path]
+        if not http and _CHECKOUT.search(text) and "defer" in text:
+            rules.append(_nested(name, alias, kind, checkout, db))
+        if fanout:
+            methods = db._HTTP_METHODS if http else "Query(Row)?(Context)?|Exec(Context)?"
+            if http and db._unshadowed(text, alias):
+                rules.append(_fanout("http-package", methods, db._matches("$SITE", "^" + alias + "$"), db))
+            if alias + "." + kind in text:
+                receiver = {"metavariable-type": {"metavariable": "$SITE", "type": "*" + alias + "." + kind}}
+                rules.append(_fanout(name, methods + "|Do" if http else methods, receiver, db))
+        construct = {"http": "Transport", "pgxpool": "New", "sql": "Open"}[name]
+        if "range" in text and re.search(rf"\b{alias}\s*\.\s*{construct}\b", text) and db._unshadowed(text, alias):
+            rules.append(_build(name, alias, db))
+    return rules, {rule["id"]: rule["message"] for rule in rules}

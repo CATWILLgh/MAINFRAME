@@ -1,0 +1,112 @@
+"""Direct Node concurrency signals through the managed Semgrep runner."""
+import unittest
+
+from test_code_quality import QUALITY as q
+
+cost = q._quality_module("node_cost")
+
+PG = """import { Pool } from "pg";
+const pool = new Pool();
+"""
+
+
+def sites(source, extension=".ts"):
+    rules, labels = cost.rules_for(source, q._database_module("node"))
+    if not rules:
+        return []
+    if not cost.candidate(source) or len(labels) != len(rules):
+        raise AssertionError(labels)
+    rows = q._semgrep_findings(source, extension, {"rules": rules}, labels, "cost", native=True)
+    for row in rows:
+        if row.blocking or len(row.label) > 80 or not row.label.startswith("Node concurrency:"):
+            raise AssertionError(row)
+    return sorted(row.line for row in rows)
+
+
+class NodeCostTests(unittest.TestCase):
+    def test_skip_unrelated_parallelism_and_ordinary_checkout(self):
+        for source in (
+            "Promise.all(items.map(item => render(item)))",
+            "Promise.all(ids.map(id => prisma.user.findUnique({where: {id}})))",
+            "Promise.all([fetch(a), fetch(b)])",
+            "Promise.race(urls.map(url => fetch(url)))",
+            PG + "for (const id of ids) { await pool.query(sql, [id]); }",
+            PG + "const c = await pool.connect(); try { await c.query(sql) } finally { c.release(); }",
+        ):
+            self.assertFalse(cost.candidate(source), source)
+            self.assertEqual(sites(source), [])
+
+    def test_direct_item_bound_requests_only(self):
+        source = PG + """async function load(urls: string[], ids: number[]) {
+  await Promise.all(urls.map(url => fetch(url)));
+  await Promise.allSettled(urls.map(async url => await globalThis.fetch(url)));
+  await Promise.all(ids.map(id => pool.query('SELECT * FROM t WHERE k=$1', [id])));
+  await Promise.all(ids.map(async row => pool.query(sql, [row.id])));
+  await Promise.all(ids.slice(0, 4).map(id => pool.query(sql, [id])));
+  await Promise.all(ids.map(id => limit(() => pool.query(sql, [id]))));
+  await Promise.all(ids.map(id => pool.query(sql, [other])));
+  await Promise.all(ids.map(id => fake.query(sql, [id])));
+  await Promise.all(urls.map(url => limit(() => fetch(url))));
+  await Promise.all(urls.map(url => other.fetch(url)));
+  await Promise.all(urls.map(url => fetch(shared)));
+  await Promise.all(urls.map(async url => fetch(url, await rateLimit())));
+  await Promise.all(urls.map(url => fetch(url, {dispatcher: limited})));
+  await Promise.all(ids.map(async id => pool.query(await prepare(id), [id])));
+  await Promise.all([a, b].map(url => fetch(url)));
+  await Promise.all(ids.map(id => prisma.user.findUnique({where: {id}})));
+}
+"""
+        self.assertEqual(sites(source), [4, 5, 6, 7])
+
+    def test_shadowed_fetch_and_pg_do_not_imply_network_work(self):
+        source = PG + """async function run(fetch, pool, urls) {
+  await Promise.all(urls.map(url => fetch(url)));
+  await Promise.all(urls.map(url => pool.query(sql, [url])));
+  await Promise.all(urls.map(url => globalThis.fetch(url)));
+}
+"""
+        self.assertEqual(sites(source, ".js"), [6])
+        self.assertEqual(sites("const run = fetch => Promise.all(urls.map(url => fetch(url)))"), [])
+
+    def test_second_checkout_before_release_only(self):
+        source = PG + """const other = new Pool();
+async function run() {
+  const a = await pool.connect();
+  const b = await pool.connect();
+  b.release(); a.release();
+  const c = await pool.connect();
+  try {
+    const d = await pool.connect();
+    d.release();
+  } finally { c.release(); }
+  const e = await pool.connect();
+  e.release();
+  const f = await pool.connect();
+  const g = await other.connect();
+  const h = await pool.connect();
+  await handoff(h);
+  const i = await pool.connect();
+  const later = async () => { const j = await pool.connect(); };
+}
+"""
+        self.assertEqual(sites(source), [6, 10])
+
+    def test_repeated_pg_construction_needs_direct_use_and_same_configuration(self):
+        source = """import { Client, Pool } from 'pg';
+async function work(rows) {
+  for (const row of rows) {
+    const client = new Client();
+    await client.connect();
+  }
+  for (const row of rows) {
+    const db = new Pool();
+    await db.query(sql, [row.id]);
+  }
+  for (const row of rows) { const client = new Client(row); await client.connect(); }
+  for (const row of rows) { const db = new Pool(); await other.query(sql); }
+  for (const row of rows) { const db = new Pool(); await db.query(sql); break; }
+  for (const row of rows) { const later = async () => { const db = new Pool(); await db.connect(); }; }
+}
+"""
+        self.assertEqual(sites(source, ".js"), [4, 8])
+        self.assertEqual(sites(source.replace("'pg'", "'custom'") + "// 'pg'"), [])

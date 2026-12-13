@@ -20,7 +20,7 @@ from .dev_servers import (NAME as DEV_SERVERS, supported as supports_dev_servers
 from .core import (Change, Conflict, digest, encode_json, json_change, migrate_disabled_markers,
                    observed, regular_bytes, reconcile_files, retire_recorded_legacy_file)
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, runtime_bin
-from .shared import (DATABASE_RULES, inventory, _instruction, plan_skill_delivery, quality_support, render_skill_artifacts,
+from .shared import (QUALITY_RULES, inventory, _instruction, plan_skill_delivery, quality_support, render_skill_artifacts,
                      MAPPED_ROLES, READ_ONLY_ROLES as READ_ONLY, required_method, unsupported_dsh_plugins)
 from .state import reconcile_state, set_component
 
@@ -984,7 +984,7 @@ class ZCode:
                 if record.get("component") != native_bundle.PARSER or record.get("sha256") != parts[group]:
                     raise Conflict("Invalid recorded parser ownership.")
                 selected[str(path)] = record
-        companions = {self.hooks / "detectors" / name for name in ("function_metrics.py", *DATABASE_RULES)}
+        companions = {self.hooks / "detectors" / name for name in ("function_metrics.py", *QUALITY_RULES)}
         for path, (_, _, component, _) in artifacts.items():
             record = files.get(str(path), {})
             if path in companions and str(path) not in files:

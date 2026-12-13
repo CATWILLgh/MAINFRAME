@@ -254,7 +254,7 @@ Judge actual visual improvements separately on the affected screen.
 ### Run the quality analyzer contracts
 
 With the managed Semgrep on PATH, run
-`PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_database_advice test_go_database test_go_reads test_go_holds test_python_database test_node_database test_rust_database test_statement_database test_hook_context test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks test_native_dispatch.NativeDispatchTests.test_database_companions_in_registered_desktop_callbacks`.
+`PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_resource_cost test_go_cost test_node_cost test_python_cost test_database_advice test_go_database test_go_reads test_go_holds test_python_database test_node_database test_rust_database test_statement_database test_hook_context test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks test_native_dispatch.NativeDispatchTests.test_database_companions_in_registered_desktop_callbacks`.
 Local and CI discovery cover resource discards, per-item and repeated reads,
 waits before and after release, import collisions, bounded parallel scans,
 Node security under contention and unavailable checks. Verify registered

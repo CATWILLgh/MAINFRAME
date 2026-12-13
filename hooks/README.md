@@ -625,6 +625,20 @@ Semgrep runs the selected embedded rules locally with one job, bounded file
 and memory limits, disposable settings, version checks disabled, and metrics
 off. Findings are review advice and stay outside completion revalidation.
 
+### Resource cost advice
+
+Use the same bounded pass for new resource findings. A separate comparison
+channel prevents a pre-upgrade snapshot from acquiring findings retrospectively.
+Direct per-item sends, simultaneous checkouts from the same pool and repeated
+client construction warrant checking [peak work and pool waits](../skills/mainframe-testing/references/performance.md#bound-work-before-dispatch).
+Require known operations. A loop or join alone proves no capacity problem.
+
+- Go checks typed pool use, goroutine launches and new pools or transports.
+- JS/TS checks pg clients and direct mapped fetches. Python checks asyncpg
+  and HTTPX with the same AST as database advice.
+- Rust checks SQLx checkouts and reqwest client construction. JVM checks
+  HttpClient creation. PHP checks bulk cURL handle registration.
+
 ### File-specific checks
 
 Run the file-specific analyzers against the exact before and after source text

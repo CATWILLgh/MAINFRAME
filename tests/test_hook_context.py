@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from installer import codex_hook, codex_skill_reminder, zcode_hook
+from installer.shared import quality_support
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -281,6 +282,9 @@ class HookContextTests(unittest.TestCase):
                 detectors.mkdir()
                 name = "mainframe-code-quality"
                 (detectors / (name + ".py")).write_bytes((ROOT / "hooks" / (name + ".py")).read_bytes())
+                for target, (content, *_) in quality_support(ROOT, root).items():
+                    target.parent.mkdir(exist_ok=True)
+                    target.write_bytes(content)
                 event = dict(session_id="test", tool_use_id="add", cwd=str(work), hook_event_name="PreToolUse")
                 if adapter is codex_hook:
                     command = "*** Begin Patch\n*** Add File: orders.rs\n+fn a() {}\n*** End Patch\n"
@@ -310,6 +314,9 @@ class HookContextTests(unittest.TestCase):
                 detectors.mkdir()
                 name = "mainframe-code-quality"
                 (detectors / (name + ".py")).write_bytes((ROOT / "hooks" / (name + ".py")).read_bytes())
+                for target, (content, *_) in quality_support(ROOT, root).items():
+                    target.parent.mkdir(exist_ok=True)
+                    target.write_bytes(content)
 
                 def invoke(hook, event):
                     return adapter.dispatch(hook, state, io.BytesIO(json.dumps(event).encode()))

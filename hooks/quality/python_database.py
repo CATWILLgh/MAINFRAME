@@ -217,8 +217,8 @@ def _block(body, names, unused, key="", hold=""):
             names[output] = kind
 
 
-def findings(text):
-    if not any(marker in text for marker in (
+def findings(text, cost=None):
+    if not cost and not any(marker in text for marker in (
             "connect", "create_pool", "acquire", "execute", "fetch", "sleep", "requests", "httpx")):
         return
     if len(text) > 128_000 or text.count("\n") >= 8_000:
@@ -227,6 +227,10 @@ def findings(text):
         tree = ast.parse(text)
         unused = not any(isinstance(n, ast.Name) and n.id == "_" and isinstance(n.ctx, ast.Load)
                          for n in ast.walk(tree))
-        yield from _block(tree.body, {}, unused)
+        for line, label in _block(tree.body, {}, unused):
+            yield False, line, label
+        if cost:
+            for line, label in cost.findings(tree):
+                yield True, line, label
     except (SyntaxError, RecursionError) as error:
         raise ValueError("Incomplete Python syntax") from error

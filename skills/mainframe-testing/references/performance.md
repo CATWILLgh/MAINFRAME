@@ -56,6 +56,14 @@ specifically authorized environment. Assert the budget or causal bound. For
 a regression fix, show it rejects the baseline defect. Timing logs alone
 cannot establish acceptance.
 
+## Bound work before dispatch
+
+Check peak queued and active work as input grows. Prefer one batched operation
+when semantics permit. Reuse pools across compatible requests. Before a second
+checkout, test progress with the first still held and the pool near capacity.
+Limit producers as well as consumers. Include retries, workers and replicas in
+the [shared API budget](provider-queues.md). Check cancellation and release.
+
 ## Prove index usefulness and cost
 
 Use for index design, query/index changes, or missing/unused-index claims.

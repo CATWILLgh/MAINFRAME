@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from installer import runtime
-from installer.shared import DATABASE_RULES
+from installer.shared import QUALITY_RULES
 from installer.codex import Codex, CURRENT_DESKTOP_RUNTIME as CODEX
 from installer.zcode import ZCode, CURRENT_DESKTOP_RUNTIME as ZCODE, hook_registration, TODO_HOOK
 from installer.core import Conflict, digest, transact
@@ -143,6 +143,14 @@ class NativeDispatchTests(unittest.TestCase):
 
     def test_database_companions_in_registered_desktop_callbacks(self):
         cases = {
+            "fetch.ts": ("await Promise.all(urls.map(url => fetch(url)));\n", "Node concurrency:"),
+            "acquire.rs": ("async fn run(pool: &sqlx::PgPool) { let a = pool.acquire().await?; "
+                           "let b = pool.acquire().await?; }\n", "Rust concurrency:"),
+            "fetch.py": ("import asyncio, asyncpg\nasync def run(pool: asyncpg.Pool, keys):\n"
+                         "    await asyncio.gather(*(pool.fetchrow(sql, k) for k in keys))\n",
+                         "Python concurrency:"),
+            "send.go": ('package service\nimport "net/http"\nfunc run(urls []string) {\n'
+                        'for _, url := range urls { go http.Get(url) }\n}\n', "Go concurrency:"),
             "store.py": ("import sqlite3\nsqlite3.connect(path)\n", "Python DB resource:"),
             "store.ts": ("import { Pool } from 'pg';\nconst pool = new Pool();\n"
                          "async function load() { await pool.connect(); }\n", "Node DB resource:"),
@@ -489,7 +497,7 @@ class NativeDispatchTests(unittest.TestCase):
         # First scoped upgrade from a receipt predating the quality companions.
         metrics = adapter.hooks / "detectors/function_metrics.py"
         rules = adapter.hooks / "detectors/quality/go_database.py"
-        companions = [metrics, *(adapter.hooks / "detectors" / name for name in DATABASE_RULES)]
+        companions = [metrics, *(adapter.hooks / "detectors" / name for name in QUALITY_RULES)]
         previous = adapter.receipt()
         for companion in companions:
             del previous["files"][str(companion)]
@@ -512,7 +520,7 @@ class NativeDispatchTests(unittest.TestCase):
         detector.write_bytes(detector.read_bytes() + b"\n")
         handoff = invoke("apply", *flags)["native_acceptance"]
         self.assertIn(str(rules.parent), adapter.receipt()["directories"])
-        for name in DATABASE_RULES:
+        for name in QUALITY_RULES:
             path = adapter.hooks / "detectors" / name
             self.assertEqual(path.read_bytes(), (self.root / "hooks" / name).read_bytes())
             self.assertTrue(adapter.receipt()["files"][str(path)]["owned"])

@@ -150,7 +150,7 @@ The native launchers use the shared runtime path. Plan reports missing support
 without mutation. Apply and verify check the actual executable and report its
 version. Preparation and verification check executable versions and required
 modules; newer stable candidates also pass bounded compatibility samples.
-Both Desktop installers ship the [database and lock rules](../../../hooks/README.md#database-and-lock-advice)
+Both Desktop installers ship the [resource cost](../../../hooks/README.md#resource-cost-advice), [database and lock rules](../../../hooks/README.md#database-and-lock-advice)
 under `detectors/quality/` with the code-quality hook. They reuse Python and
 managed Semgrep without project dependencies, SDKs or Rust acceleration.
 Probe the shipped Semgrep parsers and preserve standalone Node security review.

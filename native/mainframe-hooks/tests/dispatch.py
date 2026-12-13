@@ -36,7 +36,7 @@ class Layout:
         self.detectors = self.bridge.parent / "detectors"
         self.detectors.mkdir(parents=True)
         (self.detectors / "quality").mkdir()
-        for source in (ROOT / "hooks/quality").glob("*_database.py"):
+        for source in (ROOT / "hooks/quality").glob("*.py"):
             shutil.copyfile(source, self.detectors / "quality" / source.name)
         shutil.copyfile(ROOT / "installer" / (product + "_hook.py"), self.bridge)
         for source in (ROOT / "hooks").glob("*.py"):

@@ -2216,6 +2216,7 @@ def _semgrep_security_findings(
     return _semgrep_findings(text, extension, _SEMGREP_CONFIG, _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL)
 
 
+_COST_CHANNEL = "resource-cost"
 _DB_CHANNEL = "database-advice"
 _DB_OWNERS = {
     ".go": "go", ".py": "python", ".rs": "rust",
@@ -2247,14 +2248,31 @@ def _database_candidate(text, extension):
 
 
 @lru_cache(maxsize=len(_DB_OWNERS))
-def _database_module(owner):
-    path = Path(__file__).parent / "quality" / f"{owner}_database.py"
+def _quality_module(name):
+    path = Path(__file__).parent / "quality" / f"{name}.py"
     if path.parent.is_symlink() or path.is_symlink():
-        raise RuntimeError("linked database rules")
-    spec = importlib.util.spec_from_file_location(f"mainframe_{owner}_database", path)
+        raise RuntimeError("linked quality rules")
+    spec = importlib.util.spec_from_file_location(f"mainframe_{name}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _database_module(owner):
+    return _quality_module(f"{owner}_database")
+
+
+def _cost_module(text, extension):
+    owner = _DB_OWNERS[extension]
+    if owner in ("go", "node", "python"):
+        module = _quality_module(f"{owner}_cost")
+        return module if module.candidate(text) else None
+    module = _quality_module("resource_cost")
+    return module if module.candidate(text, _DB_SUFFIXES.get(extension, extension)) else None
+
+
+def _review_channels(extension):
+    return (_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL}) | {_COST_CHANNEL}
 
 
 @contextmanager
@@ -2283,35 +2301,36 @@ def _database_scan_slot(state: Path | None, *, reserve=0.0):
     raise _ScanBudgetExpired("Database scan admission timed out")
 
 
-def _database_findings(text, extension, state=None):
-    if extension == ".go":
-        return _go_db_findings(text, state)
+def _database_findings(text, extension, state=None, *, include_cost=True):
     owner = _DB_OWNERS[extension]
     module = _database_module("statement" if owner in ("jdbc", "php") else owner)
+    cost = _cost_module(text, extension) if include_cost else None
     if owner == "python":
         lines = text.splitlines()
         return [_occurrence(label, line, "scanner", _line_excerpt(lines, line, line),
-                            channel=_DB_CHANNEL, blocking=False)
-                for line, label in module.findings(text)]
+                            channel=_COST_CHANNEL if is_cost else _DB_CHANNEL, blocking=False)
+                for is_cost, line, label in module.findings(text, cost)]
 
     suffix = _DB_SUFFIXES.get(extension, extension)
     rules, labels = module.rules_for(text, suffix) if owner in ("jdbc", "php") else module.rules_for(text)
+    if cost:
+        extra, messages = (cost.rules_for(text, module) if owner in ("go", "node")
+                           else cost.rules_for(text, suffix, module))
+        rules = rules + extra
+        labels = {**labels, **messages}
     security = owner == "node" and _semgrep_candidate(text)
     if security:
         rules = rules + _SEMGREP_CONFIG["rules"]
         labels = {**labels, **_SEMGREP_LABELS}
     if not rules:
         return []
+    channel = _SEMGREP_GO_CHANNEL if owner == "go" else _DB_CHANNEL
     with _database_scan_slot(state, reserve=0.8 if security else 0.0):
-        return _semgrep_findings(text, suffix, {"rules": rules}, labels, _DB_CHANNEL, native=True)
+        return _semgrep_findings(text, suffix, {"rules": rules}, labels, channel, native=True)
 
 
 def _go_db_findings(text: str, state: Path | None = None) -> list[Occurrence]:
-    rules, labels = _database_module("go").rules_for(text)
-    if not rules:
-        return []
-    with _database_scan_slot(state):
-        return _semgrep_findings(text, ".go", {"rules": rules}, labels, _SEMGREP_GO_CHANNEL, native=True)
+    return _database_findings(text, ".go", state)
 
 
 def _semgrep_findings(
@@ -2412,7 +2431,8 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
                 row,
                 "scanner",
                 _line_excerpt(lines, row, end_row),
-                channel=(_SEMGREP_SECURITY_CHANNEL if rule_id in _SEMGREP_LABELS else
+                channel=(_COST_CHANNEL if rule_id.startswith("mainframe.cost.") else
+                         _SEMGREP_SECURITY_CHANNEL if rule_id in _SEMGREP_LABELS else
                          _GO_HOLD_CHANNEL if rule_id.startswith("mainframe.go.hold-") else
                          _GO_READ_CHANNEL if channel == _SEMGREP_GO_CHANNEL
                          and rule_id.endswith(("-loop", "-repeat")) else channel),
@@ -2762,6 +2782,13 @@ def _scan_source(
     issues: list[ScanIssue] = []
 
     db_candidate = include_advisory and _database_candidate(text, extension)
+    cost_available = True
+    if include_advisory and extension in _DB_OWNERS:
+        try:
+            db_candidate |= _cost_module(text, extension) is not None
+        except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
+            cost_available = False
+            issues.append(ScanIssue("scanner:cost", "Resource cost review unavailable."))
     marker_rows = _scan_text(text, extension)
     if marker_rows is None:
         issues.append(
@@ -2819,8 +2846,10 @@ def _scan_source(
                 # Brief contention should not launch a standalone process per
                 # caller. Reserve time for security if the combined pass fails.
                 try:
-                    rows.extend(_database_findings(text, extension, state))
+                    rows.extend(_database_findings(text, extension, state, include_cost=cost_available))
                     channels.update((_SEMGREP_SECURITY_CHANNEL, _DB_CHANNEL))
+                    if cost_available:
+                        channels.add(_COST_CHANNEL)
                 except Exception as error:
                     admission_timeout = isinstance(error, _ScanBudgetExpired)
                     issues.append(ScanIssue("scanner:database-node", "Node database review unavailable."))
@@ -2847,6 +2876,8 @@ def _scan_source(
                 issues.append(issue)
         if extension in _DB_OWNERS and not db_candidate:
             channels.update(_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL})
+            if cost_available:
+                channels.add(_COST_CHANNEL)
         channel, findings, issue = _scan_file_advice(text, extension, path, workspace)
         if channel:
             channels.add(channel)
@@ -2912,7 +2943,9 @@ def _add_database_advice(scans, workspace, deadline, state):
             extension = path.suffix.lower()
             if extension not in _DB_OWNERS or scan.revision is None:
                 continue
-            channels = _GO_CHANNELS if extension == ".go" else {_DB_CHANNEL}
+            channels = _review_channels(extension)
+            if any(i.key == "scanner:cost" for i in scan.issues):
+                channels = channels - {_COST_CHANNEL}
             if channels.issubset(scan.channels) or any(i.key == "scanner:database-node" for i in scan.issues):
                 continue
             try:
@@ -2921,14 +2954,14 @@ def _add_database_advice(scans, workspace, deadline, state):
                 source = _read_source(path, workspace)
                 if source is None or source.revision != scan.revision:
                     raise ValueError("review snapshot changed after core scanning")
-                rows = _database_findings(source.text, extension, state)
+                rows = _database_findings(source.text, extension, state, include_cost=_COST_CHANNEL in channels)
                 scans[path] = scan._replace(rows=scan.rows + rows, channels=scan.channels | channels)
             except (OSError, ValueError, ImportError, SyntaxError, AttributeError, RecursionError,
                     TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
                 owner = _DB_OWNERS[extension]
                 key = "semgrep-go" if owner == "go" else f"database-{owner}"
                 message = ("Semgrep Go database and lock review unavailable." if owner == "go"
-                           else f"Database review unavailable for {extension}.")
+                           else f"DB and resource review unavailable for {extension}.")
                 issue = ScanIssue(f"scanner:{key}", message)
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
     finally:
@@ -3299,7 +3332,7 @@ def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> st
     locations = []
     grouped = {}
     for path, row in rows:
-        if row.channel in {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL, _DB_CHANNEL} and row.line is not None:
+        if row.channel in {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL, _DB_CHANNEL, _COST_CHANNEL} and row.line is not None:
             grouped.setdefault((path, row.label), set()).add(row.line)
         else:
             locations.append(_finding_location(path, row, workspace))

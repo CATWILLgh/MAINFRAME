@@ -184,7 +184,7 @@ http.Get(url)
             source = HEADER + function(LOCK + '\n' + HTTP + '\n_, _ = db.Begin()')
             path.write_text(source)
             old = frozenset(('semgrep-go-advice', 'go-read-advice'))
-            with patch.object(q, '_GO_CHANNELS', old), patch.object(q, '_go_db_findings', return_value=[]):
+            with patch.object(q, '_GO_CHANNELS', old), patch.object(q, '_database_findings', return_value=[]):
                 q.capture_before(*args, [path], **state)
             path.write_text(source + '\n')
             advice = q.record_after(*args, **state).advisory or ''
