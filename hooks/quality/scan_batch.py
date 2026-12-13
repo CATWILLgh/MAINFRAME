@@ -1,5 +1,8 @@
-"""Small groups of compatible snapshots within one edit pass. No persisted cache."""
+"""Small compatible batches with exact generated target identities."""
 from collections import defaultdict
+import hashlib
+import json
+import shutil
 import subprocess
 import time
 
@@ -7,7 +10,55 @@ MAX_FILES = 8
 MAX_BYTES = 64 * 1024
 
 
+def split_oxlint(report, names):
+    count = report.get("number_of_files")
+    if type(count) is not int or count != len(names):
+        raise ValueError("incomplete Oxlint batch")
+    results = {target: [] for target in names.values()}
+    for item in report["diagnostics"]:
+        # Never guess from a suffix, absolute path or diagnostic order.
+        if not isinstance(item, dict) or not isinstance(item.get("message"), str):
+            raise ValueError("invalid Oxlint diagnostic")
+        spans = item.get("labels")
+        if not isinstance(spans, list) or not spans or not isinstance(spans[0], dict):
+            raise ValueError("missing Oxlint span")
+        span = spans[0].get("span")
+        if not isinstance(span, dict) or type(span.get("line")) is not int or span["line"] < 1:
+            raise ValueError("invalid Oxlint location")
+        end = span.get("line_end", span["line"])
+        if type(end) is not int or end < span["line"]:
+            raise ValueError("invalid Oxlint end location")
+        results[names[item["filename"]]].append(item)
+    return results
+
+
+def group_oxlint(sources, labels, check_tests, *, timeout, run, exchange, config):
+    # Existing multi-path edits already fill a batch. Share only identical
+    # ordered invocations, including every generated name and source byte.
+    digest = hashlib.sha256(json.dumps(list(sources.items())).encode()).hexdigest()
+    profile = ("oxlint-group", digest, config, labels, check_tests)
+
+    def submit(inputs):
+        if any(value != digest for value in inputs):
+            raise ValueError("different Oxlint group")
+        report = run(sources, labels, check_tests, timeout=min(timeout, 1))
+        split_oxlint(report, {name: name for name in sources})
+        return [json.dumps(report).encode()] * len(inputs)
+
+    data = exchange(shutil.which("oxlint"), profile, digest, submit)
+    if data is not None:
+        try:
+            report = json.loads(data)
+            if isinstance(report, dict) and isinstance(report.get("diagnostics"), list):
+                return report  # Batch.diagnostics validates count and exact names.
+        except ValueError:
+            pass
+    return run(sources, labels, check_tests, timeout=timeout)
+
+
 class Batch:
+    group_oxlint = staticmethod(group_oxlint)
+
     def __init__(self, groups, workspace, deadline, read_source):
         self.workspace = workspace
         self.deadline = deadline
@@ -66,14 +117,7 @@ class Batch:
                 raise TimeoutError
             names = {f"source{i}{p.suffix.lower()}": p for i, p in enumerate(sources)}
             report = run({name: sources[p] for name, p in names.items()}, labels, check_tests, timeout=timeout)
-            count = report.get("number_of_files")
-            if type(count) is not int or count != len(names):
-                raise ValueError("incomplete Oxlint batch")
-            results = {p: [] for p in sources}
-            for item in report["diagnostics"]:
-                # Never guess from a suffix, absolute path or diagnostic order.
-                results[names[item["filename"]]].append(item)
-            return results
+            return split_oxlint(report, names)
 
         return self._result(path, text, check_tests, submit)
 

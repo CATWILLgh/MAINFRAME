@@ -1,5 +1,9 @@
 # Desktop callback budgets
 
+See [concurrent scanner launches](#coalescing-simultaneous-edits) for the
+latest comparison and saturation failures. The earlier measurements below
+establish the baseline protocol.
+
 Local macOS ARM64, 10 logical CPUs, Python 3.14, Semgrep 1.164.0, Oxlint 1.67.0
 and Fallow 2.92.1. Compare `559dcd9` and `a3012f5` with the same
 [probe](../../tests/probes/quality_budget.py) and the corresponding combined
@@ -109,3 +113,90 @@ memory under concurrency remains unmeasured.
   releases its references before returning to the caller.
 - The combined release grew from 15,547,872 to 15,565,440 bytes. No new
   grammar, managed analyzer, service or persistent cache was added.
+
+## Coalescing simultaneous edits
+
+Compare `af89937` and the change to [scanner coordination](../../hooks/quality/scan_peers.py)
+using the same native binary and versions above. The additional Python
+support needs no service, installation step or persistent cache. The build
+completed with a local debug-symbol stripping warning. Use the same binary
+on both sides when comparing callbacks.
+
+The [FIFO transport](https://man7.org/linux/man-pages/man7/fifo.7.html)
+uses short-lived names in the private profile directory. The kernel carries
+the data. Normal exit removes the names and a later exchange can reclaim
+abandoned FIFOs over a minute old. Only eligible edits pay the collection
+window. Each analyzer still uses its own private temporary directory.
+[Oxlint](https://oxc.rs/docs/guide/usage/linter/cli) runs with one thread.
+Validate generated target names and file count. Require
+[Semgrep JSON](https://docs.semgrep.dev/semgrep-appsec-platform/json-and-sarif)
+to identify every scanned file exactly, including files with zero findings.
+Keep each [Fallow audit](https://fallow.tools/docs/cli/audit/) separate.
+Another edit can change the project graph or introduce a clone involving
+the current file. A merged diff cannot establish which edit owns it.
+
+An earlier run under load returned 50/50 correct heavy edits on Codex
+(p95 5240 ms) and 23/50 on ZCode (10526 ms). The other 27 lacked all
+three expected scanner findings. The host also slowed on unrelated phases.
+The following update run was interrupted to stop stressing the machine.
+A focused test reproduced an avoidable early fallback when a shared scan
+needed 1.6 s. The first implementation allowed 1.25 s and collected for
+18 ms. The revised version collects for 28 ms, allows up to 2 s within
+the original deadline and reserves 2.85 s for individual work. Neither
+the cause of every miss nor reliability under arbitrary saturation is
+established.
+
+### Timing and coverage
+
+Use `--git --case combined --workers 1 2 5 10 20 50` without launch
+counting. Timings in ms for one burst per row, CPU in ms per callback.
+The baseline here was collected earlier in the session.
+
+| Adapter | Workers | Baseline p95 | Revised p50 | Revised p95 | Revised max | CPU before → after | Correct under 2 s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| codex | 1 | 697 | 611 | 611 | 611 | 336 → 339 | 1 |
+| codex | 2 | 263 | 294 | 295 | 295 | 318 → 246 | 2 |
+| codex | 5 | 384 | 331 | 341 | 341 | 434 → 239 | 5 |
+| codex | 10 | 646 | 503 | 525 | 525 | 493 → 331 | 10 |
+| codex | 20 | 1287 | 1432 | 1466 | 1468 | 520 → 487 | 20 |
+| codex | 50 | 3541 | 3395 | 4159 | 4229 | 557 → 609 | 0 |
+| zcode | 1 | 241 | 354 | 354 | 354 | 292 → 396 | 1 |
+| zcode | 2 | 688 | 346 | 350 | 350 | 592 → 297 | 2 |
+| zcode | 5 | 340 | 477 | 487 | 487 | 414 → 346 | 5 |
+| zcode | 10 | 645 | 819 | 833 | 833 | 493 → 466 | 10 |
+| zcode | 20 | 1311 | 2072 | 2435 | 2449 | 518 → 635 | 7 |
+| zcode | 50 | 3657 | 4575 | 4721 | 4961 | 574 → 661 | 0 |
+
+All 704 revised phase calls passed the content checks. When the original
+code ran immediately afterwards at 50 workers, only 16 Codex and 25 ZCode
+post-edit responses passed. Baseline p95 reached 9010 and 7708 ms. Both
+revisions varied substantially with host load. For example, the 50-worker
+Codex replay p95 rose from 919 to 1393 ms despite no scanner work
+in that phase. These samples do not demonstrate a stable end-to-end
+speedup or a two-second guarantee.
+
+### Actual launches
+
+Separate runs used `--count-launches --git` with 50 workers. Counters
+in the disposable launchers record only tool names across the four phases.
+On `mixed`, four workers first produced one launch per tool on each
+adapter. Each file had a different expected line and one of four outcomes
+(clean, Oxlint only, Semgrep only, both). All files reached both scanners.
+The combined and mixed cases normally need a launch per tool per edit.
+The patch case already grouped eight files within each edit on each pass.
+
+| Case | Adapter | Oxlint | Semgrep | Correct posts | Correct under 5 s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Combined | Codex | 11 | 11 | 50 | 50 |
+| Combined | ZCode | 16 | 15 | 50 | 50 |
+| Mixed | Codex | 26 | 19 | 50 | 50 |
+| Mixed | ZCode | 20 | 20 | 50 | 50 |
+| Eight-file patch | Codex | 20 | 0 | 50 | 0 |
+
+All 1,032 phase calls in the instrumented runs passed their content checks.
+Combined p95 was 2921 ms on Codex and 3190 ms on ZCode, with 0 and 11
+correct posts under two seconds respectively. For the patch case, p95
+reached 7136 ms and max 7144 ms. This fixture repeats the same eight
+sources across callers. Distinct groups cannot share that Oxlint work.
+A five-second cutoff could drop every patch reply. Peak child RSS including
+setup reached 144,032 KiB on that run. This excludes simultaneous siblings.

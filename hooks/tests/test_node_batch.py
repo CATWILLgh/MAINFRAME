@@ -69,13 +69,15 @@ class NodeBatchTests(unittest.TestCase):
     def test_unknown_filename_or_incomplete_count_retries_individually(self):
         paths = self.files({"a.ts": "eval(a);", "b.ts": "const safe = 1;"})
         scan = q._run_scanner
-        for broken in ("path", "count"):
+        for broken in ("path", "count", "end"):
             def corrupt(command, **kwargs):
                 result = scan(command, **kwargs)
                 data = json.loads(result.stdout)
                 if data["number_of_files"] > 1:
                     if broken == "path":
                         data["diagnostics"][0]["filename"] = "../source0.ts"
+                    elif broken == "end":
+                        data["diagnostics"][0]["labels"][0]["span"]["line_end"] = "invalid"
                     else:
                         data["number_of_files"] = 1
                     result.stdout = json.dumps(data)

@@ -20,6 +20,25 @@ def advice(message):
 
 
 class QualityBudgetTests(unittest.TestCase):
+    def test_launch_counting_restores_private_shims_on_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "path with 'quotes'"
+            directory = probe.runtime.runtime_bin(home)
+            directory.mkdir(parents=True)
+            paths = [directory / name for name in ("oxlint", "semgrep")]
+            original = b"#!/bin/sh\nexit 0\n"
+            for path in paths:
+                path.write_bytes(original)
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with probe.count_launches(home, True):
+                    for path in paths:
+                        self.assertIn(f"echo {path.name} >>", path.read_text())
+                    raise RuntimeError("interrupted")
+            for path in paths:
+                self.assertEqual(path.read_bytes(), original)
+            with probe.count_launches(home, False):
+                self.assertEqual(paths[0].read_bytes(), original)
+
     def burst(self, post, case="update", product="codex", git=False):
         silent = subprocess.CompletedProcess([], 0, stdout=b"")
         result = post if isinstance(post, Exception) else subprocess.CompletedProcess([], 0, stdout=post)
@@ -44,6 +63,20 @@ class QualityBudgetTests(unittest.TestCase):
         self.assertIn("rejectUnauthorized: true", next(iter(source.values())))
         self.assertEqual(self.burst(b"", "clean")[0], 0)
         self.assertEqual(self.burst(advice("unexpected advice"), "clean")[0], 1)
+
+    def test_mixed_workers_require_their_own_scanners_and_line_numbers(self):
+        labels = probe.CASES["mixed"]
+        for i, expected in enumerate(((), labels[:1], labels[1:], labels)):
+            self.assertEqual(probe.expected_labels("mixed", i), expected)
+            changes, _, _ = probe.edit("codex", Path("test"), i, "mixed")
+            lines = next(iter(changes.values())).splitlines()
+            self.assertEqual(lines[i].startswith("// "), not bool(i & 1))
+            self.assertEqual("async " in lines[i + 1], bool(i & 2))
+        paths = [Path("service3.ts")]
+        rows = "  - service3.ts:4 — TLS verification disabled\n  - service3.ts:5 — no-async-promise-executor"
+        self.assertEqual(probe.finding_issues(rows, "mixed", 3, paths, True), [])
+        self.assertTrue(probe.finding_issues(rows.replace(":4", ":3"), "mixed", 3, paths, True))
+        self.assertTrue(probe.finding_issues(rows, "mixed", 2, paths, True))
 
     def test_clean_git_burst_allows_only_the_due_shared_checkpoint(self):
         notice = advice(probe.CHECKPOINT.MESSAGE)

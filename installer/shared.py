@@ -23,6 +23,7 @@ DATABASE_RULES = tuple(f"quality/{name}_database.py" for name in ("go", "node", 
 
 
 QUALITY_RULES = DATABASE_RULES + (
+    "quality/scan_peers.py", "quality/semgrep_batch.py",
     "quality/scan_batch.py", "quality/python_structure.py", "quality/object_structure.py", "quality/sql_access.py",
 ) + tuple(
     f"quality/{name}_cost.py" for name in ("go", "node", "python", "resource")

@@ -190,7 +190,9 @@ if err := {CALL.replace("&name", "&second")}; err != nil {{ return err }}
             def capture(i):
                 return q.capture_before(str(i), work, 'op', [path], state_root=state)
 
-            with patch.object(q, "_semgrep_findings", side_effect=scanner), \
+            # Saturate the independent path even when every input is compatible.
+            with patch.object(q, "_peer_semgrep", return_value=None), \
+                 patch.object(q, "_semgrep_findings", side_effect=scanner), \
                  patch.object(q, "_scan_syntax_advice", return_value=([], set(), None)), \
                  ThreadPoolExecutor(20) as pool:
                 tasks = [pool.submit(capture, i) for i in range(20)]

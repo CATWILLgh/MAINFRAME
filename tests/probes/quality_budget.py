@@ -2,9 +2,11 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 import json
 import os
 import resource
+import shlex
 from statistics import median
 import subprocess
 import sys
@@ -19,6 +21,7 @@ from test_native_dispatch import BINARY, NativeDispatchTests, runtime
 
 CASES = {
     "clean": (),
+    "mixed": ("TLS verification disabled", "no-async-promise-executor"),
     "combined": ("TLS verification disabled", "Node DB resource:", "Node concurrency:"),
     "security": ("TLS verification disabled",),
     "complexity": ("complexity:",),
@@ -27,6 +30,12 @@ CASES = {
     "update-threshold": ("complexity:",),
     "batch": ("no-async-promise-executor",) + (("work7", "100 -> 101") if BINARY else ()),
 }
+
+
+def expected_labels(case, index):
+    if case == "mixed":
+        return tuple(label for bit, label in enumerate(CASES[case]) if index & (1 << bit))
+    return CASES[case]
 
 
 def batch_edit(root, index):
@@ -84,6 +93,10 @@ def edit(product, root, index, case):
                   + "  return -1;\n}\n")
     elif case == "clean":
         source = TLS.replace("rejectUnauthorized: false", "rejectUnauthorized: true")
+    elif case == "mixed":
+        # All files reach the same scanners. Vary findings and exact lines independently.
+        source = "\n" * index + ("" if index & 1 else "// ") + TLS
+        source += "new Promise(" + ("async " if index & 2 else "") + "resolve => resolve(1));\n"
     elif case == "security":
         source = TLS
     else:
@@ -123,7 +136,7 @@ def summary(rows, cpu=0):
 
 
 def post_issues(out, case, index, changes, checkpoints, git, workers):
-    labels = CASES[case]
+    labels = expected_labels(case, index)
     if not out:
         return ["missing " + label for label in labels]
     try:
@@ -146,6 +159,8 @@ def post_issues(out, case, index, changes, checkpoints, git, workers):
 
 
 def _location(case, label, paths, index):
+    if case == "mixed":
+        return f"  - {paths[0].name}:{index + 1 + CASES[case].index(label)} — "
     if label == "complexity:":
         line = 4 if case == "update-complexity" else 1
         return f"  - complexity: {paths[0].name}:{line} `work{index}` "
@@ -157,7 +172,7 @@ def _location(case, label, paths, index):
 
 
 def finding_issues(message, case, index, paths, git, *, workers=1):
-    labels = CASES[case]
+    labels = expected_labels(case, index)
     problems = []
     rows = [line for line in message.splitlines() if line.startswith("  - ")]
     if git and case in ("combined", "security", "complexity"):
@@ -221,7 +236,7 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
     if case != "batch":
         events = [edit(product, root, i, case) for i in range(workers)]
     if git:
-        if case == "clean":
+        if case in ("clean", "mixed"):
             # Keep each new module reachable so Fallow should have nothing to report.
             imports = [f'import "./{path.stem}";\n' for changes, _, _ in events for path in changes]
             (root / "index.ts").write_text("".join(imports))
@@ -306,11 +321,36 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False):
     return failures
 
 
+@contextmanager
+def count_launches(home, enabled):
+    """Instrument only the disposable shims, outside the normal timing run."""
+    with ExitStack() as stack:
+        log = home / "launches"
+        if enabled:
+            log.write_bytes(b"")
+            for name in ("oxlint", "semgrep"):
+                path = runtime.runtime_bin(home) / name
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError("expected private analyzer shim")
+                original = path.read_bytes()
+                header, body = original.split(b"\n", 1)
+                if header not in (b"#!/bin/sh", b"#!/bin/dash"):
+                    raise ValueError("unexpected analyzer shim")
+                stack.callback(path.write_bytes, original)
+                counter = f"echo {name} >> {shlex.quote(str(log))}\n".encode()
+                path.write_bytes(header + b"\n" + counter + body)
+        yield
+        if enabled:
+            print("analyzer_launches", json.dumps(Counter(log.read_text().splitlines()), sort_keys=True))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 2], choices=range(1, 51))
     parser.add_argument("--git", action="store_true", help="use a disposable repository with a commit")
     parser.add_argument("--case", choices=CASES, default="combined")
+    parser.add_argument("--count-launches", action="store_true",
+                        help="count Oxlint and Semgrep invocations per burst, adds timing overhead")
     parser.add_argument("--check-snapshot", action="store_true",
                         help="trace Git on tracked updates to verify the pinned snapshot path, adds overhead")
     args = parser.parse_args()
@@ -339,8 +379,9 @@ def main():
             adapter = fixture.adapter(product)
             fixture.apply(adapter, dispatch_build=(fixture.binary, fixture.checksum) if BINARY else None)
             for workers in dict.fromkeys(args.workers):
-                failures += measure(product, fixture.quality_commands(adapter, product),
-                                    fixture.home, workers, args.git, args.case, args.check_snapshot)
+                with count_launches(fixture.home, args.count_launches):
+                    failures += measure(product, fixture.quality_commands(adapter, product),
+                                        fixture.home, workers, args.git, args.case, args.check_snapshot)
         # Process-wide high water mark including setup, not aggregate burst memory.
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
         print("probe_max_child_rss_kib", peak // 1024 if sys.platform == "darwin" else peak)

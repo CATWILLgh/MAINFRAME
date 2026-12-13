@@ -292,8 +292,18 @@ revisions, invalid syntax and isolation across edits. Test discovery runs
 `test_quality_budget`. Compare identical cases and concurrency across
 revisions. Omit `--git` for directories outside Git.
 
+For [concurrent scanner launches](hooks/quality/scan_peers.py), hook discovery
+runs `test_peer_transport`, `test_scan_peers` and `test_semgrep_batch`. Require
+individual-scan parity, isolated receipts, bounded admission, exact manifests,
+fallback after interruption and cleanup. Use `--case mixed` to alternate
+clean files, Oxlint, Semgrep and both on worker-specific lines. In a separate
+run add `--count-launches` to count analyzer starts across all four phases
+via temporary shims. This adds overhead. Compare [registered callback
+measurements](.docs/hooks/callback-latency.md) without counters.
+
 ```sh
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --workers 1 2 50 --git
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case mixed --workers 4 50 --git --count-launches
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case security --workers 1 2 50 --git
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case complexity
 PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case update --git --workers 1 2 10 20 50

@@ -186,10 +186,11 @@ class DatabaseAdviceTests(unittest.TestCase):
 
             with patch.object(q.time, "monotonic", side_effect=lambda: clock[0]), \
                  patch.object(q.time, "sleep", side_effect=advance), \
-                 patch.object(q, "_node_findings", return_value=[]), \
+                 patch.object(q, "_run_oxlint", return_value={"diagnostics": []}) as lint, \
                  patch.object(q, "_read_edit_scans", wraps=q._read_edit_scans) as scans:
                 note = q.record_after(*args, state_root=root)
                 self.assertIn("debugger", note.advisory or "")
+                lint.assert_called_once()
                 self.assertEqual(scans.call_args.args[2], 105.0)
                 self.assertAlmostEqual(clock[0], 102.0)
                 for paths in ([work / "x.py"], [path, work / "y.ts"]):

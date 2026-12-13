@@ -556,7 +556,24 @@ and 64 KiB of source per invocation. Keep Oxlint test and regular rules
 separate. Match the reported file count and exact generated filenames.
 Group native function metrics by independently verified dialect. Recheck
 each snapshot before reuse. Retry ambiguous output individually within
-the original deadline. Never pool inputs across events or agents.
+the original deadline.
+
+Concurrent edits in one private adapter profile and workspace may
+[share a scanner launch](quality/scan_peers.py). Group up to eight
+single-file inputs of at most 8 KiB each. Match pre/post phase, launcher,
+runtime search paths, suffix and full ordered rule configuration. Keep
+Oxlint test rules separate. For existing two-to-eight-file JS/TS patches,
+share an Oxlint batch only when its ordered generated names and all
+contents match. Keep Fallow audits and completion checks independent.
+
+Use temporary owner-only FIFOs. Wait 28 ms for peers, release the election
+lock before scanning and cap shared work at two seconds, reserving 2.85
+seconds for individual checks and security recovery. Reject missing or
+foreign targets, partial replies and changed launchers. Require the exact
+[Semgrep target manifest](quality/semgrep_batch.py). On failure or limited
+capacity use normal scanning within the original deadline. Each caller
+interprets its own diagnostics, verifies revisions and owns its receipts,
+notices and completion decisions. Never persist inputs or results for reuse.
 
 In `*.test.*`, `*.spec.*`, and `__tests__/` sources, use Oxlint's
 `vitest/valid-expect` rule for the async assertion syntax shared by Jest
@@ -603,8 +620,8 @@ Python shares one successful parse per single-file edit across docstrings,
 growth and eligible deferred checks. Revalidate the source revision first.
 Release trees between files and edits. Python database analysis covers up to 128,000 characters and
 fewer than 8,000 newlines. Other stacks share eight native Semgrep slots per private
-adapter state directory. Use one process per candidate snapshot with a
-two-second limit inside the five-second edit budget. Defer DB work until
+adapter state directory. Use up to two seconds per independent invocation
+inside the five-second edit budget. Defer DB work until
 core checks finish and verify the source revision. For simultaneous JS/TS
 security and advisory candidates, combine at the earlier security check. Stop
 waiting for a slot with 0.8 seconds left for native security review alone.
@@ -613,10 +630,11 @@ If the native scan fails, try the standard security parser once within the
 remaining budget. Never retry a failed combined scan as two separate native scans.
 Unrecognized clients, dynamic SQL, wrappers and indirect handoffs need review.
 
-Reuse the Go slot names across upgrades. To stagger simultaneous Oxlint
-starts, single-file JS/TS post-edits first try ten separate slots per
-adapter state directory. Wait only until three seconds remain in the
-original five-second budget, then proceed even without a slot. Keep the
+Reuse the Go slot names across upgrades. Only scanner launchers occupy
+slots. Shared single-file Oxlint launches use the same ten slots as
+independent JS/TS post-edit launches per adapter state directory.
+Independent launches wait until three seconds remain in the original
+five-second budget, then proceed even without a slot. Keep the
 Semgrep limit independent. For a single-file security candidate, overlap
 Oxlint with Semgrep under the same deadline, then merge in Oxlint-first
 order. Fall back to serial execution if thread creation fails. Both pools use short-lived directory locks

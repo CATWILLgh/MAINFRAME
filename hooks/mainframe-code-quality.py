@@ -64,6 +64,7 @@ MAX_ADVISORY_CHARS = 480
 MAX_COMPLETION_CHARS = 1_600
 SCAN_BUDGET_SECONDS = 5
 MAX_COMPLETED_OPERATIONS = 512
+_PEER_SCOPE = ContextVar("mainframe_scan_scope", default=None)
 _SCAN_DEADLINE = ContextVar("mainframe_quality_deadline", default=None)
 PENDING_MAX_AGE_SECONDS = 60 * 60
 STATE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
@@ -1711,6 +1712,69 @@ def _run_oxlint(sources, labels, check_tests, *, timeout=15):
     return raw
 
 
+def _peer_result(tool, profile, text, submit):
+    scope = _PEER_SCOPE.get()
+    if scope is None:
+        return None
+    try:
+        peers = _quality_module("scan_peers")
+        deadline = _SCAN_DEADLINE.get()
+
+        def run(inputs):
+            # Leave room for the original two-second scan and security recovery.
+            token = _SCAN_DEADLINE.set(min(deadline - peers.RESERVE, time.monotonic() + peers.BATCH_TIME))
+            try:
+                return submit(inputs)
+            finally:
+                _SCAN_DEADLINE.reset(token)
+
+        return peers.exchange(scope, deadline, tool, profile, text, run)
+    except (OSError, ImportError, AttributeError, RuntimeError, SyntaxError, subprocess.SubprocessError):
+        return None
+
+
+class _ScanScope(NamedTuple):
+    state: Path
+    workspace: Path
+    after_edit: bool
+    grouped: bool
+
+
+def _admitted_oxlint(path, sources, labels, check_tests):
+    scope = _PEER_SCOPE.get()
+    if scope and scope.after_edit and not scope.grouped:
+        # Only the process starting Oxlint consumes a launch slot.
+        with _node_edit_slot(scope.state, [path], _SCAN_DEADLINE.get()):
+            return _run_oxlint(sources, labels, check_tests)
+    return _run_oxlint(sources, labels, check_tests)
+
+
+def _peer_oxlint(text, path, labels, check_tests):
+    suffix = path.suffix.lower()
+
+    def submit(inputs):
+        names = {f"source{i}{suffix}": i for i in range(len(inputs))}
+        sources = {name: inputs[i] for name, i in names.items()}
+        state = _PEER_SCOPE.get().state
+        with _scan_slot(state, "node-edit", 10, _SCAN_DEADLINE.get() - 0.5) as acquired:
+            if not acquired:
+                raise _ScanBudgetExpired("Shared Oxlint admission timed out")
+            report = _run_oxlint(sources, labels, check_tests, timeout=1)
+        rows = _quality_module("scan_batch").split_oxlint(report, names)
+        return [json.dumps(rows[i]).encode() for i in range(len(inputs))]
+
+    profile = ("oxlint", suffix, _OXLINT_CONFIG, labels, check_tests)
+    data = _peer_result(shutil.which("oxlint"), profile, text, submit)
+    if data is not None:
+        try:
+            rows = json.loads(data)
+            if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+                return rows
+        except ValueError:
+            pass
+    return NotImplemented
+
+
 def _node_findings(text: str, path: Path, *, include_advisory: bool = True, batch=None) -> list[Occurrence]:
     if not text:
         return []
@@ -1720,11 +1784,24 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True, batc
     check_tests = include_advisory and _js_test_file(path)
     diagnostics = NotImplemented
     if batch is not None:
-        diagnostics = batch.diagnostics(path, text, _run_oxlint, labels, check_tests)
+        run = _run_oxlint
+        if _PEER_SCOPE.get() and hasattr(batch, "group_oxlint"):
+            run = partial(batch.group_oxlint, run=run, exchange=_peer_result, config=_OXLINT_CONFIG)
+        diagnostics = batch.diagnostics(path, text, run, labels, check_tests)
+    elif (scope := _PEER_SCOPE.get()) and not scope.grouped:
+        shared = _peer_oxlint(text, path, labels, check_tests)
+        if shared is not NotImplemented:
+            try:
+                return _node_rows(shared, text, path, labels, check_tests)
+            except (KeyError, AttributeError, IndexError, TypeError, ValueError, OverflowError):
+                pass
     if diagnostics is NotImplemented:
         source = {f"source{path.suffix.lower()}": text}
-        diagnostics = _run_oxlint(source, labels, check_tests)["diagnostics"]
+        diagnostics = _admitted_oxlint(path, source, labels, check_tests)["diagnostics"]
+    return _node_rows(diagnostics, text, path, labels, check_tests)
 
+
+def _node_rows(diagnostics, text, path, labels, check_tests):
     rows: list[Occurrence] = []
     source_bytes = text.encode("utf-8") if check_tests else b""
     lines = text.splitlines() if diagnostics else []
@@ -2328,6 +2405,9 @@ def _semgrep_security_findings(
             _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL)
     if recovery_native is not None:
         return _semgrep_findings(*args, native=recovery_native)
+    shared = _peer_semgrep(*args, state)
+    if shared is not None:
+        return shared
     admitted = False
     try:
         with _database_scan_slot(state, reserve=0.8):
@@ -2536,12 +2616,37 @@ def _database_findings(text, extension, state=None, *, review=None):
     if not rules:
         return []
     channel = _SEMGREP_GO_CHANNEL if owner == "go" else _DB_CHANNEL
+    args = (text, suffix, {"rules": rules}, labels, channel)
+    shared = _peer_semgrep(*args, state)
+    if shared is not None:
+        return shared
     with _database_scan_slot(state, reserve=0.8 if security else 0.0):
-        return _semgrep_findings(text, suffix, {"rules": rules}, labels, channel, native=True)
+        return _semgrep_findings(*args, native=True)
 
 
 def _go_db_findings(text: str, state: Path | None = None) -> list[Occurrence]:
     return _database_findings(text, ".go", state)
+
+
+def _peer_semgrep(text, extension, config, labels, channel, state):
+    scope = _PEER_SCOPE.get()
+    if not scope or scope.grouped:
+        return None
+    executable = shutil.which("semgrep")
+
+    def submit(inputs):
+        with _database_scan_slot(state, reserve=0.8):
+            data, paths = _semgrep_report(executable, inputs, extension, config, native=True)
+        return _quality_module("semgrep_batch").split(data, paths)
+
+    profile = ("semgrep-native", extension, config, labels, channel)
+    data = _peer_result(executable, profile, text, submit)
+    if data is not None:
+        try:
+            return _parse_semgrep_findings(data, text, labels, channel)
+        except (KeyError, ValueError, TypeError, RuntimeError):
+            pass
+    return None
 
 
 def _semgrep_findings(
@@ -2551,14 +2656,22 @@ def _semgrep_findings(
     executable = shutil.which("semgrep")
     if executable is None:
         raise RuntimeError("semgrep unavailable")
+    data, _ = _semgrep_report(executable, [text], extension, config, native=native)
+    return _parse_semgrep_findings(data, text, labels, channel)
+
+
+def _semgrep_report(executable, inputs, extension, config, *, native):
     # The pinned native CLI avoids Python startup for database candidates.
     native_cli = ["--experimental"] if native else []
     with tempfile.TemporaryDirectory(prefix="mainframe-semgrep-") as directory, tempfile.TemporaryFile() as output:
         root = Path(directory)
         rules = root / "rules.json"
-        source = root / f"source{extension}"
+        paths = []
         rules.write_text(json.dumps(config), encoding="utf-8")
-        source.write_text(text, encoding="utf-8")
+        for i, text in enumerate(inputs):
+            source = root / (f"source{i}{extension}" if len(inputs) > 1 else f"source{extension}")
+            source.write_text(text, encoding="utf-8")
+            paths.append(str(source))
         environment = {
             **os.environ,
             "XDG_CONFIG_HOME": str(root),
@@ -2594,7 +2707,7 @@ def _semgrep_findings(
                 "1",
                 "--max-chars-per-line",
                 "120",
-                str(source),
+                *paths,
             ],
             stdout=output,
             # Keep the quiet diagnostic stream selectable. With both streams
@@ -2611,7 +2724,7 @@ def _semgrep_findings(
         data = _read_bounded(output, MAX_FILE_BYTES)
     if len(data) > MAX_FILE_BYTES:
         raise ValueError("Semgrep output exceeds the bounded parser input")
-    return _parse_semgrep_findings(data, text, labels, channel)
+    return data, paths
 
 
 def _rule_channel(rule_id, default):
@@ -3339,6 +3452,14 @@ def _python_parses():
 def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
                      state: Path | None = None, *, after_edit=False) -> dict[Path, ScanResult]:
     paths = list(paths)
+    single = len(paths) == 1 and _DB_OWNERS.get(paths[0].suffix.lower()) not in (None, "python")
+    group = 2 <= len(paths) <= 8 and all(p.suffix.lower() in _NODE_EXTENSIONS for p in paths)
+    if state is not None and (single or group):
+        token = _PEER_SCOPE.set(_ScanScope(state, workspace, after_edit, group))
+        try:
+            return _scan_edits(paths, workspace, deadline, state, after_edit)
+        finally:
+            _PEER_SCOPE.reset(token)
     if _PYTHON_PARSER.get() is not None or not any(path.suffix.lower() in _PYTHON_EXTENSIONS for path in paths):
         return _scan_edits(paths, workspace, deadline, state, after_edit)
     with _python_parses():
@@ -3908,8 +4029,7 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
                 continue
             before_record = {**before_record, "verified": source.revision}
         before_records[file_path] = before_record
-    with _node_edit_slot(path.parent, before_records, deadline):
-        scanned = _read_edit_scans(before_records, workspace, deadline, path.parent, after_edit=True)
+    scanned = _read_edit_scans(before_records, workspace, deadline, path.parent, after_edit=True)
     issues.extend(issue for scan in scanned.values() for issue in scan.issues)
 
     new_rows: list[tuple[Path, Occurrence]] = []

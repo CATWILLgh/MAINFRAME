@@ -1,0 +1,140 @@
+"""Private, one-shot exchanges must fail back to the caller's own scan."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from test_code_quality import QUALITY as q
+
+
+peers = q._quality_module("scan_peers")
+
+
+class TransportTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.state = self.home / "profile"
+        self.state.mkdir(mode=0o700)
+        self.scope = q._ScanScope(self.state, self.home, False, False)
+
+    def send(self, submit, text="hello", *, seconds=5):
+        return peers.exchange(self.scope, time.monotonic() + seconds, sys.executable, ["test"], text, submit)
+
+    def test_namespace_covers_effective_launcher_workspace_and_full_rule_profile(self):
+        def key(workspace=self.home, rule="x", pre=True):
+            return peers._identity(workspace, sys.executable, (pre, ["lint", {"id": 1, "pattern": rule}]))
+
+        original = key()
+        self.assertNotEqual(original, key(pre=False))
+        self.assertNotEqual(original, key(rule="y"))
+        self.assertNotEqual(original, key(workspace=self.home / "other"))
+        with patch.dict(os.environ, PYTHONPATH="/different"):
+            self.assertNotEqual(original, key())
+
+    def test_launcher_replacement_during_exchange_invalidates_result(self):
+        launcher = self.home / "shim"
+        launcher.write_text("before")
+
+        def replace(*args):
+            launcher.write_text("different launcher")
+            return b"[]"
+
+        with patch.object(peers, "_exchange", side_effect=replace):
+            result = peers.exchange(self.scope, time.monotonic() + 5, str(launcher), [], "test", None)
+        self.assertIsNone(result)
+
+    def test_missing_capacity_and_untrusted_state_skip_before_sharing(self):
+        with patch.object(peers, "_exchange", side_effect=AssertionError):
+            for text in ("", "x" * 8193, "й" * 4097):
+                self.assertIsNone(self.send(None, text))
+            self.assertIsNone(self.send(None, seconds=3))
+            self.state.chmod(0o755)
+            self.assertIsNone(self.send(None))
+            self.state.chmod(0o700)
+            (self.state / "scan-peers-v1").symlink_to(self.home)
+            self.assertIsNone(self.send(None))
+
+    def test_replacement_and_stale_fifo_cleanup_preserve_foreign_entries(self):
+        with peers._directory(self.state) as folder:
+            name = "a" * 64 + "." + "b" * 32 + "."
+            old, foreign, link = [folder / (name + suffix) for suffix in ("in", "out", "ready")]
+            os.mkfifo(old, 0o600)
+            foreign.write_text("untouched")
+            link.symlink_to(foreign)
+            os.utime(old, (1, 1))
+            self.assertIsNone(self.send(None))
+            self.assertFalse(old.exists())
+            self.assertEqual(foreign.read_text(), "untouched")
+            self.assertTrue(link.is_symlink())
+            for path in (foreign, link):
+                with self.assertRaises(PermissionError):
+                    peers._open(path, os.O_RDONLY)
+
+    def test_broken_frames_cannot_supply_a_clean_answer(self):
+        with ExitStack() as stack:
+            read_fd, write_fd = os.pipe()
+            stack.callback(os.close, read_fd)
+            stack.callback(os.close, write_fd)
+            for packet in (peers._stamp(b"a", b"[]")[:-1], peers._stamp(b"other", b"[]"),
+                           b"[]", peers._stamp(b"a", b"")):
+                os.write(write_fd, packet)
+                self.assertIsNone(peers._receive(read_fd, b"a", time.monotonic() + 5))
+
+    def test_slow_native_pass_keeps_its_budget_without_consuming_recovery_time(self):
+        waited = []
+
+        def delayed(readers, writers, errors, timeout):
+            waited.append(timeout)
+            return (readers if timeout >= 1.6 else [], [], [])
+
+        with patch.object(peers.select, "select", side_effect=delayed), \
+                patch.object(peers.os, "read", return_value=peers._stamp(b"a", b"[]")):
+            self.assertEqual(peers._receive(12, b"a", time.monotonic() + 5), b"[]")
+            self.assertIsNone(peers._receive(12, b"a", time.monotonic() + 4))
+        self.assertLessEqual(waited[0], 5 - peers.RESERVE)
+        self.assertLessEqual(waited[1], 4 - peers.RESERVE)
+
+    def test_leader_process_exit_returns_no_result_and_removes_pipes(self):
+        def take_and_exit(ready, key, stack):
+            # Leave the response writer open until the simulated crash.
+            script = """
+import os, sys
+out = os.open(sys.argv[1], os.O_WRONLY | os.O_NONBLOCK)
+os.unlink(sys.argv[2])
+os._exit(17)
+"""
+            self.assertTrue(all(stat.S_ISFIFO(p.lstat().st_mode) for p in ready.parent.iterdir()))
+            child = subprocess.run([sys.executable, "-I", "-B", "-c", script,
+                                    ready.with_suffix(".out"), ready], timeout=3, check=False)
+            self.assertEqual(child.returncode, 17)
+            return None
+
+        with patch.object(peers, "_claim", side_effect=take_and_exit):
+            self.assertIsNone(self.send(None))
+        self.assertFalse(list(self.state.iterdir()))
+
+    def test_failure_after_collection_wakes_every_waiter_and_cleans_up(self):
+        original = peers._claim
+        barrier = threading.Barrier(3, timeout=3)
+        seen = []
+
+        def collect(*args):
+            barrier.wait()
+            return original(*args)
+
+        def fail(inputs):
+            seen.extend(inputs)
+            raise RuntimeError("analyzer rejected the group")
+
+        with patch.object(peers, "_claim", side_effect=collect), ThreadPoolExecutor(3) as pool:
+            self.assertEqual(list(pool.map(lambda text: self.send(fail, text), ("a", "b", "c"))), [None] * 3)
+        self.assertCountEqual(seen, ["a", "b", "c"])
+        self.assertFalse(list(self.state.iterdir()))
