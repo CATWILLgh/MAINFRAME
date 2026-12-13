@@ -82,7 +82,7 @@ def _fanout(name, methods, receiver, db):
         ])
     return _rule("fanout-" + name, "goroutine per item. Check limits and wait times", [
         _either("for $I, $ITEM := range $LIST { " + launch + " }" for launch in launches),
-        db._matches("$METHOD", "^(" + methods + ")$"), receiver,
+        db._matches("$LIST", db._SIMPLE), db._matches("$METHOD", "^(" + methods + ")$"), receiver,
         {"focus-metavariable": "$SITE"},
     ])
 
@@ -91,10 +91,23 @@ def _nested(name, alias, kind, checkout, db):
     # No intervening statements: a helper might release the connection or
     # replace the pool. Anchor the finding at the second checkout.
     begin = "$C, $ERR := $DB.$OPEN(...)\nif $ERR != nil { return ... }\ndefer $C.$END(...)\n"
-    call = "$DB.$METHOD(...)"
+    # Argument evaluation precedes checkout. A helper or channel receive may
+    # already have released the first resource. Admit only direct values.
+    arg = r'(?:[a-zA-Z_]\w*(?:\.\w+)*|-?[0-9]+(?:\.[0-9]+)?|"(?:[^"\\]|\\.)*"|`[^`]*`)'
+    call = "$DB.$METHOD($...ARGS)"
     return _rule("nested-" + name, "second request to held pool. Check capacity waits", [
-        _either(begin + form + "\n" for form in (call, "$R, $E := " + call, call + ".Scan(...)")),
+        {"pattern-either": [
+            {"patterns": [
+                _either(begin + form + "\n" for form in (call, "$R, $E = " + call, call + ".Scan(...)")),
+                db._matches("$...ARGS", rf"^{arg}(?:\s*,\s*{arg})*$"),
+            ]},
+            # Semgrep leaves an empty argument-list metavariable unbound.
+            _either(begin + lhs + "$DB.$METHOD()\n" for lhs in ("", "$R, $E = ")),
+        ]},
         {"metavariable-type": {"metavariable": "$DB", "type": "*" + alias + "." + kind}},
+        # Deferred arguments run now as well. Accept Close(), Release(),
+        # Commit()/Rollback() or one simple context identifier.
+        {"pattern-not-regex": r"\bdefer\b(?!\s+\w+\s*\.\s*\w+\s*\(\s*(?:\w+\s*)?\))"},
         db._matches("$DB", db._SIMPLE),
         db._matches("$OPEN", "^(BeginTx|Begin|" + checkout + ")$"),
         db._matches("$END", "^(Rollback|Commit|Close|Release)$"),
@@ -222,7 +235,7 @@ def _dispatch_rules(text, imports, db):
             yield _rule("dispatch-" + kind + "-" + name, "fresh limit per send. Check sharing across requests", [
                 _either("for $I, $ITEM := range $LIST {\n" + form.replace("SEND", "$SITE." + method + "($ITEM)") +
                         "\n}" for form in forms),
-                db._matches("$SIZE", "^[1-9][0-9]*$"), site, *constraints,
+                db._matches("$LIST", db._SIMPLE), db._matches("$SIZE", "^[1-9][0-9]*$"), site, *constraints,
                 *([db._matches("$METHOD", "^(Get|Do)$")] if name == "client" else []),
                 {"focus-metavariable": "$SITE"},
             ], category="dispatch")

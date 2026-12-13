@@ -73,15 +73,19 @@ def _groups(rows, text, split):
             members[key].append((start, meta[3]))
     if set(members) - methods.keys():
         return
+    # Expression-bodied methods, field initializers and nested scopes may
+    # bridge two apparent groups outside the captured method ranges.
+    if any(key[2] == 'this' for key in methods):
+        if len(re.findall(r'\bthis\b', text)) != sum(map(len, members.values())):
+            return
     by_owner, counted, first = defaultdict(dict), defaultdict(set), {}
+    calls, bare = defaultdict(set), defaultdict(set)
     previous = 0
     for key, (start, end) in sorted(methods.items(), key=lambda pair: pair[1]):
         owner, name, receiver = key
         if start <= previous or name in by_owner[owner]:
             return
         previous = end
-        if name in ('constructor', '__construct'):
-            continue
         refs = members[key]
         body = '\n'.join(lines[start - 1:end]).partition('{')[2]
         # Withhold the graph on escapes, dynamic lookups, nested receivers,
@@ -90,11 +94,23 @@ def _groups(rows, text, split):
                 or len(re.findall(rf'\b{receiver}\b', body)) != len(refs)
                 or any(not start <= line <= end for line, _ in refs)):
             return
+        access = rf'\b{receiver}\s*(?:\.|->)\s*([a-zA-Z_]\w*)'
+        if name in ('constructor', '__construct'):
+            if len(re.findall(access + r'\s*=(?!=)', body)) != len(refs):
+                return
+            continue
         by_owner[owner][name] = {field for _, field in refs}
-        if len({line for line, _ in refs}) >= 2:
+        calls[owner].update(re.findall(access + r'\s*\(', body))
+        if receiver == 'this':
+            bare[owner].update(re.findall(r'(?<![.\w>$])\b[a-zA-Z_]\w*', body))
+        if (len({line for line, _ in refs}) >= 2 and
+                re.search(r'(?:[-+*/%&|^]=|\+\+|--|\(|\b(?:if|for|while|match)\b)', body)):
             counted[owner].add(name)
             first.setdefault(owner, start)
     for owner, graph in by_owner.items():
+        known = set(graph).union(*graph.values())
+        if calls[owner] - graph.keys() or bare[owner] & known:
+            continue
         if split(graph, counted[owner]):
             yield first[owner], owner
 

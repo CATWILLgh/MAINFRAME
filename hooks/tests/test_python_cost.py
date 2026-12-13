@@ -344,3 +344,28 @@ async def run(web: httpx.AsyncClient, urls, gate: asyncio.Semaphore):
                          ("for url", "for web"), ("web.get(url)", "work(url)")):
             with self.subTest(new=new):
                 self.assertEqual(scan(source.replace(old, new)), [])
+
+    def test_plain_methods_resolve_module_names_independently_of_class_body(self):
+        source = """import requests, httpx
+class Worker:
+    requests = fake
+    def load(self, url):
+        return requests.get(url, timeout=None)
+    async def fetch(self, web: httpx.AsyncClient, url):
+        return await web.get(url, timeout=None)
+    def local(self, requests, url):
+        return requests.get(url, timeout=None)
+"""
+        self.assertEqual([line for line, _ in scan(source)], [5, 7])
+        self.assertEqual(scan(source + "requests = vendor\nhttpx = vendor\n"), [])
+        self.assertEqual(scan("""class Worker:
+    import requests
+    def load(self, url):
+        return requests.get(url, timeout=None)
+"""), [])
+        self.assertEqual(scan("""import httpx
+class Worker:
+    httpx = other
+    async def fetch(self, web: httpx.AsyncClient, url):
+        return await web.get(url, timeout=None)
+"""), [])

@@ -61,6 +61,19 @@ class ObjectStructureTests(unittest.TestCase):
             scan = q._read_edit_scans([path], work, time.monotonic() + 5)[path]
             self.assertNotIn(q._OBJECT_CHANNEL, scan.channels)
 
+    def test_accessors_unresolved_calls_and_implicit_bridges(self):
+        for suffix, source in [
+            ('.ts', example('.ts').replace(' += 1', ' = input').replace(' += 2', ' = input')),
+            ('.ts', example('.ts').replace(' += 1', '()').replace(' += 2', '()')),
+            ('.kt', example('.kt').replace('this.left += 1', 'this.left += 1; run7()', 1)),
+            ('.kt', example('.kt').replace('fun run0', 'fun sum() = this.left + this.right\nfun run0')),
+            ('.ts', example('.ts').replace('run0()', 'constructor() { this.run0(); this.run5(); }\nrun0()')),
+            ('.java', example('.java').replace('void run0', 'void bridge() { run1(); run6(); }\nvoid run0')),
+            ('.java', example('.java').replace('this.left += 1', 'this.left += 1; right += 3', 1)),
+        ]:
+            with self.subTest(suffix=suffix, source=source):
+                self.assertFalse(q._database_findings(source, suffix))
+
     def test_no_launch_for_tiny_or_unrelated_types(self):
         with patch.object(q, '_run_scanner') as run:
             for suffix in TEMPLATES:
@@ -87,3 +100,23 @@ class ObjectStructureTests(unittest.TestCase):
             path.write_text(example('.ts'))
             scan = q._read_edit_scans([path], work, time.monotonic() + 5)[path]
             self.assertFalse(any('structure:' in row.label for row in scan.rows))
+
+    def test_removing_comments_cannot_create_new_structure_or_cost(self):
+        for suffix, before, after in [
+            ('.ts', '// static\n' + example('.ts'), example('.ts')),
+            ('.ts', 'Promise.all(xs.map(x => fetch(x))); // task\n', 'Promise.all(xs.map(x => fetch(x)));\n'),
+            ('.py', 'import requests\nrequests.get(u, timeout=None) # task\n',
+             'import requests\nrequests.get(u, timeout=None)\n'),
+        ]:
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp).resolve()
+                path = work / ('part' + suffix)
+                state = dict(state_root=work / 'state')
+                args = ('scope', work, 'op')
+                path.write_text(before)
+                q.capture_before(*args, [path], **state)
+                path.write_text(after)
+                note = q.record_after(*args, **state).advisory or ''
+                self.assertNotIn('structure:', note)
+                self.assertNotIn('concurrency:', note)
+                self.assertNotIn('resilience:', note)

@@ -99,16 +99,33 @@ def _wait(call, method, awaited):
     return False
 
 
+def _binding(node):
+    if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+        return node.id
+    if isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load) and isinstance(node.value, ast.Name):
+        return node.value.id
+    if isinstance(node, ast.alias):
+        return node.asname or node.name.split(".")[0]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                         ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+        return node.name
+
+
+def _last_bindings(body):
+    """Late module writes can change the globals seen when a function runs."""
+    last = {}
+    for stmt in body:
+        nodes = (stmt,) if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else ast.walk(stmt)
+        for node in nodes:
+            if name := _binding(node):
+                last[name] = stmt.lineno
+    return last
+
+
 def _invalidate(stmt, names, key, hold):
     """A branch can rebind a name, release a hold or pass its owner elsewhere."""
     for node in ast.walk(stmt):
-        changed = None
-        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
-            changed = node.id
-        elif isinstance(node, ast.alias):
-            changed = node.asname or node.name.split(".")[0]
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            changed = node.name
+        changed = _binding(node)
         if changed:
             names.pop(changed, None)
             if key == changed:
@@ -122,7 +139,7 @@ def _invalidate(stmt, names, key, hold):
     return key, hold
 
 
-def _block(body, names, unused, key="", hold=""):
+def _block(body, names, unused, key="", hold="", *, last=None, enclosing=None):
     """Keep provenance local to a straight-line block. Drop it on uncertain joins."""
     previous = None
     if any(isinstance(stmt, _EXIT) for stmt in body):
@@ -142,12 +159,18 @@ def _block(body, names, unused, key="", hold=""):
             names.pop(stmt.name, None)
             if stmt.name == key:
                 key = ""
-            local = names.copy()
-            if not isinstance(stmt, ast.ClassDef):
+            local = (names if enclosing is None else enclosing).copy()
+            if last:
+                local = {name: kind for name, kind in local.items()
+                         if max(last.get(name, 0), last.get("*", 0)) <= stmt.lineno}
+            if isinstance(stmt, ast.ClassDef):
+                yield from _block(stmt.body, names.copy(), unused, enclosing=local)
+            else:
+                annotations = names if enclosing is not None else local.copy()
                 for arg in ast.iter_child_nodes(stmt.args):
                     if isinstance(arg, ast.arg):
-                        local[arg.arg] = _path(arg.annotation, names)
-            yield from _block(stmt.body, local, unused)
+                        local[arg.arg] = _path(arg.annotation, annotations)
+                yield from _block(stmt.body, local, unused)
             continue
 
         output = kind = ""
@@ -227,7 +250,7 @@ def findings(text, cost=None):
         tree = ast.parse(text)
         unused = not any(isinstance(n, ast.Name) and n.id == "_" and isinstance(n.ctx, ast.Load)
                          for n in ast.walk(tree))
-        for line, label in _block(tree.body, {}, unused):
+        for line, label in _block(tree.body, {}, unused, last=_last_bindings(tree.body)):
             yield False, line, label
         if cost:
             for line, label in cost.findings(tree):

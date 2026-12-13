@@ -46,6 +46,8 @@ class ResourceCpuTests(unittest.TestCase):
             ('.rs', 'mod regex;\n' + RUST),
             ('.rs', RUST.replace('consume(p, line);', 'break;')),
             ('.java', JAVA.replace('java.util.regex', 'foreign')),
+            ('.java', JAVA.replace('parse()', 'parse(Mock Pattern)')),
+            ('.php', PHP.replace('<?php', '<?php use function Custom\\array_search;')),
             ('.java', JAVA.replace('"x+"', 'line')),
             ('.kt', KOTLIN.replace('x+', 'x$line')),
             ('.kt', 'import other.Regex\n' + KOTLIN),

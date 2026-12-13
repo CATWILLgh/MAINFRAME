@@ -115,19 +115,25 @@ def _grows(text):
 
 def _shadowed(text, name):
     return re.search(rf"\b(?:function|class|const|let|var|import|as)\s+{name}\b"
-                     rf"|[(,{{}}]\s*{name}\s*[:,}})=]|\b{name}\s*=>", text)
+                     rf"|[(,:{{}}]\s*{name}\s*[?:,}})=]|\b{name}\s*=>", text)
 
 
 def _memory(text, db):
     if _copies(text):
+        # A FileHandle may read or write from its current position instead.
+        path = r"""^(?:'[^']+'|"[^"]+")$"""
+        copy = {"pattern": "await $FS.writeFile($DEST, await $FS.readFile($SRC))"}
         yield "file-copy", _COPY, [
             {"pattern-either": [
                 {"pattern-inside": f"import {binding} from '{module}';\n..."}
                 for module in ("node:fs/promises", "fs/promises")
                 for binding in ("* as $FS", "$FS")
             ]},
-            {"pattern": "await $FS.writeFile($DEST, await $FS.readFile($SRC))"},
-            db._matches("$SRC", db._NAME), db._matches("$DEST", db._NAME),
+            {"pattern-not": "await $FS.writeFile($SRC, await $FS.readFile($SRC))"},
+            {"pattern-either": [
+                {"patterns": [copy, db._matches("$SRC", path), db._matches("$DEST", path)]},
+                {"patterns": [copy, {"pattern-inside": "async function $F($SRC: string, $DEST: string) { ... }"}]},
+            ]},
         ]
     if not _grows(text):
         return
@@ -183,6 +189,7 @@ def _cpu(text, db):
         yield "array-sort", _SORT, [
             {"pattern-inside": "const $A = [];\n..."},
             {"pattern": "for (const $X of $LIST) { $A.push($X); $A.$SORT(...); }"},
+            {"pattern-not": "for (const $X of $A) { $A.push($X); $A.$SORT(...); }"},
             db._matches("$LIST", db._NAME), db._matches("$SORT", "^sort$"),
             {"focus-metavariable": "$SORT"},
         ]
@@ -228,8 +235,20 @@ def _checks(text, db):
     yield from _memory(text, db)
     yield from _cpu(text, db)
     if "fetch" in text:
-        shadow = _shadowed(text, "fetch")
-        site = db._matches("$SITE", r"^globalThis\.fetch$" if shadow else r"^(?:globalThis\.)?fetch$")
+        yield from _fetch_checks(text, db)
+    if not _pg(text):
+        return
+    yield from _pg_checks(text, db)
+
+
+def _fetch_checks(text, db):
+    sites = []
+    if not _shadowed(text, "fetch"):
+        sites.append("fetch")
+    if "globalThis" in text and not _shadowed(text, "globalThis"):
+        sites.append(r"globalThis\.fetch")
+    if sites:
+        site = db._matches("$SITE", "^(?:" + "|".join(sites) + ")$")
         if _dispatch(text):
             yield from _dispatch_rules(text, db, site)
         yield from _resilience(text, db, site)
@@ -237,8 +256,9 @@ def _checks(text, db):
             yield "fetch", _HTTP, [
                 *_map(db, "$SITE(%s)"), site, {"focus-metavariable": "$SITE"},
             ]
-    if not _pg(text):
-        return
+
+
+def _pg_checks(text, db):
     if "Pool" in text and _parallel(text) and "query" in text:
         yield "pg-map", _PG_MAP, [
             db._POOL, *_map(db, "$POOL.query($SQL, [%s])"),

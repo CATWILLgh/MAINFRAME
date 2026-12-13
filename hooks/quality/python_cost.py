@@ -379,6 +379,18 @@ def _expression(stmt, imports, objects, held, changed):
             changed.discard(target.id)
 
 
+def _function(stmt, imports, annotations):
+    local, params = imports.copy(), {}
+    for arg in ast.iter_child_nodes(stmt.args):
+        if isinstance(arg, ast.arg):
+            local.pop(arg.arg, None)
+            annotation = arg.annotation
+            if isinstance(annotation, ast.Subscript) and _path(annotation.value, annotations) == _LIST:
+                annotation = annotation.value
+            params[arg.arg] = _path(annotation, annotations)
+    yield from _block(stmt.body, local, params)
+
+
 def _block(body, imports, objects, held=None, unstable=()):
     for index, stmt in enumerate(body):
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
@@ -398,18 +410,23 @@ def _block(body, imports, objects, held=None, unstable=()):
                 elif not stmt.level:
                     imports[name] = f"{stmt.module}.{alias.name}"
             continue
-        if isinstance(stmt, _FUNCTION):
+        if isinstance(stmt, (*_FUNCTION, ast.ClassDef)):
             objects.pop(stmt.name, None)
             imports.pop(stmt.name, None)
-            local, params = imports.copy(), {}
-            for arg in ast.iter_child_nodes(stmt.args):
-                if isinstance(arg, ast.arg):
-                    local.pop(arg.arg, None)
-                    annotation = arg.annotation
-                    if isinstance(annotation, ast.Subscript) and _path(annotation.value, imports) == _LIST:
-                        annotation = annotation.value
-                    params[arg.arg] = _path(annotation, imports)
-            yield from _block(stmt.body, local, params)
+            if isinstance(stmt, _FUNCTION):
+                yield from _function(stmt, imports, imports)
+            elif not (stmt.bases or stmt.keywords or stmt.decorator_list):
+                # Method bodies close over the enclosing scope. Annotations can
+                # instead refer to class bindings, so drop shadowed names there.
+                annotations = imports.copy()
+                for member in stmt.body:
+                    if isinstance(member, _FUNCTION):
+                        if not member.decorator_list:
+                            yield from _function(member, imports, annotations)
+                        annotations.pop(member.name, None)
+                    else:
+                        for name in _changes(member):
+                            annotations.pop(name, None)
             continue
 
         changed = set(_changes(stmt))

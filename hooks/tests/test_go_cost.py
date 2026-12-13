@@ -32,6 +32,9 @@ for _, req := range reqs { go func(){ limit.Wait(); client.Do(req) }() }
 for _, req := range reqs { go client.Do(req); wg.Wait() }
 for _, req := range reqs { client.Do(req) }
 for _, req := range reqs { go func(){ defer client.Do(req) }() }
+for _, req := range reqs[:1] { go client.Do(req) }
+for _, url := range []string{"a", "b"} { go h.Get(url) }
+for _, req := range take(reqs, 2) { go client.Do(req) }
 """), [1, 2, 3, 4])
 
     def test_adjacent_same_pool_only(self):
@@ -61,6 +64,24 @@ if err != nil {return err}
 defer c4.Release()
 c4.Exec(ctx, query)
 """), [4, 8, 12])
+
+    def test_nested_checkout_rejects_releases_in_argument_evaluation(self):
+        calls = [
+            'db.Exec("UPDATE jobs SET done=true WHERE id=?", id)',
+            'db.QueryRowContext(ctx, `SELECT name FROM jobs WHERE id=$1`, 123).Scan(&name)',
+            'db.Query(query, row.ID, key, nil, "x")',
+            '_, err = db.Begin()',
+            'db.Exec(releaseAndBuild(tx))',
+            'db.ExecContext(ctx, query, releaseAndReturn(tx))',
+            'db.Exec(func() string { tx.Commit(); return query }())',
+            'db.Query(query, <-released)',
+        ]
+        block = 'tx, err := db.Begin()\nif err != nil {return err}\ndefer tx.Rollback()\n'
+        self.assertEqual(scan("\n".join(block + call for call in calls)), [4, 8, 12, 16])
+
+    def test_deferred_cleanup_argument_runs_before_second_checkout(self):
+        block = 'tx, err := pool.Begin(ctx)\nif err != nil {return err}\ndefer tx.Rollback({})\npool.Exec(ctx, query)'
+        self.assertEqual(scan(block.replace('{}', 'ctx') + '\n' + block.replace('{}', 'releaseAndReturn(tx)')), [4])
 
     def test_new_pool_or_transport_only(self):
         self.assertEqual(scan("""for _, id := range ids { client := &h.Client{Transport: &h.Transport{}}; client.Get(id) }
@@ -202,6 +223,7 @@ for _, req := range reqs { l := r.NewLimiter(2, 1); if l.Allow() { fake.Do(req) 
 for _, req := range reqs { l := r.NewLimiter(2, 1); if other.Allow() { client.Do(req) } }
 for _, req := range reqs { l := r.NewLimiter(2, 1); if l.Allow() { client.Do(other) } }
 for _, req := range reqs { l := r.NewLimiter(2, 1); if l.Allow() { client.Do(req) }; save(req, l) }
+for _, req := range reqs[:1] { l := r.NewLimiter(2, 1); if l.Allow() { client.Do(req) } }
 """
         self.assertEqual(scan(body, header, "Go dispatch:"), [1, 2, 3])
         self.assertEqual(scan(body, header.replace('"golang.org/x/time/rate"', '"other/rate"'), "Go dispatch:"), [])

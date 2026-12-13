@@ -180,3 +180,27 @@ def worker(lock: threading.Lock):
         requests.get(build_and_release(lock))
 """
         self.assertEqual(scan(text), [])
+
+    def test_late_module_rebinding_drops_function_assumptions_only(self):
+        for later in ("sqlite3 = vendor", "import other as sqlite3", "if fake: sqlite3 = vendor",
+                      "class sqlite3: pass", "sqlite3.connect = custom"):
+            with self.subTest(later=later):
+                source = f"""import sqlite3
+sqlite3.connect(path)
+def open(path):
+    sqlite3.connect(path)
+class Worker:
+    def open(self, path): sqlite3.connect(path)
+{later}
+"""
+                self.assertEqual(scan(source), [(2, "Python DB resource")])
+
+    def test_class_namespace_is_not_the_method_global_scope(self):
+        self.assertEqual(scan("""import sqlite3
+class Worker:
+    sqlite3 = other
+    import psycopg
+    def save(self, path):
+        sqlite3.connect(path)
+        psycopg.connect(path)
+"""), [(6, "Python DB resource")])

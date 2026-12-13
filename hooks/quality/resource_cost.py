@@ -93,7 +93,7 @@ def _cpu(text, suffix):
     elif suffix == '.java':
         if not re.search(r'(?m)^\s*import\s+java\.util\.regex\.Pattern\s*;', text):
             return
-        if re.search(r'\b(?:class|interface|enum|record)\s+Pattern\b', text):
+        if re.search(r'\b(?:class|interface|enum|record)\s+Pattern\b|\b\w+\s+Pattern\s*[,)=;]', text):
             return
         lang = 'Java'
         loop = 'for ($T $I : $LIST) { $TYPE $R = Pattern.compile($LIT); ... }'
@@ -204,6 +204,8 @@ def _dispatch(text, suffix):
 
 
 def rules_for(text, suffix, db):
+    if suffix == '.php' and re.search(r'\buse\s+(?:function|const)\s+', text):
+        return [], {}
     language = {'.rs': 'rust', '.java': 'java', '.kt': 'kotlin', '.php': 'php'}[suffix]
     checks = (_rust(text, db) if suffix == '.rs' else _php(text) if suffix == '.php'
               else _jvm(text, suffix == '.java'))

@@ -125,6 +125,7 @@ class ScanResult(NamedTuple):
     revision: str | None
     growth: GrowthMetrics | None = None
     inspect: Callable[[], str] | None = None  # Verified only for this pass. Never serialized.
+    review_key: str | None = None
 
     @property
     def revalidation_channels(self) -> frozenset[str]:
@@ -248,7 +249,7 @@ def _line_offsets(text: str) -> list[int]:
     return offsets
 
 
-def _python_code_and_comments(text: str) -> tuple[str, list[tuple[int, str, str]]] | None:
+def _python_code_and_comments(text: str, spans=None) -> tuple[str, list[tuple[int, str, str]]] | None:
     buffer = list(text)
     offsets = _line_offsets(text)
     comments: list[tuple[int, str, str]] = []
@@ -265,6 +266,8 @@ def _python_code_and_comments(text: str) -> tuple[str, list[tuple[int, str, str]
                 _blank(buffer, absolute(token.start), absolute(token.end))
             if token.type == tokenize.COMMENT:
                 comments.append((token.start[0], token.string, "comment"))
+                if spans is not None:
+                    spans.append((absolute(token.start), absolute(token.end)))
     except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
         return None
     try:
@@ -276,7 +279,7 @@ def _python_code_and_comments(text: str) -> tuple[str, list[tuple[int, str, str]
 
 
 def _generic_code_and_comments(
-    text: str, profile: dict[str, object],
+    text: str, profile: dict[str, object], spans=None,
 ) -> tuple[str, list[tuple[int, str, str]]] | None:
     """Collect comments while conservatively masking non-code text."""
     exotic = profile["exotic"]
@@ -305,6 +308,8 @@ def _generic_code_and_comments(
             end = text.find("\n", index)
             end = size if end == -1 else end
             comments.append((line, text[index:end].rstrip(), "comment"))
+            if spans is not None:
+                spans.append((index, end))
             _blank(buffer, index, end)
             index = end
             continue
@@ -336,6 +341,8 @@ def _generic_code_and_comments(
             if depth:
                 return None
             comments.append((first_line, text[start:index], "comment"))
+            if spans is not None:
+                spans.append((start, index))
             _blank(buffer, start, index)
             continue
 
@@ -439,14 +446,14 @@ def _generic_code_and_comments(
     return "".join(buffer), comments
 
 
-def _code_and_comments(text: str, extension: str) -> tuple[str, list[tuple[int, str, str]]] | None:
+def _code_and_comments(text: str, extension: str, spans=None) -> tuple[str, list[tuple[int, str, str]]] | None:
     if extension in {".py", ".pyi"}:
-        return _python_code_and_comments(text)
+        return _python_code_and_comments(text, spans)
     profile = _LANG_PROFILES.get(extension)
     if profile is None:
         return None
     try:
-        return _generic_code_and_comments(text, profile)
+        return _generic_code_and_comments(text, profile, spans)
     except Exception:
         return None
 
@@ -2463,12 +2470,25 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
     return rows
 
 
-def _scan_text(text: str, extension: str) -> list[Occurrence] | None:
+def _review_key(text, spans):
+    # Compare only advisory cost and cohesion. Retain string literals, which
+    # can change imports and SQL. Keep comments visible to the marker guards.
+    if spans:
+        pieces, offset = [], 0
+        for start, end in spans:
+            pieces.append(text[offset:start])
+            offset = end
+        pieces.append(text[offset:])
+        text = " ".join(pieces)
+    return _state_key("\n".join(line.rstrip() for line in text.split("\n") if line.strip()))
+
+
+def _scan_text(text: str, extension: str, spans=None) -> list[Occurrence] | None:
     """Return findings, or None when code-only parsing is not trustworthy."""
     if not isinstance(text, str) or extension.lower() not in CODE_EXTENSIONS:
         return []
     extension = extension.lower()
-    parsed = _code_and_comments(text, extension)
+    parsed = _code_and_comments(text, extension, spans)
     if parsed is None:
         return None
     code, comments = parsed
@@ -2810,7 +2830,9 @@ def _scan_source(
         except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
             cost_available = False
             issues.append(ScanIssue("scanner:cost", "Resource cost review unavailable."))
-    marker_rows = _scan_text(text, extension)
+    spans = [] if include_advisory and extension in _DB_OWNERS and len(text) <= 128_000 else None
+    marker_rows = _scan_text(text, extension, spans)
+    review_key = _review_key(text, spans) if spans is not None and marker_rows is not None else None
     if marker_rows is None:
         issues.append(
             ScanIssue(
@@ -2923,7 +2945,7 @@ def _scan_source(
             growth = _growth_metrics(text, extension, review=review_object)
         except Exception:
             growth = None
-    return ScanResult(rows, frozenset(channels), tuple(issues), source.revision, growth)
+    return ScanResult(rows, frozenset(channels), tuple(issues), source.revision, growth, review_key=review_key)
 
 
 def _read_scan(
@@ -3289,6 +3311,7 @@ def capture_before(
                 "channels": sorted(scan.channels),
                 "counts": _serialize_counts(scan.rows),
                 "growth": _serialize_growth(scan.growth),
+                "review_key": scan.review_key,
                 "revision": scan.revision,
             }
 
@@ -3600,6 +3623,8 @@ def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
                 continue
             before_channels = set(raw_channels)
             common_channels = before_channels.intersection(scan.channels)
+            if scan.review_key and scan.review_key == before_record.get("review_key"):
+                common_channels.difference_update((_COST_CHANNEL, _OBJECT_CHANNEL))
             if before_record.get("available") is not True:
                 common_channels.clear()
 

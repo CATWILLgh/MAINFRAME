@@ -25,6 +25,21 @@ def sites(source, extension=".ts"):
 
 
 class NodeCostTests(unittest.TestCase):
+    def test_shadowed_global_object_does_not_prove_native_fetch(self):
+        body = """async function send(urls, url) {
+  await Promise.all(urls.map(item => globalThis.fetch(item)));
+  await Promise.all(urls.map(item => fetch(item)));
+  AbortSignal.timeout(1000);
+  return globalThis.fetch(url);
+}
+"""
+        self.assertEqual(sites(body), [2, 3, 5])
+        self.assertEqual(sites(body.replace("send(urls", "send(globalThis, urls")), [3])
+        self.assertEqual(sites("const globalThis = fake;\n" + body), [4])
+        self.assertEqual(sites("const { fake: globalThis } = env;\n" + body), [4])
+        self.assertEqual(sites(body.replace("send(urls, url)", "send(urls, url, globalThis?: Fake)")), [3])
+        self.assertEqual(sites(body.replace("send(urls", "send(globalThis, fetch, urls")), [])
+
     def test_split_dispatch_needs_two_fresh_owners_and_identical_calls(self):
         source = """import Queue from 'p-queue';
 import createLimit from 'p-limit';
@@ -172,8 +187,13 @@ async function copy(src, dest) {
 }
 async function shadow(fs, src, dest) { await fs.writeFile(dest, await fs.readFile(src)); }
 """
-        self.assertEqual(sites(source, ".js"), [3])
-        self.assertEqual(sites(source.replace("node:fs/promises", "mock") + "// node:fs/promises"), [])
+        literal = source.replace("(dest,", "('out',").replace("readFile(src", "readFile('in'")
+        self.assertEqual(sites(literal, ".js"), [3])
+        self.assertEqual(sites(literal.replace("node:fs/promises", "mock") + "// node:fs/promises"), [])
+        self.assertEqual(sites(source, ".js"), [])
+        self.assertEqual(sites(source.replace("src, dest", "src: FileHandle, dest: FileHandle")), [])
+        self.assertEqual(sites(source.replace("src, dest", "src: string, dest: string")), [3])
+        self.assertEqual(sites(literal.replace("'out'", "'in'")), [])
 
     def test_self_search_requires_a_known_array_and_the_same_item(self):
         source = """const rows = [...input];
@@ -210,6 +230,7 @@ for (const item of items) { unknown.push(item); unknown.sort(); }
 for (const item of items) { if (item) { out.push(item); out.sort(); } }
 """
         self.assertEqual(sites(source), [4])
+        self.assertEqual(sites("const out = []; for (const x of out) { out.push(x); out.sort(); }"), [])
 
     def test_skip_unrelated_parallelism_and_ordinary_checkout(self):
         for source in (
