@@ -11,7 +11,19 @@ _GO = re.compile(r"\bgo\s+")
 _NEW = re.compile(r"\.\s*(?:Open|New)\s*\(|\.\s*Transport\s*\{")
 
 
+def _copy_candidate(text):
+    return ("ReadAll" in text and "NewReader" in text and "Copy" in text and "bytes" in text
+            and not re.search(r"LimitReader|LimitedReader|MaxBytesReader|SectionReader", text))
+
+
+def _concat_candidate(text):
+    return ("+=" in text and "range" in text
+            and re.search(r'(?:\bvar\s+\w+\s+string|:=\s*"")\s*(?:;\s*)?for\b', text))
+
+
 def candidate(text):
+    if _copy_candidate(text) or _concat_candidate(text):
+        return True
     if "range" in text and (
         "regexp" in text and re.search(r'\.\s*(?:Must)?Compile\s*\(\s*["`]', text)
         or "slices" in text and re.search(r"\.\s*(?:Index|Sort)\s*\(", text)
@@ -129,11 +141,40 @@ def _cpu_rules(text, imports, db):
         }})
 
 
+def _memory_rules(text, imports, db):
+    if _concat_candidate(text) and not re.search(r"\btype\s+string\b", text):
+        loop = "\nfor $I, $PART := range $PARTS { $OUT += $PART }\n"
+        yield _rule("concat", "growing string copied in loop. Compare strings.Builder", [
+            _either(['$OUT := ""' + loop, "var $OUT string" + loop]),
+            db._matches("$PARTS", db._SIMPLE),
+            {"metavariable-comparison": {"metavariable": "$OUT",
+             "comparison": "str($OUT) != str($PART) and str($OUT) != str($I)"}},
+            {"focus-metavariable": "$PART"},
+        ], category="memory")
+
+    io, buf = imports.get("io"), imports.get("bytes")
+    if not (_copy_candidate(text) and io and buf and db._unshadowed(text, io) and db._unshadowed(text, buf)):
+        return
+    # Streaming can expose partial output on a read error. Restrict advice
+    # to an immediate copy and return with no other visible use of the data.
+    start = "$DATA, $ERR := $IO.ReadAll($SRC)\nif $ERR != nil { return $ERR }\n"
+    copy = "$IO.Copy($DST, $BUF.NewReader($DATA))"
+    yield _rule("buffer", "full read before copy. Check partial writes before streaming", [
+        _either([start + "_, $ERR = " + copy + "\nreturn $ERR\n",
+                 start.replace("return $ERR", "return 0, $ERR") + "return " + copy + "\n"]),
+        db._matches("$IO", "^" + io + "$"), db._matches("$BUF", "^" + buf + "$"),
+        db._matches("$SRC", db._SIMPLE), db._matches("$DST", db._SIMPLE),
+        {"metavariable-type": {"metavariable": "$SRC", "types": [io + ".Reader", io + ".ReadCloser"]}},
+        {"focus-metavariable": "$SRC"},
+    ], category="memory")
+
+
 def rules_for(text, db):
     if not candidate(text):
         return [], {}
     imports = dict(db._imports(text))
     rules = list(_cpu_rules(text, imports, db)) if "range" in text else []
+    rules.extend(_memory_rules(text, imports, db))
     fanout = "range" in text and _GO.search(text) and _WORK.search(text)
     for path in (*_POOLS, _HTTP):
         alias = imports.get(path)

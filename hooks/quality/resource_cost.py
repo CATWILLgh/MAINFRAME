@@ -3,9 +3,14 @@ from itertools import chain
 import re
 
 
+_LOOP_MARKERS = {
+    '.rs': ('Regex', 'read_to_string'), '.kt': ('Regex', 'readLines'),
+    '.java': ('Pattern', 'readAllLines'), '.php': ('array_search', 'array_merge'),
+}
+
+
 def candidate(text, suffix):
-    if 'for' in text and any(m in text for m in {'.rs': ('Regex',), '.kt': ('Regex',),
-                                               '.java': ('Pattern',), '.php': ('array_search',)}[suffix]):
+    if 'for' in text and any(m in text for m in _LOOP_MARKERS[suffix]):
         return True
     if suffix == '.rs':
         return ('sqlx' in text and text.count('acquire') >= 2 or
@@ -94,12 +99,49 @@ def _cpu(text, suffix):
     ]
 
 
+def _memory(text, suffix):
+    if 'for' not in text:
+        return
+    if suffix == '.php':
+        if 'array_merge' in text and not re.search(r'\bnamespace\b|\bfunction\s+array_merge\b', text):
+            yield 'merge', 'PHP memory: check growing copies. Preserve string keys and renumbering', [
+                {'pattern': '$A = []; foreach ($LIST as $I) { $A = array_merge($A, $I); }'},
+                _match('$LIST', r'^\$\w+$'), {'focus-metavariable': '$I'},
+            ]
+        return
+    if suffix == '.rs':
+        if 'read_to_string' not in text or re.search(r'\b(?:mod|as)\s+std\b|::\s*std\s*;', text):
+            return
+        lang = 'Rust'
+        loop = 'for $I in std::fs::read_to_string($SOURCE)?.lines() { ... }'
+        constraints = []
+    elif suffix == '.java':
+        if not re.search(r'(?m)^\s*import\s+java\.nio\.file\.Files\s*;', text):
+            return
+        if re.search(r'\b(?:class|interface|enum|record)\s+Files\b', text):
+            return
+        lang = 'Java'
+        loop = 'for ($T $I : Files.readAllLines($SOURCE)) { ... }'
+        constraints = []
+    else:
+        if not re.search(r'(?m)^\s*import\s+java\.io\.File\s*;?\s*$', text):
+            return
+        if re.search(r'\b(?:class|typealias|as)\s+File\b|\bfun\s+\S*readLines\b', text):
+            return
+        lang = 'Kotlin'
+        loop = 'for ($I in $SOURCE.readLines()) { ... }'
+        constraints = [{'metavariable-type': {'metavariable': '$SOURCE', 'type': 'java.io.File'}}]
+    yield 'lines', f'{lang} memory: whole file for one pass. Check size and streaming safety', [
+        {'pattern': loop}, _match('$SOURCE'), *constraints, {'focus-metavariable': '$SOURCE'},
+    ]
+
+
 def rules_for(text, suffix, db):
     language = {'.rs': 'rust', '.java': 'java', '.kt': 'kotlin', '.php': 'php'}[suffix]
     checks = (_rust(text, db) if suffix == '.rs' else _php(text) if suffix == '.php'
               else _jvm(text, suffix == '.java'))
     rules, labels = [], {}
-    for key, label, patterns in chain(checks, _cpu(text, suffix)):
+    for key, label, patterns in chain(checks, _cpu(text, suffix), _memory(text, suffix)):
         rule_id = f'mainframe.cost.{language}-{key}'
         labels[rule_id] = label
         rules.append({'id': rule_id, 'languages': [language], 'message': label, 'severity': 'WARNING',

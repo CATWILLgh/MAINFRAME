@@ -62,6 +62,14 @@ Compare operation counts and CPU time at increasing input sizes. Look for
 repeated scans, sorts and loop-invariant work. Preserve ordering, duplicates,
 equality and error timing. Check index memory and invalidation before caching.
 
+## Bound live data
+
+Measure peak retained bytes and allocation volume separately. Include queued
+work, buffered results and copies across workers. For large one-pass reads,
+compare streaming or bounded pages. Preserve snapshot consistency, ordering,
+resource lifetimes and partial-failure behavior. Slow consumers can extend
+a transaction or exhaust the pool.
+
 ## Bound work before dispatch
 
 Check peak queued and active work as input grows. Prefer one batched operation

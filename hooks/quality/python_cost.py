@@ -1,4 +1,4 @@
-"""Python list costs, direct I/O fan-out, repeated construction and overlapping checkouts."""
+"""Python list costs, memory pressure and concurrent I/O."""
 import ast
 from collections import Counter
 
@@ -22,6 +22,9 @@ def candidate(text):
         return True
     if "for" not in text:
         return False
+    if ("open" in text and ".readlines" in text or "sqlite3" in text and ".fetchall" in text
+            or "[]" in text and ("+ [" in text or "+[" in text)):
+        return True
     if ".append" in text and ".sort" in text:
         return True
     if ("list" in text or "[" in text) and (".index" in text or ".count" in text):
@@ -98,6 +101,53 @@ def _creation(expr, imports, valid, bound):
     values = [*expr.args, *(kw.value for kw in expr.keywords)]
     if all(isinstance(v, ast.Constant) or isinstance(v, ast.Name) and v.id not in bound for v in values):
         yield expr.lineno, _REUSE
+
+
+def _iterate(stmt, sources):
+    """Only direct iteration, with no second use of the handle during the loop."""
+    if not isinstance(stmt, ast.For) or not isinstance(stmt.iter, ast.Call):
+        return
+    call = stmt.iter
+    name = _receiver(call)
+    if not name or call.args or call.keywords or not isinstance(stmt.target, ast.Name):
+        return
+    if name == stmt.target.id or any(isinstance(n, (ast.Break, ast.Return, ast.Raise, ast.Yield, ast.YieldFrom))
+                                     or isinstance(n, ast.Name) and n.id == name
+                                     for step in stmt.body for n in ast.walk(step)):
+        return
+    if sources.get(name) == "sqlite3.Cursor" and call.func.attr == "fetchall":
+        yield call.lineno, "Python memory: consider cursor iteration if read lifetime permits"
+    if sources.get(name) == "file" and call.func.attr == "readlines":
+        yield call.lineno, "Python memory: consider iterating the file without loading every line"
+
+
+def _file_loop(stmt, imports):
+    if len(stmt.items) != 1 or len(stmt.body) != 1:
+        return
+    item = stmt.items[0]
+    call = item.context_expr
+    if not isinstance(item.optional_vars, ast.Name) or not isinstance(call, ast.Call):
+        return
+    if _path(call.func, imports) != "builtins.open" or not 1 <= len(call.args) <= 2:
+        return
+    modes = call.args[1:] + [kw.value for kw in call.keywords if kw.arg == "mode"]
+    if any(kw.arg is None for kw in call.keywords):
+        return
+    if any(not isinstance(m, ast.Constant) or m.value not in {"r", "rt", "rb"} for m in modes):
+        return
+    yield from _iterate(stmt.body[0], {item.optional_vars.id: "file"})
+
+
+def _copy_loop(stmt, previous):
+    """A fresh local list, immediately rebuilt with one more item on each pass."""
+    if not isinstance(stmt.iter, ast.Name) or not isinstance(stmt.target, ast.Name):
+        return
+    match previous, stmt.body:
+        case (ast.Assign(targets=[ast.Name(id=target)], value=ast.List(elts=[])),
+              [ast.Assign(targets=[ast.Name(id=dest)], value=ast.BinOp(
+                  left=ast.Name(id=source), op=ast.Add(), right=ast.List(elts=[ast.Name(id=item)])))]):
+            if target == dest == source and item == stmt.target.id and target not in {item, stmt.iter.id}:
+                yield stmt.body[0].lineno, "Python memory: consider append to avoid copying the growing list"
 
 
 def _list_loop(stmt, objects, bound):
@@ -212,7 +262,7 @@ def _expression(stmt, imports, objects, held, changed):
 
 
 def _block(body, imports, objects, held=None, unstable=()):
-    for stmt in body:
+    for index, stmt in enumerate(body):
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             for alias in stmt.names:
                 name = alias.asname or alias.name.split(".")[0]
@@ -223,7 +273,7 @@ def _block(body, imports, objects, held=None, unstable=()):
                 if name in unstable:
                     continue
                 module = alias.name if isinstance(stmt, ast.Import) else stmt.module
-                if module not in {"asyncio", "asyncpg", "httpx"}:
+                if module not in {"asyncio", "asyncpg", "httpx", "sqlite3"}:
                     continue
                 if isinstance(stmt, ast.Import):
                     imports[name] = alias.name
@@ -248,7 +298,14 @@ def _block(body, imports, objects, held=None, unstable=()):
         if "*" in changed:
             return
         if isinstance(stmt, (ast.For, ast.AsyncFor)):
+            if isinstance(stmt, ast.For):
+                if index:
+                    yield from _copy_loop(stmt, body[index - 1])
+                else:
+                    yield from _iterate(stmt, objects)
             yield from _loop(stmt, {k: v for k, v in imports.items() if k not in changed}, objects, changed)
+        elif isinstance(stmt, ast.With):
+            yield from _file_loop(stmt, imports)
         elif isinstance(stmt, ast.AsyncWith):
             yield from _context(stmt, imports.copy(), objects.copy(), held)
         elif isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.Return)):
@@ -273,5 +330,5 @@ def findings(tree):
         else:
             counts.update(_changes(stmt))
     if "*" not in counts:
-        builtins = {} if "list" in counts else {"list": _LIST}
+        builtins = {name: f"builtins.{name}" for name in ("list", "open") if name not in counts}
         yield from _block(tree.body, builtins, {}, unstable={name for name, n in counts.items() if n > 1})

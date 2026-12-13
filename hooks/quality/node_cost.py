@@ -7,6 +7,55 @@ _NESTED = "Node concurrency: check pool capacity before a second checkout"
 _LOOP = "Node concurrency: check if one pg pool can serve the loop"
 _SEARCH = "Node CPU: compare repeated array scans with an index preserving equality"
 _SORT = "Node CPU: compare sorting once after the loop if order permits"
+_ACCUMULATE = "Node memory: compare copying the growing result with collecting chunks"
+_COPY = "Node memory: compare whole-file buffering with a direct file copy"
+
+
+def _copies(text):
+    return "fs/promises" in text and "readFile" in text and "writeFile" in text
+
+
+def _grows(text):
+    return (("[]" in text or "Buffer.alloc(0)" in text)
+            and ("[..." in text or ".concat" in text)
+            and ("reduce" in text or "let " in text and "for " in text))
+
+
+def _shadowed(text, name):
+    return re.search(rf"\b(?:function|class|const|let|var|import|as)\s+{name}\b"
+                     rf"|[(,{{}}]\s*{name}\s*[:,}})=]|\b{name}\s*=>", text)
+
+
+def _memory(text, db):
+    if _copies(text):
+        yield "file-copy", _COPY, [
+            {"pattern-either": [
+                {"pattern-inside": f"import {binding} from '{module}';\n..."}
+                for module in ("node:fs/promises", "fs/promises")
+                for binding in ("* as $FS", "$FS")
+            ]},
+            {"pattern": "await $FS.writeFile($DEST, await $FS.readFile($SRC))"},
+            db._matches("$SRC", db._NAME), db._matches("$DEST", db._NAME),
+        ]
+    if not _grows(text):
+        return
+    forms = []
+    if "[]" in text:
+        forms.extend([("[]", "[...$A, $X]"), ("[]", "[...$A, ...$X]"), ("[]", "$A.concat($X)")])
+    if "Buffer.alloc(0)" in text:
+        rest = re.sub(r"""\bimport\s*\{\s*Buffer\s*\}\s*from\s*['"](?:node:)?buffer['"]""", "", text)
+        if not _shadowed(rest, "Buffer"):
+            forms.append(("Buffer.alloc(0)", "Buffer.concat([$A, $X])"))
+    if forms:
+        yield "accumulate", _ACCUMULATE, [
+            db._either(*(pattern for seed, step in forms for pattern in (
+                f"$LIST.reduce(($A, $X) => {step}, {seed})",
+                f"let $A = {seed};\nfor (const $X of $LIST) {{ $A = {step}; }}",
+                f"let $A = {seed};\nfor await (const $X of $LIST) {{ $A = {step}; }}",
+            ))),
+            db._matches("$LIST", db._NAME), db._matches("$A", db._NAME),
+            {"focus-metavariable": "$LIST"},
+        ]
 
 
 def _search(text):
@@ -62,7 +111,7 @@ def _construction(text):
 
 
 def candidate(text):
-    if _search(text) or _sort(text):
+    if _search(text) or _sort(text) or _copies(text) or _grows(text):
         return True
     if "fetch" in text and _parallel(text):
         return True
@@ -84,9 +133,10 @@ def _map(db, call):
 
 
 def _checks(text, db):
+    yield from _memory(text, db)
     yield from _cpu(text, db)
     if _parallel(text) and "fetch" in text:
-        shadow = re.search(r"\b(?:function|const|let|var|import|as)\s+fetch\b|[(,{}]\s*fetch\s*[:,})=]|\bfetch\s*=>", text)
+        shadow = _shadowed(text, "fetch")
         yield "fetch", _HTTP, [
             *_map(db, "$SITE(%s)"),
             db._matches("$SITE", r"^globalThis\.fetch$" if shadow else r"^(?:globalThis\.)?fetch$"),

@@ -1,4 +1,4 @@
-"""AST-only, Python concurrency and list cost advice."""
+"""AST-only, Python concurrency, list cost and memory advice."""
 import ast
 import importlib.util
 from pathlib import Path
@@ -16,14 +16,14 @@ def scan(text):
         return []
     rows = list(COST.findings(ast.parse(text)))
     for _, label in rows:
-        if len(label) > 80 or not label.startswith(("Python concurrency:", "Python CPU:")):
+        if len(label) > 80 or not label.startswith(("Python concurrency:", "Python CPU:", "Python memory:")):
             raise AssertionError(label)
     return rows
 
 
 class PythonCostTests(unittest.TestCase):
     def test_imports_alone_are_not_candidates(self):
-        for source in ("import httpx", "from asyncio import gather", "import asyncpg",
+        for source in ("out = []\nfor i in items: out.append(i + 1)", "import httpx", "from asyncio import gather", "import asyncpg",
                        "import asyncpg\nfor key in keys: pass", "import httpx\nimport asyncio\nasyncio.gather()"):
             self.assertFalse(COST.candidate(source))
 
@@ -182,6 +182,45 @@ for item in items:
             "for x in data: result.append(x); result.sort()",
             "result = []\nfor x in data: result.append(x); other.sort()",
             "result = []\nfor x in data: result.append(x); result.sort(key=func)",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(scan(source), [])
+
+    def test_full_materialization_before_direct_iteration(self):
+        rows = scan("""from sqlite3 import Cursor as Rows
+def dump(cur: Rows):
+    for row in cur.fetchall():
+        process(row)
+with open(path, "r", encoding="utf-8") as src:
+    for line in src.readlines():
+        process(line)
+out = []
+for item in items:
+    out = out + [item]
+""")
+        self.assertEqual([line for line, _ in rows], [3, 6, 10])
+        self.assertTrue(all(label.startswith("Python memory:") for _, label in rows))
+        for (_, label), token in zip(rows, ("cursor", "file", "copy")):
+            self.assertIn(token, label)
+
+    def test_bounded_reads_transforms_shadowing_and_cursor_reuse(self):
+        for source in (
+            "for line in src.readlines(): use(line)",
+            "with open(path) as src: data = src.readlines()",
+            "with open(path) as src:\n    for line in src.readlines(4096): use(line)",
+            "with open(path) as src:\n    for line in src.readlines(): src.seek(0)",
+            "with open(path) as src:\n    for line in src.readlines(): break",
+            "def f(open):\n    with open(path) as src:\n        for line in src.readlines(): use(line)",
+            "with open(path, 'w') as src:\n    for line in src.readlines(): use(line)",
+            "import sqlite3\ndef f(cur):\n    for row in cur.fetchall(): use(row)",
+            "import sqlite3\ndef f(cur: sqlite3.Cursor):\n    for row in cur.fetchmany(20): use(row)",
+            "import sqlite3\ndef f(cur: sqlite3.Cursor):\n    for row in cur.fetchall(): cur.execute(sql)",
+            "import sqlite3\ndef f(cur: sqlite3.Cursor):\n    cur.execute('SELECT 1 LIMIT 1')\n    for row in cur.fetchall(): use(row)",
+            "out = []\nfor x in values: out += [x]",
+            "out = []\nfor x in values: out = other + [x]",
+            "out = []\nfor x in values: out = out + [x]; break",
+            "out = []\nalias = out\nfor x in values: out = out + [x]",
+            "for x in values: out = out + [x]",
         ):
             with self.subTest(source=source):
                 self.assertEqual(scan(source), [])

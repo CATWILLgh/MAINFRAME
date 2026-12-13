@@ -18,12 +18,52 @@ def sites(source, extension=".ts"):
         raise AssertionError(labels)
     rows = q._semgrep_findings(source, extension, {"rules": rules}, labels, "cost", native=True)
     for row in rows:
-        if row.blocking or len(row.label) > 80 or not row.label.startswith(("Node concurrency:", "Node CPU:")):
+        if row.blocking or len(row.label) > 80 or not row.label.startswith(("Node concurrency:", "Node CPU:", "Node memory:")):
             raise AssertionError(row)
     return sorted(row.line for row in rows)
 
 
 class NodeCostTests(unittest.TestCase):
+    def test_accumulation_requires_copying_the_previous_result(self):
+        source = """async function gather(chunks, stream) {
+  let bytes = Buffer.alloc(0);
+  for await (const chunk of stream) { bytes = Buffer.concat([bytes, chunk]); }
+  let parts = [];
+  for (const chunk of chunks) { parts = [...parts, chunk]; }
+  chunks.reduce((acc, chunk) => [...acc, chunk], []);
+  chunks.reduce((acc, chunk) => acc.concat(chunk), []);
+  chunks.reduce((acc, chunk) => Buffer.concat([acc, chunk]), Buffer.alloc(0));
+  const all = [...parts, suffix];
+  const done = Buffer.concat(chunks);
+  chunks.slice(0, 3).reduce((acc, chunk) => [...acc, chunk], []);
+  [a,b].reduce((acc, chunk) => [...acc, chunk], []);
+  chunks.reduce((acc, chunk) => [...prefix, chunk], []);
+  chunks.reduce((acc, chunk) => limit([...acc, chunk]), []);
+  let once = [];
+  for (const item of chunks) { once = [...once, item]; break; }
+}
+"""
+        self.assertEqual(sites(source), [3, 5, 6, 7, 8])
+        self.assertEqual(sites(source.replace("gather(chunks", "gather(Buffer, chunks")), [5, 6, 7])
+        self.assertEqual(sites("import {Buffer} from 'node:buffer';\n" + source, ".js"), [4, 6, 7, 8, 9])
+        self.assertEqual(sites("import {Buffer} from 'mock';\n" + source, ".js"), [6, 7, 8])
+        self.assertEqual(sites("let out = []; for (const chunk of chunks) { out = [...out, ...chunk]; }"), [1])
+        self.assertFalse(cost.candidate("const all = [...items, extra];"))
+
+    def test_untransformed_whole_file_copy_only(self):
+        source = """import * as fs from 'node:fs/promises';
+async function copy(src, dest) {
+  await fs.writeFile(dest, await fs.readFile(src));
+  await fs.writeFile(dest, encode(await fs.readFile(src)));
+  await fs.writeFile(dest, await fs.readFile(src, 'utf8'));
+  await fs.writeFile(dest, await fs.readFile(src), {flag: 'a'});
+  await fs.writeFile(dest, await other.readFile(src));
+}
+async function shadow(fs, src, dest) { await fs.writeFile(dest, await fs.readFile(src)); }
+"""
+        self.assertEqual(sites(source, ".js"), [3])
+        self.assertEqual(sites(source.replace("node:fs/promises", "mock") + "// node:fs/promises"), [])
+
     def test_self_search_requires_a_known_array_and_the_same_item(self):
         source = """const rows = [...input];
 rows.filter((row, i) => rows.indexOf(row) === i);

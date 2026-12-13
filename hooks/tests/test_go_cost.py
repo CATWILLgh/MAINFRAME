@@ -1,4 +1,4 @@
-"""Go concurrency and CPU advice through the hook's pinned native Semgrep runner."""
+"""Go resource advice through the hook's pinned native Semgrep runner."""
 import unittest
 
 from test_go_database import IMPORTS, q
@@ -8,8 +8,8 @@ go_cost = q._quality_module("go_cost")
 HEADER = IMPORTS + 'import h "net/http"\n'
 
 
-def scan(body, header=HEADER, prefix="Go concurrency:"):
-    text = header + 'func work(db *s.DB, pool *p.Pool, client *h.Client) error {\n' + body + '\nreturn nil\n}'
+def scan(body, header=HEADER, prefix="Go concurrency:", params="db *s.DB, pool *p.Pool, client *h.Client"):
+    text = header + 'func work(' + params + ') error {\n' + body + '\nreturn nil\n}'
     rules, labels = go_cost.rules_for(text, q._database_module("go"))
     if not rules:
         return []
@@ -115,3 +115,44 @@ for _, key := range keys { keys = append(keys, key); slices.Sort(keys) }
         loop = 'for _, key := range keys { r := regexp.MustCompile("x"); use(r,key) }'
         self.assertEqual(scan('regexp := mock{}\n' + loop, header, "Go CPU:"), [])
         self.assertEqual(scan(loop, header.replace('"regexp"', '"example.org/regexp"'), "Go CPU:"), [])
+
+    def test_copy_after_full_read_only(self):
+        header = 'package p\nimport (stream "io"; b "bytes")\n'
+        params = "src stream.Reader, dst stream.Writer"
+        body = """data, err := stream.ReadAll(src)
+if err != nil {return err}
+_, err = stream.Copy(dst, b.NewReader(data))
+return err"""
+        cases = [
+            body,
+            body.replace("NewReader(data)", "NewReader(other)"),
+            body.replace("NewReader(data)", "NewReader(data[:n])"),
+            body.replace("_, err =", "validate(data)\n_, err ="),
+            body.replace("return err", "return failure(data, err)"),
+            body.replace("stream.Copy", "custom.Copy"),
+        ]
+        branches = "\n".join(f"if test{i} {{\n{case}\n}}" for i, case in enumerate(cases))
+        self.assertEqual(scan(branches, header, "Go memory:", params), [2])
+        for case in (
+            body.replace("ReadAll(src)", "ReadAll(stream.LimitReader(src, 100))"),
+            "src = stream.LimitReader(src, 100)\n" + body,
+            "b := mock{}\n" + body,
+        ):
+            self.assertEqual(scan(case, header, "Go memory:", params), [], case)
+        self.assertEqual(scan(body, header.replace('"io"', '"example.org/io"'), "Go memory:", params), [])
+
+    def test_accumulating_string_without_other_loop_work(self):
+        body = """out := ""
+for _, part := range parts { out += part }
+var all string
+for _, part := range parts { all += part }
+n := 0
+for _, v := range values { n += v }
+line := ""
+for _, part := range parts { line += part; flush(line); line = "" }
+buf := ""
+for _, buf := range parts { buf += buf }
+other := ""
+for _, part := range parts { other += part; break }
+"""
+        self.assertEqual(scan(body, "package p\n", "Go memory:", "parts []string, values []int"), [2, 4])

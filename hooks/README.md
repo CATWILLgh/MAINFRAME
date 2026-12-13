@@ -644,6 +644,10 @@ flag selected same-collection searches and sorting after each append. PHP
 covers same-array searches. Go, Rust, Java and Kotlin check recompiled
 literal patterns. Preserve equality, first matches, error timing and order.
 
+For memory, check direct whole-file or result buffering and repeated
+copying of a growing result. Inspect [peak live data](../skills/mainframe-testing/references/performance.md#bound-live-data)
+and resource lifetimes. Syntax cannot establish input size.
+
 ### File-specific checks
 
 Run the file-specific analyzers against the exact before and after source text

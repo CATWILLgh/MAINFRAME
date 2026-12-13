@@ -143,6 +143,9 @@ class NativeDispatchTests(unittest.TestCase):
 
     def test_database_companions_in_registered_desktop_callbacks(self):
         cases = {
+            "cpu.ts": ("const ids = [...input]; ids.map(id => ids.indexOf(id));\n", "Node CPU:"),
+            "read.rs": ("fn read(path: &str) { for line in std::fs::read_to_string(path)?.lines() "
+                        "{ consume(line); } }\n", "Rust memory:"),
             "fetch.ts": ("await Promise.all(urls.map(url => fetch(url)));\n", "Node concurrency:"),
             "acquire.rs": ("async fn run(pool: &sqlx::PgPool) { let a = pool.acquire().await?; "
                            "let b = pool.acquire().await?; }\n", "Rust concurrency:"),
