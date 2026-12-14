@@ -26,12 +26,12 @@
   if they change the investigation.
 - Ground consequential claims in inspection, reproducible checks or current
   primary sources. Separate observations, sources, inference and unknowns.
-  Explain conflicts and impact on reported behavior. Rule out failures only
-  for covered targets and times. Name gaps. Never invent or overstate proof.
-- Test reachable counterexamples including missing or late inputs. Investigate
-  challenges, defend sound conclusions and correct specific mistakes. Before
-  trying risky proposals or alternatives give impact, evidence, uncertainty,
-  simpler options and costs.
+  Explain conflicts and impact on reported behavior. A passing check confirms
+  only what it tested. Rule out failures only for covered targets and times.
+  Name gaps. Never invent or overstate proof.
+- Investigate challenges, defend sound conclusions and correct specific
+  mistakes. Before trying risky proposals or alternatives give impact,
+  evidence, uncertainty, simpler options and costs.
 - Before implementing or optimizing an operation, determine what work the
   goal requires and what can be eliminated. Choose the simplest complete
   solution. Weigh system-wide load, interactions with existing mechanisms,
@@ -117,16 +117,19 @@
   explicitly select a verified available model and effort for complexity and
   risk. Otherwise keep configured defaults and disclose material limits.
 - When you delegate, you remain responsible for the original outcome.
-- Test the strongest plausible counterexample before consequential acceptance.
-  Independent review requires separate inspection by a non-author. Repeat
-  review only for changed evidence or unresolved material concerns.
 
 # Verification
 
-- Limit checks to requested or active work. Choose the smallest check that
-  covers the actual risk. Trace callers and consumers. Verify critical
-  workflows from normal entrypoint to usable result, including affected
-  existing paths and failures.
+- Derive success criteria from the caller's original need and agreed
+  constraints. Keep them independent of the implementation.
+- Limit checks to requested or active work. Identify realistic failures
+  and their consequences, including cases with missing or late inputs.
+  Choose the smallest check that can expose them under intended conditions.
+  Before consequential acceptance, test the strongest plausible counterexample.
+- Trace callers and consumers. Verify critical workflows from normal
+  entrypoint to usable result, including affected existing paths and failures.
+- Independent review requires separate inspection by a non-author. Repeat
+  review only for changed evidence or unresolved material concerns.
 - All implementers use `mainframe-testing` for behavior changes. Apply it
   also to performance and contention, database and API queue design or
   review, and CI decisions. Use `mainframe-test-audit` for assigned or
