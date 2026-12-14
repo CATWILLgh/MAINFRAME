@@ -1,5 +1,8 @@
 # Install MAINFRAME into ZCode Desktop
 
+For changes limited to the installed global rules, use the
+[instruction-only route](components/instructions.md#update-only-an-existing-managed-instruction).
+
 On [4.2.0.11320](native/zcode-evidence.md#desktop-42011320-hook-transport),
 run the full installation below without acceleration flags. Existing acceleration
 is preserved. For [local acceleration or rollback](native-hook-releases.md#local-desktop-acceleration)

@@ -807,6 +807,36 @@ class Codex:
             return None, None, "Python (release unavailable)"
         return pin, data, "pinned release"
 
+    def plan_instruction(self, previous, instructions_reviewed, remove=False):
+        instruction_path = Path(previous.get("instruction", {}).get("path", str(self.codex / "AGENTS.md")))
+        if not previous.get("instruction") and (self.codex / "AGENTS.override.md").exists():
+            instruction_path = self.codex / "AGENTS.override.md"
+        if instruction_path not in {self.codex / "AGENTS.md", self.codex / "AGENTS.override.md"}:
+            raise Conflict("Unexpected global instruction owner in receipt.")
+        if previous.get("instruction") and instruction_path.name == "AGENTS.md" and (self.codex / "AGENTS.override.md").exists():
+            raise Conflict("A new global override shadows the installed instruction; reconcile the owner first.")
+        instruction_snapshot = observed(instruction_path)
+        old_instruction = instruction_snapshot[0]
+        prior_instruction = previous.get("instruction")
+        outside, _ = _instruction(old_instruction, "", prior_instruction, remove=True)
+        body = "" if remove else (self.root / "instructions/global.md").read_text()
+        instruction, instruction_record = _instruction(old_instruction, body, prior_instruction, remove)
+        user_digest = digest(outside or b"")
+        review_needed = bool(not remove and outside and (
+            not prior_instruction or prior_instruction.get("user_sha256") != user_digest
+            or prior_instruction["sha256"] != instruction_record["sha256"]
+        ))
+        if review_needed and not instructions_reviewed:
+            review_note = "Read the existing global instruction and canonical instructions/global.md; resolve semantic conflicts, then apply with --instructions-reviewed."
+        else:
+            review_note = None
+        if instruction_record:
+            instruction_record["path"] = str(instruction_path)
+            instruction_record["user_sha256"] = user_digest
+        change = Change.from_snapshot(instruction_path, instruction_snapshot, instruction,
+                       mode=instruction_snapshot[1] or 0o600, component="instructions.global")
+        return change, instruction_record, review_note
+
     def plan(self, instructions_reviewed=False, remove=False, *, prepare_native=False, dispatch_build=None, python_hooks=False):
         if regular_bytes(self.journal) is not None:
             raise Conflict(f"Interrupted transaction needs recovery: {self.journal}")
@@ -865,33 +895,8 @@ class Codex:
             changes.extend(retire_recorded_legacy_file(
                 previous, self.home / ".local/bin/secret", "shared.credentials"
             ))
-        instruction_path = Path(previous.get("instruction", {}).get("path", str(self.codex / "AGENTS.md")))
-        if not previous.get("instruction") and (self.codex / "AGENTS.override.md").exists():
-            instruction_path = self.codex / "AGENTS.override.md"
-        if instruction_path not in {self.codex / "AGENTS.md", self.codex / "AGENTS.override.md"}:
-            raise Conflict("Unexpected global instruction owner in receipt.")
-        if previous.get("instruction") and instruction_path.name == "AGENTS.md" and (self.codex / "AGENTS.override.md").exists():
-            raise Conflict("A new global override shadows the installed instruction; reconcile the owner first.")
-        instruction_snapshot = observed(instruction_path)
-        old_instruction = instruction_snapshot[0]
-        prior_instruction = previous.get("instruction")
-        outside, _ = _instruction(old_instruction, "", prior_instruction, remove=True)
-        body = "" if remove else (self.root / "instructions/global.md").read_text()
-        instruction, instruction_record = _instruction(old_instruction, body, prior_instruction, remove)
-        user_digest = digest(outside or b"")
-        review_needed = bool(not remove and outside and (
-            not prior_instruction or prior_instruction.get("user_sha256") != user_digest
-            or prior_instruction["sha256"] != instruction_record["sha256"]
-        ))
-        if review_needed and not instructions_reviewed:
-            review_note = "Read the existing global instruction and canonical instructions/global.md; resolve semantic conflicts, then apply with --instructions-reviewed."
-        else:
-            review_note = None
-        if instruction_record:
-            instruction_record["path"] = str(instruction_path)
-            instruction_record["user_sha256"] = user_digest
-        changes.append(Change.from_snapshot(instruction_path, instruction_snapshot, instruction,
-                       mode=instruction_snapshot[1] or 0o600, component="instructions.global"))
+        instruction_change, instruction_record, review_note = self.plan_instruction(previous, instructions_reviewed, remove)
+        changes.append(instruction_change)
         desired_hooks = {} if remove else self.native_hook_groups(previous, native_sha256=native_sha256, dispatch_sha256=dispatch_sha256)
         hook_path = self.codex / "hooks.json"
         hook_snapshot = observed(hook_path)
@@ -987,7 +992,7 @@ class Codex:
             policy = {key: configuration.get(key) for key in ("sandbox_mode", "approval_policy", "permissions",
                       "permission_profile", "sandbox_workspace_write", "agents", "skills", "features")}
             fingerprint = digest(encode_json({"files": {p: r for p, r in records.items() if not r["retain"]},
-                "instruction": digest(instruction or b""), "hooks": desired_hooks, "permission": permission,
+                "instruction": digest(instruction_change.after or b""), "hooks": desired_hooks, "permission": permission,
                 "policy": policy, "version": self.version, "adapter": digest(Path(__file__).read_bytes())}))
             receipt["fingerprint"] = fingerprint
             state_snapshot = observed(self.state_path)

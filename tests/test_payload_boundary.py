@@ -1,14 +1,16 @@
-"""Skill payload privacy at all maintained adapter artifact boundaries."""
+"""Payload isolation at maintained adapter boundaries."""
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from installer.codex import Codex
-from installer.core import Conflict, encode_json, transact
-from installer.shared import inventory
+from installer.core import Conflict, encode_json, observed, transact
+from installer.shared import inventory, plan_instruction_delivery
 from installer.zcode import ZCode
 
 
@@ -38,6 +40,134 @@ class PayloadBoundaryTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.root), *args], check=True,
                               capture_output=True)
+
+    def instruction_cli(self, product, version, home):
+        def invoke(action, *extra, ok=True):
+            result = subprocess.run([sys.executable, "-B", "install.py", product, action,
+                                     "--surface", "desktop", "--runtime-version", version,
+                                     "--home", str(home), "--instructions-only", *extra],
+                                    cwd=self.root, capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode == 0, ok, result.stderr or result.stdout)
+            return json.loads(result.stdout) if ok else result.stderr
+
+        return invoke
+
+    def test_instruction_only_rejects_mixed_or_unmapped_routes(self):
+        for product, action, options in (
+            ("codex", "apply", ["--skill", "mainframe-sentry"]), ("zcode", "apply", ["--todo"]),
+            ("codex", "apply", ["--python-hooks"]), ("zcode", "apply", ["--adopt-existing"]),
+            ("dsh", "plan", []), ("codex", "uninstall", []), ("codex", "apply", ["--surface", "cli"]),
+            ("codex", "plan", ["--runtime-version", "0.162.0-alpha.17.2"]),
+            ("zcode", "plan", ["--runtime-version", "3.14.3.7762"]),
+        ):
+            with self.subTest(product=product, options=options):
+                result = subprocess.run([sys.executable, "-B", "install.py", product, action, "--surface",
+                                         "desktop", "--home", str(self.home), "--instructions-only", *options],
+                                        cwd=ROOT, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertRegex(result.stderr, "standalone|fully mapped")
+        self.assertFalse(list(self.home.iterdir()))
+
+    def test_instruction_only_requires_current_ownership_and_evidence(self):
+        adapter = Codex(self.root, self.home, surface="desktop", version="0.177.1")
+        self.addCleanup(adapter.clean_event_state)
+        changes, _ = adapter.plan(instructions_reviewed=True)
+        transact(changes, adapter.journal, adapter.allowed)
+        state = json.loads(adapter.state_path.read_bytes())
+        state["components"]["instructions"]["global"]["verification"] = "passed"
+        adapter.state_path.write_bytes(encode_json(state))
+        self.assertFalse(plan_instruction_delivery(adapter, "codex", False)[1]["changes"])
+        owner = adapter.codex / "AGENTS.md"
+        owner.write_bytes(b"New user rule\n" + owner.read_bytes())
+        changes, report = plan_instruction_delivery(adapter, "codex", False)
+        self.assertTrue(report["instruction_review"])
+        self.assertEqual({c.path for c in changes if c.needed}, {adapter.receipt_path, adapter.state_path})
+        for path, data, reason in (
+            (adapter.journal, b"{}", "recovery"),
+            (adapter.codex / "AGENTS.override.md", b"Other owner", "shadows"),
+            (adapter.receipt_path, encode_json(dict(adapter.receipt(), source=str(self.home))), "same-source"),
+            (adapter.state_path, encode_json(dict(state, target={})), "matching"),
+            (adapter.state_path, encode_json(dict(state, components=None)), "matching"),
+        ):
+            with self.subTest(reason=reason):
+                original = observed(path)[0]
+                path.write_bytes(data)
+                with self.assertRaisesRegex(Conflict, reason):
+                    plan_instruction_delivery(adapter, "codex", True)
+                if original is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(original)
+
+        zcode = ZCode(self.root, self.home, surface="desktop", version="4.2.0.11320")
+        self.addCleanup(zcode.clean_event_state)
+        zcode.zcode.mkdir(exist_ok=True)
+        shutil.copyfile(self.root / "instructions/global.md", zcode.zcode / "AGENTS.md")
+        changes, _ = zcode.plan(instructions_reviewed=True)
+        transact(changes, zcode.journal, zcode.allowed)
+        with self.assertRaisesRegex(Conflict, "managed instruction"):
+            plan_instruction_delivery(zcode, "zcode", True)
+
+    def test_instruction_only_preserves_other_components_and_user_text(self):
+        shutil.copytree(ROOT / "installer", self.root / "installer", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy2(ROOT / "install.py", self.root)
+        canonical = self.root / "instructions/global.md"
+        for kind, version in ((Codex, "0.177.1"), (ZCode, "4.2.0.11320")):
+            product = kind.__name__.lower()
+            home = self.home / product
+            adapter = kind(self.root, home, surface="desktop", version=version)
+            self.addCleanup(adapter.clean_event_state)
+            profile = home / ("." + product)
+            owner = profile / ("AGENTS.override.md" if kind is Codex else "AGENTS.md")
+
+            invoke = self.instruction_cli(product, version, home)
+            with self.subTest(product=product):
+                self.assertIn("existing", invoke("apply", ok=False))
+                self.assertFalse(profile.exists())
+                owner.parent.mkdir(parents=True)
+                owner.write_bytes(b"User prefix\n")
+                owner.chmod(0o640)
+                changes, _ = adapter.plan(instructions_reviewed=True)
+                transact(changes, adapter.journal, adapter.allowed)
+                original = owner.read_bytes() + b"User suffix\n"
+                owner.write_bytes(original)
+                state = json.loads(adapter.state_path.read_bytes())
+                row = state["components"]["instructions"]["global"]
+                row["verification"] = "passed"
+                adapter.state_path.write_bytes(encode_json(state))
+                receipt = adapter.receipt()
+                before = canonical.read_bytes()
+                canonical.write_bytes(before + b"\nNew guidance.\n")
+                (self.root / "hooks/mainframe-code-quality.py").write_text("# Pending hook change\n")
+                def protected_files():
+                    return {p: observed(p) for p in home.rglob("*")
+                            if p.is_file() and p not in (owner, adapter.receipt_path, adapter.lock_path)}
+
+                protected = protected_files()
+                plan = invoke("plan")
+                self.assertTrue(plan["instruction_review"])
+                self.assertEqual(set(plan["components_changed"]),
+                                 {"instructions.global", "ownership receipt", "adaptation state"})
+                self.assertNotIn("runtime_support", plan)
+                invoke("apply", ok=False)
+                self.assertEqual(observed(owner), (original, 0o640))
+                self.assertEqual(adapter.receipt(), receipt)
+                invoke("apply", "--instructions-reviewed")
+                expected = original.replace(before, canonical.read_bytes())
+                self.assertEqual(observed(owner), (expected, 0o640))
+                self.assertEqual(owner.read_bytes().count(b"MAINFRAME managed instructions: begin"), 1)
+                self.assertTrue(invoke("verify")["scoped_update_matches"])
+                self.assertEqual(invoke("plan")["file_change_count"], 0)
+                receipt["instruction"] = adapter.receipt()["instruction"]
+                self.assertEqual(adapter.receipt(), receipt)
+                row["verification"] = "pending"
+                self.assertEqual(json.loads(adapter.state_path.read_bytes()), state)
+                self.assertEqual(protected_files(), protected)
+                owner.write_bytes(expected.replace(b"New guidance.", b"Manual edit."))
+                invoke("apply", "--instructions-reviewed", ok=False)
+                self.assertIn(b"Manual edit.", owner.read_bytes())
+                canonical.write_bytes(before)
+                shutil.copyfile(ROOT / "hooks/mainframe-code-quality.py", self.root / "hooks/mainframe-code-quality.py")
 
     def artifacts(self, adapter_type):
         adapter = adapter_type(self.root, self.home)

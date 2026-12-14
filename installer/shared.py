@@ -8,7 +8,7 @@ import re
 import subprocess
 import tempfile
 
-from .core import Change, Conflict, digest, encode_json, observed, reconcile_files, regular_bytes
+from .core import Change, Conflict, digest, encode_json, json_change, observed, reconcile_files, regular_bytes
 from .state import set_component
 
 
@@ -192,6 +192,48 @@ def _missing_skill_references(artifacts, destination, skills):
             if any(p.is_symlink() for p in parents) or target.is_symlink() or not target.is_file():
                 missing.add(str(relative))
     return sorted(missing)
+
+
+def plan_instruction_delivery(adapter, product, reviewed):
+    """Update an existing managed block without reconciling independent components."""
+    if regular_bytes(adapter.journal) is not None:
+        raise Conflict(f"Interrupted transaction needs recovery: {adapter.journal}")
+    receipt_snapshot = observed(adapter.receipt_path)
+    receipt = adapter.receipt(receipt_snapshot)
+    prior = receipt.get("instruction")
+    if (receipt.get("source") != str(adapter.root) or not isinstance(prior, dict)
+            or not prior.get("sha256") or prior.get("reused")):
+        raise Conflict("Instruction-only delivery requires an existing same-source managed instruction.")
+    entry = inventory(adapter.root, product)["components"]["instructions"]["global"]
+    state_snapshot = observed(adapter.state_path)
+    state = json.loads(state_snapshot[0] or b"{}")
+    try:
+        target = state["target"]
+        row = state["components"]["instructions"]["global"]
+    except (KeyError, TypeError) as error:
+        raise Conflict("Instruction-only delivery requires matching existing Desktop adaptation state.") from error
+    if (not isinstance(target, dict) or not isinstance(row, dict)
+            or state.get("schema_version") != 2 or target.get("product") != product
+            or target.get("surface") != "desktop" or target.get("config_home") != receipt["target"]
+            or target.get("mainframe_root") != str(adapter.root) or row.get("source") != entry["source"]
+            or row.get("delivery") != "installed"):
+        raise Conflict("Instruction-only delivery requires matching existing Desktop adaptation state.")
+
+    change, record, review = adapter.plan_instruction(receipt, reviewed)
+    if change.before is None or change.after is None or change.before_mode != change.mode:
+        raise Conflict("Instruction-only delivery cannot create, retire or change the mode of an owner.")
+    if change.needed or record != prior:
+        receipt["instruction"] = record
+        set_component(state, ("instructions", "global"), delivery="installed", verification="pending")
+    changes = [change, json_change(adapter.state_path, state_snapshot, state, "adaptation state"),
+               json_change(adapter.receipt_path, receipt_snapshot, receipt, "ownership receipt")]
+    return changes, {
+        "target": receipt["target"], "runtime_version": adapter.version, "surface": adapter.surface,
+        "delivery_mode": "existing-installation instruction-only delivery",
+        "instruction_owner": str(change.path), "instruction_review": review,
+        "changes": [item.summary() for item in changes if item.needed],
+        "native_acceptance": "Open a fresh Desktop session to load the updated global instruction.",
+    }
 
 
 def plan_skill_delivery(adapter, name, product, destination, render, registration=None, *, refresh=None):

@@ -7,6 +7,8 @@ the user-facing file-only invocation unchanged.
 See [local Rust acceleration](native-hook-releases.md#local-desktop-acceleration)
 for eligible builds. For the [dev-server advisory](native-hook-releases.md#dev-server-advisory)
 use the scoped procedure on Desktop `0.177.4`, `0.177.1` and `0.173.0-alpha.4.1`.
+For an existing Desktop installation, use the [instruction-only route](components/instructions.md#update-only-an-existing-managed-instruction)
+when the request covers only the global rules.
 
 ## Establish the target and plan
 

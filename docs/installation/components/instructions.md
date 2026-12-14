@@ -28,6 +28,29 @@ If an existing user rule and the canonical instruction make incompatible
 semantic demands, stop on the exact conflict. Do not silently choose, weaken
 both into vague wording, or overwrite the user's rule.
 
+## Update only an existing managed instruction
+
+When only the global wording is requested, keep unrelated pending changes
+out of the update. Use this route for an existing same-source Desktop
+installation on a fully mapped version. Confirm the instruction still
+refers to available methods. Use the normal product route for a fresh
+install, a source move or coordinated changes to other components.
+
+Run from the MAINFRAME root. Substitute `zcode` for `codex` for ZCode Desktop.
+
+```sh
+python3 -B install.py codex plan --surface desktop --instructions-only
+python3 -B install.py codex apply --surface desktop --instructions-only
+python3 -B install.py codex verify --surface desktop --instructions-only
+```
+
+Check the reported owner and plan. Only the managed block, its receipt and
+its adaptation row may change. If review is requested, reconcile the user
+text as above and add `--instructions-reviewed` to apply. This route cannot
+adopt unmanaged text, provision tools or update hooks. A successful
+`scoped_update_matches` confirms only this scope. Open a new session to
+load the instruction. Other components retain their prior delivery state.
+
 ## Verify
 
 Run this fresh-session behavior check during adapter development or explicitly

@@ -726,6 +726,33 @@ class ZCode:
         dev_servers_enabled = bool(dev_group and hooks.get("enabled") and dev_group["hooks"][0]["enabled"])
         return config, owned, enabled_added, overrides, dev_servers_enabled
 
+    def plan_instruction(self, previous, instructions_reviewed, remove=False):
+        ipath = self.zcode / "AGENTS.md"; ins_snapshot = observed(ipath); raw = ins_snapshot[0]
+        body = "" if remove else (self.root / "instructions/global.md").read_text()
+        prior = previous.get("instruction")
+        reused = not prior and raw is not None and not remove and raw == body.encode() and not self.adopt_existing
+        if prior and prior.get("reused"):
+            if raw is None or digest(raw) != prior["sha256"]:
+                raise Conflict("Reused global instruction changed; review its ownership.")
+            if not remove and raw != body.encode():
+                raise Conflict("Canonical instruction changed; adopt the existing compatible installation before updating this owner.")
+            reused = True
+        if reused:
+            instruction, irecord = raw, {"reused": True, "sha256": digest(raw)}
+            review = None
+        else:
+            base = raw
+            if self.adopt_existing and not prior and raw == body.encode():
+                base = None
+            outside, _ = _instruction(base, "", prior, remove=True)
+            instruction, irecord = _instruction(base, body, prior, remove)
+            review = None
+            if not remove and outside and (not prior or prior.get("user_sha256") != digest(outside) or prior.get("sha256") != irecord["sha256"]) and not instructions_reviewed:
+                review = "Read the existing ZCode AGENTS.md and canonical global instruction; resolve conflicts, then use --instructions-reviewed."
+            if irecord: irecord["user_sha256"] = digest(outside or b"")
+        change = Change.from_snapshot(ipath, ins_snapshot, instruction, ins_snapshot[1] or 0o600, "instructions.global")
+        return change, irecord, review
+
     def plan(self, instructions_reviewed=False, remove=False, *, dispatch_build=None, python_hooks=False):
         if regular_bytes(self.journal) is not None:
             raise Conflict("Recover the interrupted ZCode transaction first.")
@@ -813,30 +840,8 @@ class ZCode:
             changes.extend(retire_recorded_legacy_file(
                 previous, self.home / ".local/bin/secret", "shared.credentials"
             ))
-        ipath = self.zcode / "AGENTS.md"; ins_snapshot = observed(ipath); raw = ins_snapshot[0]
-        body = "" if remove else (self.root / "instructions/global.md").read_text()
-        prior = previous.get("instruction")
-        reused = not prior and raw is not None and not remove and raw == body.encode() and not self.adopt_existing
-        if prior and prior.get("reused"):
-            if raw is None or digest(raw) != prior["sha256"]:
-                raise Conflict("Reused global instruction changed; review its ownership.")
-            if not remove and raw != body.encode():
-                raise Conflict("Canonical instruction changed; adopt the existing compatible installation before updating this owner.")
-            reused = True
-        if reused:
-            instruction, irecord = raw, {"reused": True, "sha256": digest(raw)}
-            review = None
-        else:
-            base = raw
-            if self.adopt_existing and not prior and raw == body.encode():
-                base = None
-            outside, _ = _instruction(base, "", prior, remove=True)
-            instruction, irecord = _instruction(base, body, prior, remove)
-            review = None
-            if not remove and outside and (not prior or prior.get("user_sha256") != digest(outside) or prior.get("sha256") != irecord["sha256"]) and not instructions_reviewed:
-                review = "Read the existing ZCode AGENTS.md and canonical global instruction; resolve conflicts, then use --instructions-reviewed."
-            if irecord: irecord["user_sha256"] = digest(outside or b"")
-        changes.append(Change.from_snapshot(ipath, ins_snapshot, instruction, ins_snapshot[1] or 0o600, "instructions.global"))
+        instruction_change, irecord, review = self.plan_instruction(previous, instructions_reviewed, remove)
+        changes.append(instruction_change)
         config, groups, enabled_added, overrides, dev_servers_enabled = self.merge_config(
             old_config, previous, remove, keep_dev_servers, dispatch_sha256,
         )
@@ -872,7 +877,7 @@ class ZCode:
                 for parent in p.parents:
                     if self.allowed(parent) and not parent.exists(): directories.add(str(parent))
             new_receipt["directories"] = sorted(directories)
-            fingerprint = digest(encode_json({"files": records, "instruction": digest(instruction or b""),
+            fingerprint = digest(encode_json({"files": records, "instruction": digest(instruction_change.after or b""),
                                              "config": digest(config or b""), "version": self.version,
                                              "adapter": digest(Path(__file__).read_bytes())}))
             new_receipt["fingerprint"] = fingerprint

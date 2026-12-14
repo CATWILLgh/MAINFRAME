@@ -79,6 +79,7 @@ def main(argv=None):
     parser.add_argument("--native-selection", action="store_true",
                         help="Allow a full Codex Desktop installation to promote its owned Python selection hook to the pinned release")
     parser.add_argument("--instructions-reviewed", action="store_true", help="The invoking agent has checked the existing and canonical instruction semantics")
+    parser.add_argument("--instructions-only", action="store_true", help="Update only the existing managed global instruction on Desktop")
     parser.add_argument("--hook", help="One maintained hook for enable/disable; default is all hooks for the selected product")
     parser.add_argument("--skill", help="Deliver only this exact canonical skill into an existing Desktop installation")
     parser.add_argument("--rebind-credential-index", action="store_true",
@@ -89,6 +90,13 @@ def main(argv=None):
     parser.add_argument("--dev-servers-sha256", help="Expected SHA-256 of that local executable")
     parser.add_argument("--output", type=Path, help="DSH package output directory outside the checkout; must not exist")
     args = parser.parse_args(argv)
+    if args.instructions_only and (
+        args.product == "dsh" or args.surface != "desktop" or args.action not in ("plan", "apply", "verify")
+        or args.skill is not None or args.hook is not None or args.todo or args.dev_servers or args.native
+        or args.native_selection or args.adopt_existing or args.rebind_credential_index
+        or args.native_hooks_binary or args.native_hooks_bundle or args.native_hooks_sha256 is not None or args.python_hooks
+    ):
+        parser.error("--instructions-only requires a standalone Codex or ZCode Desktop plan, apply or verify")
     args.dispatch = {}
     selected = args.native_hooks_binary or args.native_hooks_bundle
     if selected is not None or args.native_hooks_sha256 is not None or args.python_hooks:
@@ -213,6 +221,10 @@ def main(argv=None):
     if args.todo or args.skill is not None:
         return scoped_delivery(args, adapter)
     full_mapping = mapping_supported(version, args.surface)
+    if args.instructions_only:
+        if not full_mapping:
+            raise Conflict("Instruction-only delivery requires a fully mapped Codex Desktop runtime.")
+        return scoped_delivery(args, adapter)
     content_update = args.surface == "desktop" and version in CONTENT_UPDATE_RUNTIMES
     comparison_only = not (full_mapping or content_update)
     if args.action in ("apply", "verify") and comparison_only:
@@ -317,6 +329,9 @@ def control_dev_servers(args, adapter):
 
 def scoped_delivery(args, adapter, *, hook_tools=()):
     def plan():
+        if args.instructions_only:
+            from installer.shared import plan_instruction_delivery
+            return plan_instruction_delivery(adapter, args.product, args.instructions_reviewed)
         if args.dispatch:
             return adapter.plan_dispatch(**args.dispatch)
         if args.rebind_credential_index:
@@ -330,10 +345,12 @@ def scoped_delivery(args, adapter, *, hook_tools=()):
 
     tools = OPENSPEC_TOOLS if args.skill == "mainframe-openspec" else hook_tools
     if args.action in ("apply", "uninstall"):
-        if (args.dev_servers or args.dispatch) and not adapter.receipt_path.is_file():
-            raise Conflict("Scoped hook delivery requires an existing same-source Desktop installation.")
+        if (args.dev_servers or args.dispatch or args.instructions_only) and not adapter.receipt_path.is_file():
+            raise Conflict("Scoped delivery requires an existing same-source Desktop installation.")
         with installation_lock(adapter.lock_path):
             changes, report = plan()
+            if report.get("instruction_review"):
+                raise Conflict(report["instruction_review"])
             if tools:
                 provision_runtime(report, adapter, tools)
             transact(changes, adapter.journal, adapter.allowed)
@@ -394,7 +411,12 @@ def zcode_main(args, root, parser):
     scoped_dispatch = args.dispatch and version == SCOPED_DISPATCH_RUNTIME
     adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing,
                     require_credential_index=not (scoped_dispatch or args.rebind_credential_index or args.dev_servers
+                                                  or args.instructions_only
                                                   or args.hook == DEV_SERVERS or args.action == "recover"))
+    if args.instructions_only:
+        if version not in ZCODE_FULL_MAPPING_RUNTIMES:
+            raise Conflict("Instruction-only delivery requires a fully mapped ZCode Desktop runtime.")
+        return scoped_delivery(args, adapter)
     if scoped_dispatch:
         return scoped_delivery(args, adapter, hook_tools=zcode_runtime_tools(version, args.surface))
     if args.dev_servers or args.rebind_credential_index:
