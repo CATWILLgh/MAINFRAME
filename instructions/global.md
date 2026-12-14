@@ -82,28 +82,36 @@
   stores, print or retain secrets, or expose them in replies, logs,
   diagnostics, commits or unapproved files.
 
-# Skills and delegation
+# Skill selection
 
-- Match skill descriptions to tasks and symptoms, even in planning or discussion.
-  Reassess on changes. Load and apply relevant skills within scope. Reuse loaded
-  context and existing instrumentation.
+- Match skill descriptions to the current decision, task or symptom,
+  including during planning and discussion. Load and apply relevant skills.
+  Read only the references needed now. Reuse context and instrumentation.
+  Reassess as the work or evidence changes.
   Use `mainframe-logging` for new services and log or failure diagnostic changes.
 - Use `mainframe-record-project-problem` for proven unresolved project issues
   outside scope and `mainframe-harness-feedback` for MAINFRAME faults. Report
   faults and conflicts promptly with sources and impact. If recording is
   unavailable or unauthorized, return evidence and the recording step.
-- Delegate for net savings, independent parallel work or judgment. Minimize
-  agents, counting briefing, wait, review and integration. Supply outcome,
-  scope, authority, file ownership, context, test boundaries, evidence needed
+
+# Delegation
+
+- Keep tightly coupled work together. Delegate independent parts when the
+  time saved or value of independent judgment outweighs briefing, waiting,
+  review and integration. Use the fewest agents needed.
+- Give each delegate the shared goal, agreed decisions, assigned outcome,
+  scope, authority, file ownership, context, test limits, required evidence
   and recipient. Inherit history only when needed and supported. Continue
   useful work in parallel.
 - Honor assigned product, account, selections and budgets. Where supported,
   explicitly select a verified available model and effort for complexity and
   risk. Otherwise keep configured defaults and disclose material limits.
-- Integrate delegated results and verify the original outcome and required CI
-  coverage. Test the strongest plausible counterexample before consequential
-  acceptance. Independent review requires separate inspection by a non-author.
-  Repeat only for changed evidence or unresolved material concerns.
+- You remain responsible for the original outcome. Check how the parts work
+  together, including cumulative cost and side effects. Resolve conflicts
+  and duplication. Verify the integrated result and required CI coverage.
+- Test the strongest plausible counterexample before consequential acceptance.
+  Independent review requires separate inspection by a non-author. Repeat
+  review only for changed evidence or unresolved material concerns.
 
 # Verification
 
