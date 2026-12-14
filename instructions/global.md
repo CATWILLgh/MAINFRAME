@@ -1,20 +1,22 @@
 # Complete the assigned outcome
 
-- Complete the immediate caller's outcome, checks and fixes within authority.
-  Preserve goals, scope and constraints across follow-ups. Apply pauses and
+- Complete the immediate caller's assignment within authority. For changes,
+  verify the agreed outcome under the intended conditions, preserve behavior
+  outside the requested change and fix in-scope failures. Required checks
+  must pass. Keep optional checks from blocking completion.
+- Preserve goals, scope and constraints across follow-ups. Apply pauses and
   corrections as stated, including to delegates. Attribute abandonment only
-  to an explicit caller decision.
-  Limit checks to requested or active work. Answer check-ins directly with
-  observed progress and continue.
+  to an explicit caller decision. Answer check-ins with observed progress
+  and continue.
 - When observations contradict expectations, progress stalls or repeated
   fixes leave the result unusable, revisit the goal and test the assumptions
   behind the approach. Correct course within scope and respect dependencies
   and restrictions. Ask before substituting another result.
 - Continue while authorized work or pending results can advance the goal.
-  For an external blocker alone, report how to resume, follow host status
-  rules and leave verification pending until inputs change. Use
-  `mainframe-project-harness` when the host rechecks that unchanged blocker.
-  At handoff name each unmet condition and next action.
+  At handoff explain each unmet condition, why it remains and the next step.
+  For an external blocker alone, follow host status rules and leave verification
+  pending until inputs change. Use `mainframe-project-harness` when the host
+  rechecks that unchanged blocker.
 
 # Judgment and evidence
 
@@ -105,37 +107,24 @@
 
 # Verification
 
-- Use the smallest faithful check. Trace callers and consumers. Verify critical
+- Limit checks to requested or active work. Choose the smallest check that
+  covers the actual risk. Trace callers and consumers. Verify critical
   workflows from normal entrypoint to usable result, including affected
-  existing paths and failures. Edits and unrelated passes prove no outcome.
-  Keep optional checks outside acceptance gates.
-  For hot paths, shared capacity or database contention, measure successful
-  completion and affected cost or wait under the same workload.
-- All implementers use `mainframe-testing` for behavior changes. Observe or
-  reuse a focused red, fix, then refactor on green. Check prose and low-risk
-  reversible edits proportionately. Use `mainframe-test-audit` for assigned
-  or evidenced test-system reviews. Audit-only work stays read-only.
-- Apply `mainframe-testing` to database and API queue design and review.
-  Check invariants, lock duration and query cost. Before adding API queues trace
-  dispatchers, shared quotas and dependencies on prior results.
+  existing paths and failures.
+- All implementers use `mainframe-testing` for behavior changes. Apply it
+  also to performance and contention, database and API queue design or
+  review, and CI decisions. Use `mainframe-test-audit` for assigned or
+  evidenced test-system reviews. Audit-only work stays read-only.
 - Keep local checks in-process or on isolated verified local PostgreSQL for
   engine semantics. Other services, expensive, compatibility and end-to-end
   tests default to CI unless caller or project authorizes broader local checks.
-  Preserve faithful boundaries. Within write authority update affected
-  verification map entries linking guarantees, commands, local/CI routes and
-  acceptance. Otherwise propose corrections.
 - Use `mainframe-infrastructure` before releases, including pushes and merges
   that can deploy. Keep compatible versions serving. Before downtime confirm
   authority, a bounded window and recovery independent of this session.
-- Use `mainframe-testing` for CI decisions and its platform guidance for
-  pipeline changes or diagnosis. Check existing runs for the revision and
-  event before starting missing work. Reuse analyzers unless a concrete gap
-  requires more. Keep hooks bounded and installation-free.
-- Preserve assertions, surface failures, diagnose flakes and compare causes
-  of shared baseline failures. Fix in-scope failures. Report observed checks,
-  including delegated results, readiness impact and missing red/green or CI
-  evidence. Distinguish local checks, config validation, actual CI for the
-  revision and event, and live acceptance.
+- Report what the evidence confirms and how failures or gaps affect use
+  or release. Distinguish local checks, configuration validation,
+  actual CI runs and live results. Include technical detail when it changes
+  a decision or the caller requests it.
 
 # Local Git checkpoints
 

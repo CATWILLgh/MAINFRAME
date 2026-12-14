@@ -16,8 +16,9 @@ Keep audit-only work read-only. Establish findings before authorized repairs.
   errors cannot demonstrate the regression. Validate prose and reversible
   low-impact edits directly.
 - Exercise relevant failure, rejection, retry, concurrency and cleanup paths.
-  Preserve coverage and surface failures. Use bounded replays for diagnosis,
-  retaining failures. Never retry until green.
+  Preserve assertions and coverage. Surface failures. Use bounded replays
+  to diagnose intermittent failures. Never retry until green. Compare
+  causes before attributing a failure to an existing baseline issue.
 - Use the existing runner and nearest fast tests. Prefer runner-managed
   resources. Reuse fresh task-owned scratch space across compatible checks,
   then clean up separately from independent diagnostics.
@@ -27,6 +28,9 @@ Keep audit-only work read-only. Establish findings before authorized repairs.
   engine leaves the real integration unproved.
 
 ## Load the method needed now
+
+For CI changes or diagnosis, use the relevant platform guide with the CI
+method. Check existing runs for the revision and event before starting another.
 
 - [Project strategy, test levels and verification map](references/strategy.md)
 - [Concurrent reads and writes, isolation, ACID, lock scope and commit recovery](references/transactions.md)
@@ -42,14 +46,14 @@ Keep audit-only work read-only. Establish findings before authorized repairs.
 
 ## Finish with evidence
 
-- For behavior or CI work, connect the changed guarantee to an executable
-  check, route, and pass condition in the existing project verification map.
-  Reconcile only relevant gaps. Include actual latency, resource, and DB
-  progress where those are the risk.
+- For behavior or CI work, update affected entries in the existing project
+  verification map with the guarantee, executable check, route and pass
+  condition. Without write authority propose corrections. For hot paths,
+  shared capacity or database contention, compare successful completion
+  and affected cost or wait under the same workload.
 - Give delegated implementers the behavior, local/CI boundary, permitted
   infrastructure, and required proof. They report observed red/green and
   pending jobs. The primary agent checks the integrated behavior and CI coverage.
-- Distinguish local results, configuration checks, actual CI for the revision
-  and event, and live acceptance. If local reproduction cannot observe the
-  behavior, exercise the faithful CI boundary where authorized. State any
-  missing red/green evidence and the exact pending check or job.
+- If local reproduction cannot observe the behavior, exercise the faithful
+  CI boundary where authorized. Identify missing red/green evidence and
+  pending checks or jobs. Relate each gap to the claim it leaves unverified.
