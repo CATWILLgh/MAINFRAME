@@ -5,6 +5,12 @@ from test_code_quality import QUALITY as q
 
 
 class MarkerRunTests(unittest.TestCase):
+    def test_selective_matchers_keep_character_offsets_and_conservative_exclusions(self):
+        shell = "cat <<'EOF'\n# TODO: hidden\nEOF\n# TODO: visible\n"
+        self.assertEqual([r.line for r in q.scan_text(shell, ".sh")], [4])
+        self.assertEqual([r.line for r in q.scan_text("let c = '/'; // TODO: visible", ".rs")], [1])
+        self.assertIsNone(q._code_and_comments('auto x = R"(// TODO)";', ".cpp"))
+
     def test_long_ordinary_run_does_not_probe_every_character(self):
         class Counted(str):
             probes = 0

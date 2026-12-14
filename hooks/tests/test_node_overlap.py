@@ -10,6 +10,12 @@ from test_database_advice import JS, TLS, q
 
 
 class NodeOverlapTests(unittest.TestCase):
+    def test_literal_filter_avoids_security_patterns_only_when_both_tokens_are_absent(self):
+        with patch.object(q.re, "search", side_effect=AssertionError):
+            self.assertFalse(q._semgrep_candidate("export const answer = 42;"))
+        self.assertTrue(q._semgrep_candidate("require('node:child_process')\n  .execSync('cmd')"))
+        self.assertTrue(q._semgrep_candidate("rejectUnauthorized\n : false"))
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.path = self.root / "source.ts"

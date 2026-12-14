@@ -14,6 +14,25 @@ class QualityStartupTests(unittest.TestCase):
         self.base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.state = self.base / "state"
 
+    def test_idle_import_defers_scanner_patterns_until_needed(self):
+        detector = Path(__file__).resolve().parents[1] / "hooks/mainframe-code-quality.py"
+        script = """
+import importlib.util, re, sys
+spec = importlib.util.spec_from_file_location('quality', sys.argv[1])
+quality = importlib.util.module_from_spec(spec)
+compile_pattern = re.compile
+requests = []
+def observe(pattern, *args, **kwargs):
+    if sys._getframe(1).f_globals is vars(quality):
+        requests.append(pattern)
+    return compile_pattern(pattern, *args, **kwargs)
+re.compile = observe
+spec.loader.exec_module(quality)
+print(len(requests), [r.line for r in quality.scan_text('const a = 1;\\n// TODO: review', '.ts')])
+"""
+        output = subprocess.check_output([sys.executable, "-IBS", "-c", script, detector], timeout=5)
+        self.assertEqual(output.strip(), b"0 [2]")
+
     def test_empty_completion_does_not_load_python_tokenizer(self):
         detector = Path(__file__).resolve().parents[1] / "hooks/mainframe-code-quality.py"
         script = """

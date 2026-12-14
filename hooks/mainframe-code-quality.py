@@ -190,7 +190,7 @@ def _profile(
     if heredoc:
         starts.add("<")
     return {
-        "delimiter": re.compile("[" + re.escape("".join(sorted(starts))) + "]"),
+        "delimiter": "[" + re.escape("".join(sorted(starts))) + "]",
         "line": line,
         "block": block,
         "nests": nests,
@@ -201,7 +201,7 @@ def _profile(
         "sql_double": sql_double,
         "no_escape": set(no_escape),
         "heredoc": heredoc,
-        "exotic": re.compile(exotic) if exotic else None,
+        "exotic": exotic,
     }
 
 
@@ -236,8 +236,8 @@ _LANG_PROFILES = {
     ".lua": _profile(("--",), exotic=r"--\[\[|\[=*\[|\[\["),
 }
 
-_CHAR_LITERAL = re.compile(r"'(?:\\.|[^'\\\n])'")
-_HEREDOC = re.compile(r"<<([-~]?)\s*\\?(['\"]?)([A-Za-z_]\w*)\2")
+_CHAR_LITERAL = r"'(?:\\.|[^'\\\n])'"
+_HEREDOC = r"<<([-~]?)\s*\\?(['\"]?)([A-Za-z_]\w*)\2"
 
 
 _PYTHON_PARSER = ContextVar("python_parser", default=None)
@@ -311,7 +311,7 @@ def _generic_code_and_comments(
 ) -> tuple[str, list[tuple[int, str, str]]] | None:
     """Collect comments while conservatively masking non-code text."""
     exotic = profile["exotic"]
-    if isinstance(exotic, re.Pattern) and exotic.search(text):
+    if exotic and re.search(exotic, text):
         return None
 
     buffer = list(text)
@@ -326,7 +326,9 @@ def _generic_code_and_comments(
     no_escape = profile["no_escape"]
     pending_heredoc: tuple[str, str] | None = None
 
-    search = profile["delimiter"].search
+    search = re.compile(profile["delimiter"]).search
+    heredoc = re.compile(_HEREDOC).match if profile["heredoc"] else None
+    char_literal = re.compile(_CHAR_LITERAL).match if profile["char"] else None
     while index < size:
         if not pending_heredoc:
             match = search(text, index)
@@ -346,8 +348,8 @@ def _generic_code_and_comments(
             index = end
             continue
 
-        if profile["heredoc"] and text.startswith("<<", index):
-            match = _HEREDOC.match(text, index)
+        if heredoc and text.startswith("<<", index):
+            match = heredoc(text, index)
             if match:
                 pending_heredoc = (match.group(3), match.group(1))
                 index = match.end()
@@ -396,8 +398,8 @@ def _generic_code_and_comments(
             _blank(buffer, start, index)
             continue
 
-        if profile["char"] and char == "'":
-            match = _CHAR_LITERAL.match(text, index)
+        if char_literal and char == "'":
+            match = char_literal(text, index)
             if match:
                 _blank(buffer, index, match.end())
                 index = match.end()
@@ -491,19 +493,6 @@ def _code_and_comments(text: str, extension: str, spans=None) -> tuple[str, list
 
 
 _UNFINISHED = r"(?:TODO|FIXME|HACK|XXX)\b"
-_COMMENT_MARKERS = (
-    ("TODO/FIXME/HACK/XXX comment", re.compile(
-        rf"^[ \t]*(?:\#+|//+|/\*+|\*+|--+|<!--)?[ \t]*{_UNFINISHED}"
-        rf"|(?<![\w/]){_UNFINISHED}[ \t]*(?=[:(])",
-        re.IGNORECASE | re.MULTILINE,
-    )),
-    ("@ts-ignore / @ts-nocheck", re.compile(r"@ts-(?:ignore|nocheck)\b")),
-    ("eslint-disable", re.compile(r"eslint-disable\b")),
-    ("# type: ignore", re.compile(r"#\s*type:\s*ignore\b")),
-    ("# noqa", re.compile(r"#\s*noqa\b")),
-    ("pylint: disable", re.compile(r"pylint:\s*disable\b")),
-)
-
 _NODE_EXTENSIONS = _TS_EXTENSIONS | {".js", ".jsx", ".mjs", ".cjs"}
 _JS_EXTENSIONS = _NODE_EXTENSIONS | {".vue", ".svelte"}
 _WEB_EXTENSIONS = _JS_EXTENSIONS | {".css", ".html", ".htm"}
@@ -1018,7 +1007,7 @@ process.exitCode = result.exitCode;
 _CODE_MARKERS = (
     (
         "skipped/focused test (.skip/.only/xit/fit)",
-        re.compile(
+        (
             r"(?m)^[ \t]*(?:(?:it|test|describe|suite|context)\.(?:skip|only)"
             r"|(?:xit|fit|xdescribe|fdescribe))\s*\("
         ),
@@ -1026,30 +1015,47 @@ _CODE_MARKERS = (
     ),
     (
         "pytest/unittest skip",
-        re.compile(r"(?m)^[ \t]*@(?:pytest\.mark\.skip|unittest\.skip)\b"),
+        r"(?m)^[ \t]*@(?:pytest\.mark\.skip|unittest\.skip)\b",
         {".py", ".pyi"},
     ),
 )
 
 _DEBUG_MARKERS = (
-    ("debugger statement", re.compile(r"(?m)^[ \t]*debugger[ \t]*(?:;[ \t]*)?$"), _JS_EXTENSIONS),
-    ("console.debug", re.compile(r"(?m)^[ \t]*console\.debug\s*\("), _JS_EXTENSIONS),
-    ("breakpoint()", re.compile(r"(?m)^[ \t]*breakpoint\s*\("), {".py", ".pyi"}),
-    ("pdb.set_trace()", re.compile(r"(?m)^[ \t]*pdb\.set_trace\s*\("), {".py", ".pyi"}),
-    ("var_dump()", re.compile(r"(?m)^[ \t]*var_dump\s*\("), {".php"}),
-    ("dd()", re.compile(r"(?m)^[ \t]*(?:\$[A-Za-z_]\w*->)?dd\s*\("), {".php"}),
+    ("debugger statement", r"(?m)^[ \t]*debugger[ \t]*(?:;[ \t]*)?$", _JS_EXTENSIONS),
+    ("console.debug", r"(?m)^[ \t]*console\.debug\s*\(", _JS_EXTENSIONS),
+    ("breakpoint()", r"(?m)^[ \t]*breakpoint\s*\(", {".py", ".pyi"}),
+    ("pdb.set_trace()", r"(?m)^[ \t]*pdb\.set_trace\s*\(", {".py", ".pyi"}),
+    ("var_dump()", r"(?m)^[ \t]*var_dump\s*\(", {".php"}),
+    ("dd()", r"(?m)^[ \t]*(?:\$[A-Za-z_]\w*->)?dd\s*\(", {".php"}),
 )
 
-_PROCESS_ORDINAL = re.compile(
-    r"\b(?i:phase|stage|step|part|iteration|milestone)"
-    r"\s*[-#:]?\s*(?:\d+|(?!I\b)[A-Z]\b|[IVX]{2,4}\b)(?!\s*[=<>])"
-)
-_PROCESS_EPHEMERAL = re.compile(
-    r"\bas (?:discussed|requested|agreed|we discussed|per our discussion)\b"
-    r"|\b(?:per|from|see|in|follow) the (?:plan|to-?do(?: list)?|task list)\b",
-    re.IGNORECASE,
-)
-_PROCESS_DIVIDER = re.compile(r"={4,}|-{4,}|\*{4,}|#{4,}|_{4,}")
+
+# Idle callbacks and comment-free files never need these matchers.
+@lru_cache(maxsize=1)
+def _comment_patterns():
+    markers = (
+        ("TODO/FIXME/HACK/XXX comment", re.compile(
+            rf"^[ \t]*(?:\#+|//+|/\*+|\*+|--+|<!--)?[ \t]*{_UNFINISHED}"
+            rf"|(?<![\w/]){_UNFINISHED}[ \t]*(?=[:(])",
+            re.IGNORECASE | re.MULTILINE,
+        )),
+        ("@ts-ignore / @ts-nocheck", re.compile(r"@ts-(?:ignore|nocheck)\b")),
+        ("eslint-disable", re.compile(r"eslint-disable\b")),
+        ("# type: ignore", re.compile(r"#\s*type:\s*ignore\b")),
+        ("# noqa", re.compile(r"#\s*noqa\b")),
+        ("pylint: disable", re.compile(r"pylint:\s*disable\b")),
+    )
+    ordinal = re.compile(
+        r"\b(?i:phase|stage|step|part|iteration|milestone)"
+        r"\s*[-#:]?\s*(?:\d+|(?!I\b)[A-Z]\b|[IVX]{2,4}\b)(?!\s*[=<>])"
+    )
+    ephemeral = re.compile(
+        r"\bas (?:discussed|requested|agreed|we discussed|per our discussion)\b"
+        r"|\b(?:per|from|see|in|follow) the (?:plan|to-?do(?: list)?|task list)\b",
+        re.IGNORECASE,
+    )
+    divider = re.compile(r"={4,}|-{4,}|\*{4,}|#{4,}|_{4,}")
+    return markers, ordinal, ephemeral, divider
 
 
 def _line_for(text: str, start_line: int, offset: int) -> int:
@@ -1147,11 +1153,11 @@ _KUBE_LABELS = {
     "mismatching-selector": "workload selector does not match pod labels",
     "no-readiness-probe": "container has no readiness probe",
 }
-_KUBE_WORKLOAD = re.compile(
+_KUBE_WORKLOAD = (
     r"(?m)^kind:[ \t]*['\"]?(?:Deployment|StatefulSet|DaemonSet)['\"]?[ \t]*(?:#.*)?$"
 )
-_KUBE_API = re.compile(r"(?m)^apiVersion:[ \t]*['\"]?apps/v1['\"]?[ \t]*(?:#.*)?$")
-_KUBE_CONTAINER = re.compile(r"(?m)^[ \t]+containers[ \t]*:")
+_KUBE_API = r"(?m)^apiVersion:[ \t]*['\"]?apps/v1['\"]?[ \t]*(?:#.*)?$"
+_KUBE_CONTAINER = r"(?m)^[ \t]+containers[ \t]*:"
 _SQUAWK_LABELS = {
     "ban-drop-table": "dropping a table can remove data and break existing clients",
     "ban-drop-column": "dropping a column can remove data and break existing clients",
@@ -1218,8 +1224,8 @@ _OXLINT_CORRECTNESS_LABELS = {
 _OXLINT_ASYNC_ASSERTION_LABEL = (
     "JavaScript valid-expect: the test discards an async assertion; await or return it"
 )
-_JS_CALL_END = re.compile(rb"(?!(?:if|for|while|with|switch|catch)\()[\w.$]+\([^\r\n]*\)")
-_JS_ASYNC_ASSERTION_END = re.compile(rb"\s*(?:[;}]|\Z)")
+_JS_CALL_END = rb"(?!(?:if|for|while|with|switch|catch)\()[\w.$]+\([^\r\n]*\)"
+_JS_ASYNC_ASSERTION_END = rb"\s*(?:[;}]|\Z)"
 _OXLINT_CONFIG = {
     "globals": {
         "setInterval": "readonly",
@@ -1274,11 +1280,11 @@ _SEMGREP_CONFIG = {
         },
     ]
 }
-_SEMGREP_EXEC_CANDIDATE = re.compile(
+_SEMGREP_EXEC_CANDIDATE = (
     r"\b(?:child_process|require\s*\(\s*['\"](?:node:)?child_process['\"]\s*\))"
     r"[\s\S]{0,400}?\.exec(?:Sync)?\s*\("
 )
-_SEMGREP_TLS_CANDIDATE = re.compile(r"\brejectUnauthorized\s*:\s*false\b")
+_SEMGREP_TLS_CANDIDATE = r"\brejectUnauthorized\s*:\s*false\b"
 
 
 def _state_key(name: str) -> str:
@@ -1659,12 +1665,12 @@ def _discarded_async_assertion(item: dict, span: dict, source: bytes) -> bool:
     elif before.endswith(b")") and b"\n" in prefix[len(before):]:
         # A completed call on the preceding line can omit its semicolon.
         previous_line = before.rsplit(b"\n", 1)[-1].strip()
-        at_boundary = _JS_CALL_END.fullmatch(previous_line) is not None
+        at_boundary = re.fullmatch(_JS_CALL_END, previous_line) is not None
     else:
         at_boundary = not before or before.endswith(b";")
     if not at_boundary:
         return False
-    return _JS_ASYNC_ASSERTION_END.match(source, end) is not None
+    return re.compile(_JS_ASYNC_ASSERTION_END).match(source, end) is not None
 
 
 def _run_oxlint(sources, labels, check_tests, *, timeout=15):
@@ -1761,9 +1767,8 @@ def _peer_oxlint(text, path, labels, check_tests):
         with _scan_slot(state, "node-edit", 10, _SCAN_DEADLINE.get() - 0.5) as acquired:
             if not acquired:
                 raise _ScanBudgetExpired("Shared Oxlint admission timed out")
-            # _peer_result already caps this pass and reserves individual
-            # recovery. A shorter timeout can restart every peer at once.
-            report = _run_oxlint(sources, labels, check_tests)
+            # Keep individual recovery time even if a fresh batch stalls.
+            report = _run_oxlint(sources, labels, check_tests, timeout=1)
         rows = _quality_module("scan_batch").split_oxlint(report, names)
         return [json.dumps(rows[i]).encode() for i in range(len(inputs))]
 
@@ -1986,8 +1991,8 @@ def _duplicate_key_finding(language: str, line: int | None, key: str) -> Occurre
 
 
 _JSON_STRING = r'"(?:[^"\\]|\\.)*"'
-_JSONC_COMMENTS = re.compile(_JSON_STRING + r"|//[^\r\n]*|/\*[\s\S]*?\*/")
-_JSONC_TRAILING_COMMAS = re.compile(_JSON_STRING + r"|,(?=\s*[}\]])")
+_JSONC_COMMENTS = _JSON_STRING + r"|//[^\r\n]*|/\*[\s\S]*?\*/"
+_JSONC_TRAILING_COMMAS = _JSON_STRING + r"|,(?=\s*[}\]])"
 
 
 def _json_findings(text: str, path: Path) -> list[Occurrence]:
@@ -2009,8 +2014,8 @@ def _json_findings(text: str, path: Path) -> list[Occurrence]:
         or path.name == "devcontainer.json"
         or path.parent.name == ".vscode"
     ):
-        text = _JSONC_COMMENTS.sub(blank_comment_or_comma, text)
-        text = _JSONC_TRAILING_COMMAS.sub(blank_comment_or_comma, text)
+        text = re.sub(_JSONC_COMMENTS, blank_comment_or_comma, text)
+        text = re.sub(_JSONC_TRAILING_COMMAS, blank_comment_or_comma, text)
 
     def read_constant(value: str) -> None:
         constants.add(value)
@@ -2049,10 +2054,7 @@ def _toml_findings(text: str) -> list[Occurrence]:
     return []
 
 
-_YAML_DIAGNOSTIC = re.compile(
-    r"^stdin:(\d+):\d+: \[error\] (.*?) \((syntax|key-duplicates)\)(?:\n|\Z)",
-    re.MULTILINE | re.DOTALL,
-)
+_YAML_DIAGNOSTIC = r"^stdin:(\d+):\d+: \[error\] (.*?) \((syntax|key-duplicates)\)(?:\n|\Z)"
 
 
 def _yaml_findings(text: str) -> list[Occurrence]:
@@ -2063,7 +2065,7 @@ def _yaml_findings(text: str) -> list[Occurrence]:
     )
     rows = []
     offset = 0
-    for match in _YAML_DIAGNOSTIC.finditer(result.stdout):
+    for match in re.finditer(_YAML_DIAGNOSTIC, result.stdout, re.MULTILINE | re.DOTALL):
         if match.start() != offset:
             break
         offset = match.end()
@@ -2251,8 +2253,9 @@ def _kube_candidate(text: str, path: Path, workspace: Path) -> bool:
         or path.stem.startswith(("patch-", "patch_")) or "{{" in text
     ):
         return False
+    api, workload, containers = (re.compile(pattern).search for pattern in (_KUBE_API, _KUBE_WORKLOAD, _KUBE_CONTAINER))
     return any(
-        _KUBE_API.search(document) and _KUBE_WORKLOAD.search(document) and _KUBE_CONTAINER.search(document)
+        api(document) and workload(document) and containers(document)
         for document in re.split(r"(?m)^---[ \t]*(?:#.*)?$", text)
     )
 
@@ -2392,7 +2395,9 @@ def _scan_file_advice(
 
 
 def _semgrep_candidate(text: str) -> bool:
-    return bool(_SEMGREP_EXEC_CANDIDATE.search(text) or _SEMGREP_TLS_CANDIDATE.search(text))
+    # Each expression requires its exact literal, including the node: alias.
+    return bool(("child_process" in text and re.search(_SEMGREP_EXEC_CANDIDATE, text))
+                or ("rejectUnauthorized" in text and re.search(_SEMGREP_TLS_CANDIDATE, text)))
 
 
 def _semgrep_security_findings(
@@ -2871,17 +2876,19 @@ def _scan_text(text: str, extension: str, spans=None) -> list[Occurrence] | None
     code, comments = parsed
     findings: list[Occurrence] = []
 
+    if comments:
+        markers, ordinal, ephemeral, divider = _comment_patterns()
     for start_line, value, kind in comments:
         value_lines = value.splitlines()
-        for label, pattern in _COMMENT_MARKERS:
+        for label, pattern in markers:
             for match in pattern.finditer(value):
                 line = _line_for(value, start_line, match.start())
                 evidence = value_lines[max(0, line - start_line)] if value_lines else value
                 findings.append(_occurrence(label, line, kind, evidence))
 
-        process_match = _PROCESS_EPHEMERAL.search(value)
+        process_match = ephemeral.search(value)
         if process_match is None and kind == "comment":
-            process_match = _PROCESS_ORDINAL.search(value) or _PROCESS_DIVIDER.search(value)
+            process_match = ordinal.search(value) or divider.search(value)
         if process_match is not None:
             line = _line_for(value, start_line, process_match.start())
             evidence = value_lines[max(0, line - start_line)] if value_lines else value
@@ -2891,7 +2898,7 @@ def _scan_text(text: str, extension: str, spans=None) -> list[Occurrence] | None
         if extension not in extensions:
             continue
         line, offset = 1, 0
-        for match in pattern.finditer(code):
+        for match in re.finditer(pattern, code):
             line += text.count("\n", offset, match.start())
             offset = match.start()
             findings.append(_occurrence(label, line, "code", match.group(0)))

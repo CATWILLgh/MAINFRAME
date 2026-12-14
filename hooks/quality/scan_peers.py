@@ -169,8 +169,14 @@ def _receive(fd, data, deadline):
     remaining = deadline - time.monotonic()
     # A reply may already be buffered when the follower gets CPU again.
     # Inside the fallback reserve, poll once without waiting.
-    if remaining <= 0 or not select.select([fd], [], [], max(0, remaining - RESERVE))[0]:
+    if remaining <= 0:
         return None
+    wait = max(0, remaining - RESERVE)
+    if not select.select([fd], [], [], wait)[0]:
+        # A writer can finish after the kernel timeout but before this
+        # caller resumes. Never extend the wait or accept an expired reply.
+        if not wait or time.monotonic() >= deadline or not select.select([fd], [], [], 0)[0]:
+            return None
     packet = os.read(fd, MAX_REPLY + 37)
     result = packet[36:]
     return result if 0 < len(result) <= MAX_REPLY and packet == _stamp(data, result) else None

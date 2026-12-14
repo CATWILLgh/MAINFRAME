@@ -102,6 +102,30 @@ class TransportTests(unittest.TestCase):
             self.assertIsNone(peers._receive(12, b"a", time.monotonic() + 4))
         self.assertLessEqual(waited[0], 5 - peers.RESERVE)
         self.assertLessEqual(waited[1], 4 - peers.RESERVE)
+        self.assertEqual(waited[2:], [0])
+
+    def test_reply_buffered_while_timeout_is_returning_avoids_a_second_scan(self):
+        select = peers.select.select
+        for data, resumed, expected in ((b"item", 3, b"[]"), (b"other", 3, None), (b"item", 5, None)):
+            clock = [0]
+            waits = []
+            with self.subTest(data=data, resumed=resumed), ExitStack() as stack:
+                reader, writer = os.pipe()
+                stack.callback(os.close, reader)
+                stack.callback(os.close, writer)
+
+                def delayed(readers, writers, errors, timeout):
+                    waits.append(timeout)
+                    if timeout == 0:
+                        return select(readers, writers, errors, 0)
+                    clock[0] = resumed
+                    os.write(writer, peers._stamp(data, b"[]"))
+                    return [], [], []
+
+                with patch.object(peers.select, "select", side_effect=delayed), \
+                        patch.object(peers, "time", SimpleNamespace(monotonic=lambda: clock[0])):
+                    self.assertEqual(peers._receive(reader, b"item", 5), expected)
+                self.assertEqual(waits, [5 - peers.RESERVE] + ([0] if resumed < 5 else []))
 
     def test_descheduled_leader_leaves_younger_requests_available(self):
         # The candidate had time at publication but lost it before election.
@@ -219,12 +243,26 @@ os._exit(17)
             clock[0] += delay
         with peers._directory(self.state) as folder, ExitStack() as stack:
             ready = folder / "mine.ready"
-            ready.touch()
-            stack.callback(ready.unlink, missing_ok=True)
+            peers._pipe(stack, ready)
+            peers._pipe(stack, ready.with_suffix(".out"))
+            writer = peers._open(ready, os.O_WRONLY)
+            stack.callback(os.close, writer)
+            os.write(writer, b"mine")
+            open_pipe = peers._open
+
+            def withdraw(path, flags):
+                fd = open_pipe(path, flags)
+                if path.suffix == ".out":
+                    # The leader has opened both pipes but has not taken ownership.
+                    with self.assertRaises(BlockingIOError):
+                        peers._claim(ready, "key", stack, {}, 0.003)
+                return fd
+
             with patch.object(peers.fcntl, "flock", side_effect=BlockingIOError), \
-                    patch.object(peers, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)):
-                with self.assertRaises(BlockingIOError):
-                    peers._claim(ready, "key", stack, {}, 0.003)
+                    patch.object(peers, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)), \
+                    patch.object(peers, "_open", side_effect=withdraw):
+                with self.assertRaises(FileNotFoundError):
+                    peers._take(ready, stack)
             self.assertFalse(ready.exists(), "a late leader could take the withdrawn request")
             self.assertLessEqual(clock[0], 0.003)
 
