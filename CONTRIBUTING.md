@@ -240,9 +240,13 @@ For partial upgrades, `PYTHONPATH=tests python3 -B -m unittest test_installer te
 checks missing sibling files and preservation of unselected packages.
 For caller reminders, `PYTHONPATH=tests python3 -B -m unittest test_codex_current test_codex_skill_reminder -k spawn`
 checks installed callbacks, upgrades, disable and removal, nested recipients
-and concurrent launches locally and in CI. For native acceptance, confirm
-that only each initiating agent gets one reminder for sibling launches in a
-turn and checks the integrated result against the original request.
+and concurrent launches locally and in CI. For ZCode run
+`PYTHONPATH=tests python3 -B -m unittest test_zcode_current -k delegation`
+for equivalent primary-caller checks and migration from read reminders.
+The [pinned ZCode probe](docs/installation/native/zcode-evidence.md#desktop-42011320-hook-transport)
+checks event fields separately. For native acceptance, confirm that only
+the initiating agent gets one reminder for sibling launches in a turn and
+checks the integrated result against the original request.
 Use [decision cases](tests/probes/instruction-decisions.md) for competing
 writes, shared quotas, release continuity, retries and recovery. Delivery alone
 cannot prove those decisions.

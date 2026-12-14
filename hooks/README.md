@@ -1017,6 +1017,12 @@ Use the existing expiring hash store with a separate claim so this consumes
 no skill suggestions. Never copy the assignment or child metadata into
 advice or state. This reminder cannot enforce review.
 
+On [ZCode Desktop 4.2.0.11320](../docs/installation/native/zcode-evidence.md#desktop-42011320-hook-transport)
+send the same text to the primary caller once per session and turn.
+Match successful `Agent` or `Task` results at background launch or
+foreground completion. Ordinary children have no hook runner. Use the
+existing private event store and keep failed or ambiguous calls silent.
+
 This advisory suggests a readable relevant method at a recognized work boundary. The canonical
 parser extracts bounded literal file/directory targets and conservative skill
 candidates without IO or execution. The adapter owns workspace context, catalog
@@ -1087,8 +1093,9 @@ one receipt per event. Also race 49 copies against one paused post-edit
 callback. Require one grouped response and independent progress on another
 operation. Bound lock acquisition before writes. Exhaustion skips advice.
 
-The maintained Codex adapter delivers this advisory. ZCode reports it as
-unsupported because callback payloads lack effective skill policy. The
+The maintained Codex adapter delivers skill suggestions. ZCode lacks
+effective skill policy in callbacks, so only delegation advice is available
+on the reviewed 4.2 build. The
 [native binding table](skill-reminder-routing.md#native-bindings) gives the
 timing, identity requirements, and verification boundary.
 

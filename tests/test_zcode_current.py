@@ -1,5 +1,6 @@
 """Current Desktop delivery and exact native post-edit attribution fixtures."""
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
 import io
 import importlib.util
 import json
@@ -81,6 +82,90 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         self.assertIn("Bash", report["read_only_role_limits"])
         projection = self.adapter.skills / "mainframe-tickets-find/SKILL.md"
         self.assertIn("Implicit selection grants no authority", projection.read_text().split("---", 2)[2])
+
+    def _install_delegation(self):
+        self.addCleanup(self.adapter.clean_event_state)
+        name = "mainframe-skill-reminder"
+        self.adapter.version = ZCODE_412
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        before = json.loads(self.adapter.config.read_bytes())["hooks"]["events"]["PostToolUse"]
+        self.assertFalse(any(g["matcher"] == "Agent|Task" for g in before))
+        self.adapter.version = CURRENT
+        changes, report = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        cfg = json.loads(self.adapter.config.read_bytes())
+        groups = cfg["hooks"]["events"]["PostToolUse"]
+        self.assertEqual(len(groups), len(before) + 1)
+        self.assertEqual(groups[:-1], before)
+        self.assertEqual(groups[-1]["matcher"], "Agent|Task")
+        self.assertIn(name, report["retained_partial_bindings"])
+        self.assertEqual(self.adapter.plan()[0], [])
+        callback, = groups[-1]["hooks"]
+        self.assertTrue(callback["enabled"])
+        return cfg, callback
+
+    def test_delegation_advice_through_registered_callback(self):
+        _, callback = self._install_delegation()
+        response = dict(status="async_launched", agentId="private-id", prompt="private task",
+                        description="private", outputFile="private path")
+        event = dict(session_id="session", turnId="first", tool_use_id="call", cwd=str(self.home),
+                     tool_name="Agent", hook_event_name="PostToolUse", tool_response=response,
+                     tool_input={"prompt": "private task", "description": "private"})
+
+        def invoke(**changes):
+            payload = event | changes
+            result = subprocess.run([callback["command"], *callback["args"]], input=json.dumps(payload),
+                                    capture_output=True, text=True, timeout=5, check=True)
+            self.assertEqual(result.stderr, "")
+            return result.stdout
+
+        for invalid in (dict(turnId=None), dict(turn_id="other"), dict(session_id=""),
+                        dict(tool_use_id=""), dict(tool_name="Bash"), dict(toolName="Write"),
+                        dict(hook_event_name="PreToolUse"), dict(hook_event_name="PostToolUseFailure"),
+                        dict(tool_response=None), dict(tool_response={}), dict(toolResponse={}),
+                        dict(tool_response=dict(response, status="failed")),
+                        dict(tool_response=dict(response, isError=True)), dict(tool_response=dict(response, agentId=""))):
+            self.assertEqual(invoke(**invalid), "", invalid)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            replies = list(pool.map(lambda i: invoke(tool_use_id=str(i)), range(8)))
+        advice, = [json.loads(reply) for reply in replies if reply]
+        self.assertEqual(set(advice), {"hookSpecificOutput"})
+        context = advice["hookSpecificOutput"]
+        self.assertEqual(set(context), {"hookEventName", "additionalContext"})
+        self.assertEqual(context["hookEventName"], "PostToolUse")
+        self.assertIn("original goal", context["additionalContext"])
+        self.assertNotIn("private", context["additionalContext"])
+        completed = dict(status="completed", agentId="private-id", prompt="private task",
+                         content=[{"type": "text", "text": "private " * 18000}], totalToolUseCount=0, totalDurationMs=1)
+        self.assertFalse(invoke(tool_name="Task", tool_response=completed))
+        foreground = invoke(tool_name="Task", tool_response=completed, toolResponse=completed, turnId="next")
+        self.assertEqual(json.loads(foreground), advice)
+        self.assertEqual(json.loads(invoke(session_id="other")), advice)
+        self.assertNotIn(b"private", (self.adapter.event_state / "events.sqlite3").read_bytes())
+
+    def test_delegation_disable_and_removal(self):
+        cfg, callback = self._install_delegation()
+        name = "mainframe-skill-reminder"
+
+        def invoke():
+            payload = dict(hookEventName="PostToolUse", toolName="Task", toolCallId="task",
+                           toolInput={"prompt": "review"}, sessionId="session", turnId="turn",
+                           toolResponse={"status": "async_launched", "agentId": "worker"})
+            return subprocess.check_output([callback["command"], *callback["args"]],
+                                           input=json.dumps(payload).encode(), timeout=5)
+
+        for enabled in (False, True):
+            transact(self.adapter.control(enabled, name), self.adapter.journal, self.adapter.allowed)
+            self.assertEqual(bool(invoke()), enabled)
+        callback["enabled"] = False
+        self.adapter.config.write_bytes(encode_json(cfg))
+        changes, _ = self.adapter.plan()
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.assertEqual(json.loads(self.adapter.config.read_bytes()), cfg)
+        changes, _ = self.adapter.plan(remove=True)
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.assertFalse(invoke())
 
     def test_skill_only_checks_nested_sibling_links_without_following_aliases(self):
         changes, _ = self.adapter.plan()
@@ -340,6 +425,9 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         self.assertTrue(marker.exists())
         self.assertEqual(executable.read_bytes(), binary.read_bytes())
         self.assertIn(group, current["hook_groups"]["SessionStart"])
+        config["hooks"]["events"]["PostToolUse"].append({
+            "matcher": "Agent|Task", "hooks": [hook_registration(
+                self.adapter.hooks, "mainframe-skill-reminder", self.adapter.event_state, 2000)]})
         self.assertEqual(json.loads(self.adapter.config.read_bytes()), config)
         state = json.loads(self.adapter.state_path.read_bytes())
         self.assertEqual(state["components"]["hooks"][NAME]["delivery"], "installed")
@@ -459,6 +547,14 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
                 self.assertEqual(self.adapter.plan()[0], [])
 
     def test_reminder_upgrade_retires_owned_files_and_preserves_native_policy(self):
+        self._check_reminder_upgrade(ZCODE_412)
+
+    def test_delegation_upgrade_replaces_legacy_read_advice_and_keeps_disables(self):
+        self._check_reminder_upgrade(CURRENT)
+
+    def _install_legacy_read_reminder(self):
+        # Start without the delegation binding, then install the old Read fixture.
+        self.adapter.version = ZCODE_412
         changes, _ = self.adapter.plan()
         transact(changes, self.adapter.journal, self.adapter.allowed)
         name = "mainframe-skill-reminder"
@@ -466,6 +562,7 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         cfg = json.loads(self.adapter.config.read_bytes())
         callback = hook_registration(self.adapter.hooks, name, self.adapter.event_state,
                                      2000, runtime_bin(self.home))
+        callback["enabled"] = False
         group = {"matcher": "Bash|Read", "hooks": [callback]}
         cfg["hooks"]["events"]["PostToolUse"].append(group)
         receipt["hook_groups"]["PostToolUse"].append(group)
@@ -488,10 +585,15 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
             }
         self.adapter.config.write_bytes(encode_json(cfg))
         self.adapter.receipt_path.write_bytes(encode_json(receipt))
+        return name, cfg, group, foreign, skill, retired_paths
 
-        for version, validate in (("3.14.3.7762", "validate_content_update"),
-                                  ("3.14.5.7961", "validate_skill_delivery")):
-            bounded = ZCode(self.root, self.home, version=version)
+    def _check_reminder_upgrade(self, version):
+        name, cfg, group, foreign, skill, retired_paths = self._install_legacy_read_reminder()
+        retained = retired_paths[-1]
+
+        for older, validate in (("3.14.3.7762", "validate_content_update"),
+                                ("3.14.5.7961", "validate_skill_delivery")):
+            bounded = ZCode(self.root, self.home, version=older)
             with self.subTest(version=version), self.assertRaisesRegex(Conflict, "Bounded|bounded"):
                 getattr(bounded, validate)(bounded.plan()[0], bounded.receipt())
         self.assertEqual(json.loads(self.adapter.config.read_bytes()), cfg)
@@ -502,10 +604,16 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         self.assertTrue(marker.is_file())
         with self.assertRaisesRegex(Conflict, "Unknown maintained ZCode hook"):
             self.adapter.control(True, name)
+        self.adapter.version = version
         changes, report = self.adapter.plan()
         transact(changes, self.adapter.journal, self.adapter.allowed)
         self.assertIn(name, report["unsupported_full_contracts"])
-        self.assertNotIn(name, report["retained_partial_bindings"])
+        if version == CURRENT:
+            self.assertIn(name, report["retained_partial_bindings"])
+            self.assertEqual(retired_paths[0].read_bytes(), (ROOT / "hooks" / (name + ".py")).read_bytes())
+            retired_paths = retired_paths[1:]
+        else:
+            self.assertNotIn(name, report["retained_partial_bindings"])
         self.assertTrue(skill.is_file())
         self.assertTrue(all(not path.exists() for path in retired_paths[:-1]))
         self.assertTrue(retained.is_file())
@@ -514,8 +622,13 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         self.assertNotIn(group, updated["hooks"]["events"]["PostToolUse"])
         self.assertIn(foreign, updated["hooks"]["events"]["PostToolUse"])
         self.assertEqual(self.adapter.plan()[0], [])
-        with self.assertRaisesRegex(Conflict, "Unknown maintained ZCode hook"):
-            self.adapter.control(False, name)
+        if version == CURRENT:
+            self.assertTrue(marker.exists())
+            delegation, = [g for g in updated["hooks"]["events"]["PostToolUse"] if g["matcher"] == "Agent|Task"]
+            self.assertFalse(delegation["hooks"][0]["enabled"])
+        else:
+            with self.assertRaisesRegex(Conflict, "Unknown maintained ZCode hook"):
+                self.adapter.control(False, name)
         changes, _ = self.adapter.plan(remove=True)
         transact(changes, self.adapter.journal, self.adapter.allowed)
         self.assertFalse(marker.exists())

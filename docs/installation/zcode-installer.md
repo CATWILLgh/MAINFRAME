@@ -270,10 +270,13 @@ No lifecycle command runs a native acceptance campaign.
 
 ## Skill reminders
 
-ZCode reports the automatic reminder as unsupported because callbacks lack
-the effective skill policy. Skills are still delivered for native discovery.
-Full delivery removes owned reminder registrations and files. The updated
-bridge keeps cached reminder callbacks silent and retains the Bash guards.
+Desktop **4.2.0.11320** retains [delegation advice](../../hooks/README.md#adapt-mainframe-skill-reminder)
+for the primary caller through `PostToolUse` on Agent or Task. The existing
+`mainframe-skill-reminder` disable marker and native callback toggle apply.
+The full contract remains unsupported because callbacks lack the effective
+skill policy. Full delivery retires old read advice and its helpers.
+Cached Bash and Read callbacks stay silent. Skills remain discoverable
+through the native catalog.
 
 Bounded delivery on `3.14.3.7762` and `3.14.5.7961` cannot retire registrations
 and support files. If those artifacts are still installed, full reconciliation

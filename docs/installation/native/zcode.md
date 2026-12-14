@@ -155,7 +155,7 @@ separate registrations because they consume different events and state.
 | `mainframe-subagent-selection` | Current Agent input has no per-call model or effort. Report unsupported without a strict runtime denial. Preserve native role model/thoughtLevel presets as configuration, without claiming preventive selection enforcement. |
 | `mainframe-todo-limits` | PreToolUse Write/Edit projects addressed content or replacements through the detector. An empty old string can create or fill a blank note. Fuzzy edits and shell writes are outside the preventive binding. |
 | `mainframe-commit-checkpoint` | PostToolUse Write/Edit provides bounded non-blocking advice. |
-| `mainframe-skill-reminder` | Unsupported. Bash and Read callbacks lack the effective skill policy, including session overrides. The maintained bridge keeps cached reminder callbacks silent. Native skill selection still follows the catalog. |
+| `mainframe-skill-reminder` | 4.2.0.11320 retains delegation advice for the primary caller after Agent or Task. Bash and Read callbacks lack effective skill policy and stay silent. |
 
 Operation and read reminders both require an eligible skill. Native discovery
 resolves overrides and host-provided skill services inside the session. A hook's

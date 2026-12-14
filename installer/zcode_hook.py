@@ -30,8 +30,10 @@ PRE_SHELL_HOOKS = ("mainframe-secret-access", "mainframe-rg-short-replace", "mai
 PRE_SHELL_TRANSPORT = "mainframe-pre-shell"
 PRE_EVENT_TRANSPORT = "mainframe-before-shell"
 POST_EDIT_TRANSPORT = "mainframe-post-edit"
+SKILL_REMINDER = "mainframe-skill-reminder"
 POST_EDIT_HOOKS = ("mainframe-code-quality", "mainframe-fallow-quality", "mainframe-commit-checkpoint")
-SUPPORTED_HOOKS = frozenset({*PRE_SHELL_HOOKS, PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT, POST_EDIT_TRANSPORT, "mainframe-code-quality", "mainframe-commit-checkpoint", "mainframe-todo-limits", "mainframe-fallow-quality"})
+SUPPORTED_HOOKS = frozenset({*PRE_SHELL_HOOKS, PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT,
+                             POST_EDIT_TRANSPORT, *POST_EDIT_HOOKS, "mainframe-todo-limits", SKILL_REMINDER})
 MAX_INPUT_BYTES = 262_144
 MAX_POST_INPUT_BYTES = 4 * 1024 * 1024
 MAX_MESSAGE_CHARS = 1_600
@@ -76,17 +78,17 @@ def _begin_write(connection):
     connection.execute("PRAGMA busy_timeout=750")
 
 
+def _valid_id(value) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= MAX_ID_CHARS and value.isprintable() and bool(value.strip())
+
+
 def _event_identity(data: dict) -> tuple[str, str] | None:
     scope = _native_value(data, "session_id", "sessionId")
     operations = [data[key] for key in ("tool_use_id", "toolUseId", "toolCallId") if key in data]
     if not operations or any(value != operations[0] for value in operations):
         return None
     operation = operations[0]
-    values = (scope, operation)
-    if not all(
-        isinstance(value, str) and 0 < len(value) <= MAX_ID_CHARS and value.isprintable() and value.strip()
-        for value in values
-    ):
+    if not _valid_id(scope) or not _valid_id(operation):
         return None
     return scope, operation
 
@@ -122,10 +124,13 @@ def claim_event(data: dict, state: Path, kind: str, *, ttl: int = EVENT_TTL) -> 
     identity = _event_identity(data)
     if identity is None or not isinstance(kind, str) or not kind:
         return False
+    return _claim(state, kind, *identity, ttl)
+
+
+def _claim(state: Path, kind: str, scope: str, operation: str, ttl: int) -> bool:
     database = _private_database(state)
     if not database:
         return False
-    scope, operation = identity
     key = hashlib.sha256(
         ("zcode\0" + kind + "\0" + scope + "\0" + operation).encode()
     ).hexdigest()
@@ -766,10 +771,32 @@ def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
     return _native_output(event, "additionalContext", message) if message else None
 
 
+def _delegation_advice(data: dict, state: Path, event: str) -> dict | None:
+    if event != "PostToolUse" or _native_value(data, "tool_name", "toolName") not in ("Agent", "Task"):
+        return None
+    result = _native_value(data, "tool_response", "toolResponse")
+    if not isinstance(result, dict) or result.get("status") not in ("async_launched", "completed"):
+        return None
+    if (not _valid_id(result.get("agentId")) or result.get("isError") or result.get("is_error")
+            or result.get("error") or not isinstance(_native_value(data, "tool_input", "toolInput"), dict)):
+        return None
+    identity = _event_identity(data)
+    turn = _native_value(data, "turn_id", "turnId")
+    if not identity or not _valid_id(turn):
+        return None
+    message = getattr(_load_detector(SKILL_REMINDER), "DELEGATION_ADVICE", None)
+    # Sibling calls have different tool IDs but share the initiating session and turn.
+    if not message or not _claim(state, "delegation", identity[0], turn, EVENT_TTL):
+        return None
+    return _native_output(event, "additionalContext", message)
+
+
 def _dispatch_data(name: str, state: Path, data: dict, *, grouped=False) -> dict | None:
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
     event = _native_value(data, "hook_event_name", "hookEventName")
+    if name == SKILL_REMINDER:
+        return _delegation_advice(data, state, event)
     if name == "mainframe-fallow-quality":
         return _fallow_dispatch(data, state, event)
     if name == "mainframe-todo-limits":
@@ -841,8 +868,9 @@ def dispatch(name: str, state: Path, stream: BinaryIO) -> dict | None:
     """Return one native decision/context object, or the neutral result."""
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
-    edit = name in {POST_EDIT_TRANSPORT, *POST_EDIT_HOOKS, "mainframe-todo-limits"}
-    data = _read_payload(stream, MAX_POST_INPUT_BYTES if edit else MAX_INPUT_BYTES)
+    # ZCode includes both aliases of the complete edit or foreground agent result.
+    large_payload = name in {POST_EDIT_TRANSPORT, *POST_EDIT_HOOKS, "mainframe-todo-limits", SKILL_REMINDER}
+    data = _read_payload(stream, MAX_POST_INPUT_BYTES if large_payload else MAX_INPUT_BYTES)
     if data is None:
         return None
     return _dispatch_data(name, state, data)

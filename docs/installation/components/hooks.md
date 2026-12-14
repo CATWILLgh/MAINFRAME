@@ -24,7 +24,7 @@ Evidence and activation details are version-specific.
 | `mainframe-code-quality` | Pre/post `apply_patch`, then `Stop` or `SubagentStop` | Pre/post `Write\|Edit` with failure cleanup, then `Stop` |
 | `mainframe-commit-checkpoint` | `PostToolUse apply_patch` | `PostToolUse Write\|Edit` |
 | `mainframe-fallow-quality` | `PreToolUse apply_patch` checks new-file existence. `PostToolUse` emits advice for exact edits. | `PostToolUse Write\|Edit` with exact reconstruction |
-| `mainframe-skill-reminder` | Pre/post `Bash` and `SubagentStart` for known roles | Unsupported because callback payloads lack effective skill policy |
+| `mainframe-skill-reminder` | Pre/post `Bash`, `SubagentStart` for known roles and caller advice after spawn on 0.177.1 and 0.177.4 | 4.2.0.11320 retains primary caller advice after Agent or Task. Skill suggestions lack effective policy. |
 | `mainframe-subagent-selection` | `PreToolUse collaborationspawn_agent` when both fields are exposed | Unsupported by the ordinary `Agent` tool's per-call input schema |
 | `mainframe-dev-servers` (opt-in) | `SessionStart` resume or compact | Primary `SessionStart` resume or compact |
 

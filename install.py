@@ -360,7 +360,7 @@ def zcode_main(args, root, parser):
         PROJECT_HARNESS_SKILL_RUNTIME as ZCODE_PROJECT_HARNESS_SKILL_RUNTIME,
         supports_single_skill as zcode_supports_single_skill,
         TODO_DELIVERY_RUNTIMES as ZCODE_TODO_DELIVERY_RUNTIMES,
-        RETIRED_SKILL_REMINDER as ZCODE_RETIRED_SKILL_REMINDER,
+        SKILL_REMINDER as ZCODE_SKILL_REMINDER,
         runtime_tools as zcode_runtime_tools,
         desktop_version as zcode_version)
     if (args.codex_home
@@ -389,8 +389,7 @@ def zcode_main(args, root, parser):
             raise Conflict(f"Revalidate the maintained ZCode mapping for this operation on build {version}. "
                            "Check the version-specific scoped routes in the ZCode installation guide.")
     from installer.zcode import HOOK_NAMES as ZCODE_HOOK_NAMES
-    disabling_legacy_reminder = args.action == "disable" and args.hook == ZCODE_RETIRED_SKILL_REMINDER
-    if args.hook and args.hook not in (*ZCODE_HOOK_NAMES, DEV_SERVERS) and not disabling_legacy_reminder:
+    if args.hook and args.hook not in (*ZCODE_HOOK_NAMES, DEV_SERVERS, ZCODE_SKILL_REMINDER):
         parser.error("Unknown maintained ZCode hook")
     scoped_dispatch = args.dispatch and version == SCOPED_DISPATCH_RUNTIME
     adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing,
@@ -435,7 +434,8 @@ def zcode_main(args, root, parser):
                 provision_runtime(report, adapter, zcode_tools, args.hook)
             transact(adapter.control(args.action == "enable", args.hook), adapter.journal, adapter.allowed)
             if args.action == "disable": time.sleep(6)
-            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else list(controlled_hooks(ZCODE_HOOK_NAMES, adapter.receipt(), adapter.hooks))})
+            report.update({"hook_control": args.action, "hooks": [args.hook] if args.hook else
+                           list(adapter.controlled_names(adapter.receipt(), args.action == "enable"))})
         else:
             remove = args.action == "uninstall"
             changes, report = adapter.plan(args.instructions_reviewed, remove, **args.dispatch)

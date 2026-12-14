@@ -26,6 +26,14 @@ cap. Advice alone at Stop still produces no continuation. The observed Agent
 schemas omit per-call model and effort, and the ordinary child runtime
 constructor omits the primary hook runner.
 
+The same fixture passes synthetic `Agent` and `Task` responses through
+the extracted post-event dispatcher and serializer. It checks caller
+`session_id`, `turnId`, `tool_use_id` and the raw result. The shipped
+handler returns `agentId` with `async_launched` or `completed`.
+[Installed callback tests](../../../tests/test_zcode_current.py) cover
+primary-caller advice and deduplication separately. Neither check proves
+receipt or review of delegated work in a live conversation.
+
 The [lifecycle fixture](../../../tests/probes/zcode_420_lifecycle.cjs) checks
 startup root capture, disabled callbacks, Bash denial and advice, the Stop
 flag and failure routing. User hooks still use

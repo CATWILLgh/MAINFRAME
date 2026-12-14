@@ -38,6 +38,7 @@ module.exports = async function verifyZCode42Hooks({ source, region, fn, include
   `);
   await verifyLifecycle({ run, value, asyncValue });
   await verifyProcess({ asyncValue });
+  await verifyDelegation({ asyncValue });
   verifyShell({ run, value, fn, region, includes });
   verifyLinkage({ source, region, fn, includes });
 };
@@ -125,6 +126,28 @@ async function verifyProcess({ asyncValue }) {
   assert.deepEqual(fixture.options.map(item=>item.matchValues), [['Edit'],['Edit'],['Edit']]);
 }
 
+async function verifyDelegation({ asyncValue }) {
+  for (const [name, status] of [['Agent', 'async_launched'], ['Task', 'completed']]) {
+    const event = await asyncValue(`(async()=>{
+      const runtime={sessionId:"parent",turnId:"turn",getMode:()=>"build",
+        getWorkingDirectory:()=>"/fixture/project",hookRunner:{run:async(event,opts)=>{
+          if(!opts.matchValues.some(tool=>C6o(tool,"Agent|Task"))) return null;
+          const payload=await tFn(event);
+          await payload.cleanup();
+          return JSON.parse(payload.value);
+        }}};
+      return Ezo(runtime,{name:"${name}",id:"call"},{prompt:"fixture"},
+        {status:"${status}",agentId:"worker"},null,{});
+    })()`);
+    assert.equal(event.hook_event_name, 'PostToolUse');
+    assert.equal(event.session_id, 'parent');
+    assert.equal(event.turnId, 'turn');
+    assert.equal(event.tool_use_id, 'call');
+    assert.equal(event.tool_name, name);
+    assert.deepEqual(event.tool_response, {status, agentId:'worker'});
+  }
+}
+
 function verifyLinkage({ source, region, fn, includes }) {
   includes(region('let o=await this.runStopHooks(e.modelResponse', 'return e.activeTurn&&'), [
     'if(this.shouldContinueAfterStopHooks(o,e.stopHookContinuationCount))',
@@ -146,6 +169,8 @@ function verifyLinkage({ source, region, fn, includes }) {
   const offsets = stages.map(fragment=>executor.indexOf(fragment));
   assert.deepEqual(offsets, [...offsets].sort((a,b)=>a-b));
   includes(source, ['await L4n(e,I,q,Qt,A,i?.signal)',
+    'status:"async_launched",isAsync:!0,agentId:t.agentId',
+    'status:"completed",agentId:n.agentId',
     '(a.hookAdditionalContexts??[]).map(c=>xu("tool_hook_context",c))']);
   includes(region('type:"update",filePath:n,content:b', ',"writeHandler")'), [
     'originalFile:c', 'type:"create",filePath:n,content:b,structuredPatch:[],originalFile:null']);
