@@ -1,4 +1,8 @@
 """Contracts for disposable multi-product runs, without installed tools."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from io import StringIO
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +15,22 @@ with patch.object(sys, "path", [*sys.path, str(Path(__file__).resolve().parents[
 
 
 class SustainedTests(unittest.TestCase):
+    def test_profile_keeps_lane_order_and_rejects_missing_traces(self):
+        with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(2) as pool:
+            root = Path(temp)
+            events = probe.wave_events([root], 2, 0)
+            commands = {p: lambda event: ["sh", "-c", 'python -B "$1/bridge.py"'] for p in probe.PRODUCTS}
+            log = StringIO()
+            with patch.object(probe.subprocess, "run", return_value=probe.subprocess.CompletedProcess([], 0, b"")), \
+                    patch("probes.quality_profile.read", side_effect=lambda folder, i: {"lane": i}), redirect_stdout(log):
+                probe.run_phase(pool, commands, events, "Stop", {}, False, traces=root / "traces")
+            record = json.loads(log.getvalue())
+            self.assertEqual(record["profiles"], [{"lane": 0}, {"lane": 1}])
+            self.assertEqual(len(record["elapsed_ms"]), 2)
+            with patch.object(probe.subprocess, "run", return_value=probe.subprocess.CompletedProcess([], 0, b"")), \
+                    self.assertRaisesRegex(ValueError, "missing profile"):
+                probe.run_phase(pool, commands, events, "Stop", {}, False, traces=root / "missing")
+
     def test_fingerprint_covers_both_installed_bridges_detectors_and_native_build(self):
         with tempfile.TemporaryDirectory() as temp:
             hooks = {p: Path(temp) / p for p in probe.PRODUCTS}

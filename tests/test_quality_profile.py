@@ -60,8 +60,20 @@ def _run_scanner(command, **options):
 def _begin_write():
     import time
     time.sleep(.01)
-def main():
+def _claim():
     _begin_write()
+def _gate(report):
+    return report["gate"]
+def _run_oxlint(sources, *, timeout):
+    return len(sources)
+def _dispatch_data(name):
+    _claim()
+def main():
+    _dispatch_data("mainframe-code-quality")
+    for gate in ("all", "all", "new-only", "private"):
+        assert _gate({"gate": gate}) == gate
+    for name in ("source0.ts", "source.ts"):
+        assert _run_oxlint({name: "private"}, timeout=2) == 1
     import os
     scratch = __file__ + ".private"
     with open(scratch, "x") as stream:
@@ -100,6 +112,11 @@ def main():
             self.assertEqual(args[2], '"$2" -B "$1/bridge.py" "$3"')
             data = profile.read(folder, 1)
             self.assertGreaterEqual(data["sqlite.begin"][1], 9)
+            self.assertNotIn("fifo.elect", data)
+            self.assertEqual(data["channel.quality"][0], 1)
+            self.assertEqual(data["bridge.load"][0], 1)
+            for stage in ("gate.all", "gate.new-only", "oxlint.batch.targets.1", "oxlint.direct.targets.1"):
+                self.assertEqual(data[stage][0], 1)
             self.assertEqual(data["other"][0], 3)
             self.assertEqual(data["child.started"], [3, 0, 0])
             self.assertEqual(data["child.started"], data["child.reaped"])

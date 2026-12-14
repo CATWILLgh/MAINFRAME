@@ -18,6 +18,7 @@ def number(value):
 
 
 def validate(spec):
+    require(spec.get("profile", False) is False)
     require(spec["case"] == "tracked-v3" and type(spec["native"]) is bool and type(spec["screen"]) is bool)
     require(type(spec["checkpoint"]) is int and spec["checkpoint"] > 0)
     require(type(spec["delayed"]) is bool and number(spec["pause"]) and 0 <= spec["pause"] <= 30)

@@ -112,9 +112,12 @@ def prepare(home, workers, waves, projects):
     return events, env
 
 
-def run_phase(pool, commands, events, phase, env, checkpoint):
+def run_phase(pool, commands, events, phase, env, checkpoint, *, traces=None):
     name = {"replay": "PostToolUse", "delayed": "Stop"}.get(phase, phase)
     launch = {key: command(name) for key, command in commands.items()}
+    if traces:
+        from probes import quality_profile
+        traces.mkdir(mode=0o700)
     start = []
 
     def release():
@@ -122,14 +125,17 @@ def run_phase(pool, commands, events, phase, env, checkpoint):
 
     barrier = threading.Barrier(len(events), action=release, timeout=20)
 
-    def invoke(event):
+    def invoke(index, event):
+        command = launch[event.product]
+        if traces:
+            command = quality_profile.observe(command, traces, index)
         payload = dict(event.data, hook_event_name=name)
         if name == "PostToolUse":
             payload["tool_response"] = event.response
         raw = json.dumps(payload).encode()
         barrier.wait()
         try:
-            out = subprocess.run(launch[event.product], input=raw, cwd=event.root, env=env,
+            out = subprocess.run(command, input=raw, cwd=event.root, env=env,
                                  capture_output=True, timeout=21, check=True).stdout
             problems = []
         except (OSError, subprocess.SubprocessError) as error:
@@ -145,11 +151,13 @@ def run_phase(pool, commands, events, phase, env, checkpoint):
         return elapsed, problems
 
     cpu = budget.child_cpu()
-    rows = list(pool.map(invoke, events))
+    rows = list(pool.map(invoke, range(len(events)), events))
     # Process-wide deltas are valid for the whole phase only.
     total = round(1000 * (budget.child_cpu() - cpu))
-    print(json.dumps(dict(phase=phase, cpu_ms=total, results=wave_summary(rows),
-                          elapsed_ms=[dt for dt, _ in rows])), flush=True)
+    record = dict(phase=phase, cpu_ms=total, results=wave_summary(rows), elapsed_ms=[dt for dt, _ in rows])
+    if traces:
+        record["profiles"] = [quality_profile.read(traces, i) for i in range(len(events))]
+    print(json.dumps(record), flush=True)
     failed = [(i, issues) for i, (_, issues) in enumerate(rows) if issues]
     if failed:
         raise ValueError(f"{phase} failures: {failed}")
@@ -174,19 +182,23 @@ def run(args):
             if number > 1:
                 time.sleep(args.pause)
             print(json.dumps(dict(wave=number, elapsed_s=round(time.monotonic() - begin, 2))), flush=True)
-            run_phase(pool, commands, events, "PreToolUse", env, False)
+            def measure(phase, checkpoint=False):
+                traces = home / f"profile-{number}-{phase}" if args.profile else None
+                run_phase(pool, commands, events, phase, env, checkpoint, traces=traces)
+
+            measure("PreToolUse")
             if args.delayed and number == 1:
-                run_phase(pool, commands, events, "delayed", env, False)
+                measure("delayed")
                 for i, product in enumerate(PRODUCTS):
                     inspect_state(states[product], 0, pending=len(events[i::2]), delayed=True)
             for event in events:
                 for path, source in event.changes.items():
                     path.write_text(source)
-            run_phase(pool, commands, events, "PostToolUse", env, number == budget.CHECKPOINT.EDIT_THRESHOLD)
+            measure("PostToolUse", number == budget.CHECKPOINT.EDIT_THRESHOLD)
             scans = {name: scan_claims(states[name], name, [e.data for e in events[i::2]])
                      for i, name in enumerate(PRODUCTS)}
             for phase in ("replay", "Stop"):
-                run_phase(pool, commands, events, phase, env, False)
+                measure(phase)
             for i, product in enumerate(PRODUCTS):
                 lanes = len(events[i::2])
                 stats = inspect_state(states[product], number * lanes, delayed=args.delayed)
@@ -211,6 +223,7 @@ def main():
     parser.add_argument("--waves", type=int, default=3, choices=range(1, 50))
     parser.add_argument("--pause", type=float, default=0)
     parser.add_argument("--delayed", action="store_true", help="Stop before the first postimage, then resume")
+    parser.add_argument("--profile", action="store_true", help="record per-lane stages, excluded from timing comparisons")
     args = parser.parse_args()
     if not 1 <= args.projects <= args.workers // 2 or not 0 <= args.pause <= 30:
         parser.error("require one worker per product per project and pause in 0..30 s")

@@ -345,6 +345,12 @@ scan claim per operation before replay and a positive complexity control
 per product after timing. Local and CI discovery run `test_quality_sustained`,
 `test_quality_retention` and `test_quality_regression`. Keep load runs opt-in.
 
+For diagnosis only, add `--profile` to the sustained run. Match each
+`profiles` entry to the same index in `elapsed_ms` within its phase and wave.
+The comparator rejects instrumented runs. Check direct Oxlint starts after
+failed batches and delayed replies. A Fallow gate counts once per callback
+even if validation reads it twice. Keep these stages separate from launches.
+
 Save stdout from two independent runs with matching arguments, analyzer
 versions and host profile. Use each checkout's own release build.
 `python3 -B tests/probes/quality_regression.py before.jsonl after.jsonl --max-growth-percent 20`

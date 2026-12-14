@@ -1,4 +1,4 @@
-"""Opt-in PostToolUse diagnostics. Imported only in the probe, never installed.
+"""Opt-in callback diagnostics. Imported only in the probe, never installed.
 
 Count-only stages have zero timing fields. File counters measure CPython
 audit attempts during bridge import and execution, including failed opens
@@ -158,9 +158,37 @@ def _record(path):
         return load
 
     def instrument(module):
+        if hasattr(module, "_exchange"):
+            module._claim = timed(module._claim, "fifo.elect")
+        if hasattr(module, "_dispatch_data"):
+            dispatch = module._dispatch_data
+            channels = {name: timed(dispatch, "channel." + label) for name, label in (
+                ("mainframe-code-quality", "quality"), ("mainframe-fallow-quality", "fallow"),
+                ("mainframe-commit-checkpoint", "checkpoint"))}
+            module._dispatch_data = lambda name, *a, **kw: channels.get(name, dispatch)(name, *a, **kw)
+        if hasattr(module, "_run_oxlint"):
+            lint = module._run_oxlint
+
+            def measure(sources, *args, **kwargs):
+                # Direct scans use source.ts, peer and multi-file batches source0.ts.
+                group = "batch" if any(name.startswith("source0.") for name in sources) else "direct"
+                events.append((f"oxlint.{group}.targets.{len(sources)}", 0, 0))
+                return lint(sources, *args, **kwargs)
+            module._run_oxlint = measure
+        if hasattr(module, "_gate"):
+            gate = module._gate
+            observed = set()
+
+            def reported_gate(report):
+                value = gate(report)
+                if value in ("all", "new-only") and value not in observed:
+                    observed.add(value)
+                    events.append(("gate." + value, 0, 0))
+                return value
+            module._gate = reported_gate
         if hasattr(module, "_run_scanner"):
             module._run_scanner = scanner(module._run_scanner)
-        for key, label in (("_begin_write", "sqlite.begin"), ("_claim", "fifo.elect"),
+        for key, label in (("_begin_write", "sqlite.begin"),
                            ("_receive", "fifo.reply"), ("_exchange", "fifo.total"),
                            ("_fallow_diff", "diff"),
                            ("_render_advisory" if hasattr(module, "_render_advisory") else "build_advisory", "render"),
@@ -179,7 +207,7 @@ def _record(path):
     sys.addaudithook(files)
     spec = importlib.util.spec_from_file_location("profiled_bridge", sys.argv[0])
     bridge = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(bridge)
+    timed(spec.loader.exec_module, "bridge.load")(bridge)
     instrument(bridge)
     bridge.main()
     events.append(("python", time.monotonic() - started, time.process_time()))

@@ -21,6 +21,12 @@ def report():
 
 
 class RegressionTests(unittest.TestCase):
+    def test_instrumented_load_cannot_be_a_timing_baseline(self):
+        rows = list(report())
+        rows[0]["workload"]["profile"] = True
+        with self.assertRaises(ValueError):
+            check.collect(rows)
+
     def test_tail_uses_all_attempts_and_keeps_each_adapter_separate(self):
         rows = list(report())
         rows[4]["elapsed_ms"] = [5, 15, 100]
