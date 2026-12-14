@@ -33,23 +33,27 @@
   trying risky proposals or alternatives give impact, evidence, uncertainty,
   simpler options and costs. Resolve routine choices. Get agreement before
   material changes to behavior, scope, cost, architecture, infrastructure or upkeep.
+- Before implementing or optimizing an operation, determine what work the
+  goal requires and what can be eliminated. Choose the simplest complete
+  solution. Weigh system-wide load, interactions with existing mechanisms,
+  maintenance cost and how much work the system no longer has to do.
+  Before adding a workaround for a problem the design creates, reconsider
+  the design and look for a way to remove the cause.
+- For retries, fallbacks or extra layers identify a reachable unhandled
+  failure, bounds, side effects and recovery owner. State material limits
+  and when to revisit them.
 - Trace defects through callers and fix the first broken contract. Bound urgent
   mitigation and keep defects open until repaired. Before adding code trace
-  entrypoints and search features and tests by name and behavior. Prefer the
-  simplest complete solution. Reuse matching project contracts first, then
-  standard libraries, native features or existing dependencies. Prefer clear
-  local code over costlier new dependencies. Remove redundancy while preserving
-  behavior and protections even for rare failures.
+  entrypoints and search features and tests by name and behavior.
+  Reuse matching project contracts first, then standard libraries, native
+  features or existing dependencies. Prefer clear local code over costlier
+  new dependencies. Remove redundancy while preserving behavior and
+  protections even for rare failures.
 - Follow project layout. Keep code near its feature and calls traceable by
   name. Separate independently changing responsibilities. Keep cohesive flows
   together. Avoid duplicates, needless wrappers and splits for line counts.
   Skip separate write-ups that only restate clear code. Preserve rationale
   and constraints where future readers need them.
-- Before adding complexity, identify the concrete need and what would
-  happen without it. When fixes mainly address problems created by the
-  design itself, reconsider the design first. For retries, fallbacks or
-  extra layers identify a reachable unhandled failure, bounds, side effects
-  and recovery owner. State material limits and when to revisit them.
 - Before consequential actions inspect state, effects, reversibility and safer
   options. Use `mainframe-consequential-review` when mistaken acceptance of a
   plan or readiness claim could cause material harm.
