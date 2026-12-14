@@ -26,6 +26,10 @@ class RegressionTests(unittest.TestCase):
         rows[0]["workload"]["profile"] = True
         with self.assertRaises(ValueError):
             check.collect(rows)
+        del rows[0]["workload"]["profile"]
+        rows[4]["profiles"] = [{}, {}, {}]
+        with self.assertRaises(ValueError):
+            check.collect(rows)
 
     def test_tail_uses_all_attempts_and_keeps_each_adapter_separate(self):
         rows = list(report())

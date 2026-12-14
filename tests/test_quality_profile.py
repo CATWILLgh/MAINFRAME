@@ -64,17 +64,21 @@ def _claim():
     _begin_write()
 def _gate(report):
     return report["gate"]
-def _run_oxlint(sources, *, timeout):
-    return len(sources)
 def _dispatch_data(name):
     _claim()
 def main():
     _dispatch_data("mainframe-code-quality")
     for gate in ("all", "all", "new-only", "private"):
         assert _gate({"gate": gate}) == gate
-    for name in ("source0.ts", "source.ts"):
-        assert _run_oxlint({name: "private"}, timeout=2) == 1
     import os
+    lint = os.path.join(os.path.dirname(__file__), "oxlint")
+    try:
+        subprocess.run([lint, "source.ts"])
+    except FileNotFoundError:
+        pass
+    os.symlink("/usr/bin/true", lint)
+    subprocess.run([lint, "--config", "config.json", "source0.ts", "source1.ts"], check=True)
+    subprocess.run([lint, "source.ts"], check=True)
     scratch = __file__ + ".private"
     with open(scratch, "x") as stream:
         stream.write("private")
@@ -115,10 +119,11 @@ def main():
             self.assertNotIn("fifo.elect", data)
             self.assertEqual(data["channel.quality"][0], 1)
             self.assertEqual(data["bridge.load"][0], 1)
-            for stage in ("gate.all", "gate.new-only", "oxlint.batch.targets.1", "oxlint.direct.targets.1"):
+            for stage in ("gate.all", "gate.new-only", "oxlint.batch.targets.2", "oxlint.direct.targets.1"):
                 self.assertEqual(data[stage][0], 1)
+            self.assertEqual(data["oxlint"][0], 2)
             self.assertEqual(data["other"][0], 3)
-            self.assertEqual(data["child.started"], [3, 0, 0])
+            self.assertEqual(data["child.started"], [5, 0, 0])
             self.assertEqual(data["child.started"], data["child.reaped"])
             self.assertGreater(data["fs.open"][0], data["fs.write_intent"][0])
             self.assertGreaterEqual(data["fs.write_intent"][0], 1)

@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import shlex
 import sys
 import tempfile
 import unittest
@@ -21,11 +22,18 @@ class SustainedTests(unittest.TestCase):
             events = probe.wave_events([root], 2, 0)
             commands = {p: lambda event: ["sh", "-c", 'python -B "$1/bridge.py"'] for p in probe.PRODUCTS}
             log = StringIO()
-            with patch.object(probe.subprocess, "run", return_value=probe.subprocess.CompletedProcess([], 0, b"")), \
-                    patch("probes.quality_profile.read", side_effect=lambda folder, i: {"lane": i}), redirect_stdout(log):
+
+            def invoke(command, **options):
+                path = Path(shlex.split(command[2])[-2])
+                data = dict(started=0, reaped=0, python=[1, 0, 0], lane=json.loads(options["input"])["session_id"])
+                with path.open("x") as stream:
+                    json.dump(data, stream)
+                return probe.subprocess.CompletedProcess(command, 0, b"")
+
+            with patch.object(probe.subprocess, "run", side_effect=invoke), redirect_stdout(log):
                 probe.run_phase(pool, commands, events, "Stop", {}, False, traces=root / "traces")
             record = json.loads(log.getvalue())
-            self.assertEqual(record["profiles"], [{"lane": 0}, {"lane": 1}])
+            self.assertEqual([p["lane"] for p in record["profiles"]], ["recipient-0", "recipient-1"])
             self.assertEqual(len(record["elapsed_ms"]), 2)
             with patch.object(probe.subprocess, "run", return_value=probe.subprocess.CompletedProcess([], 0, b"")), \
                     self.assertRaisesRegex(ValueError, "missing profile"):

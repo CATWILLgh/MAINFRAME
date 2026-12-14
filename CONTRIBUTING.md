@@ -305,8 +305,8 @@ negative control. Hook discovery runs `test_node_overlap` for concurrent
 analysis, deadlines and fallback and `test_quality_cleanup` for bounded state
 sweeps, concurrent cleanup, private directory ownership and replacement races.
 Use `test_marker_runs` for line and offset parity
-across languages. `test_quality_startup` checks single-pass patch parsing
-and UTF-8 bounds. `test_code_quality` checks idle receipt refresh, pruning,
+across languages. `test_quality_startup` checks deferred detector patterns,
+single-pass patch parsing and UTF-8 bounds. `test_code_quality` checks idle receipt refresh, pruning,
 link rejection and fallback. Keep a single cold peer module load during
 overlapping scans (`test_node_overlap`).
 `test_python_reuse` checks parse counts, changed
@@ -350,9 +350,10 @@ per product after timing. Local and CI discovery run `test_quality_sustained`,
 
 For diagnosis only, add `--profile` to the sustained run. Match each
 `profiles` entry to the same index in `elapsed_ms` within its phase and wave.
-The comparator rejects instrumented runs. Check direct Oxlint starts after
-failed batches and delayed replies. A Fallow gate counts once per callback
-even if validation reads it twice. Keep these stages separate from launches.
+The comparator rejects instrumented runs. Check Oxlint starts by target count
+and direct or batch mode. A FIFO reply wait can end without a valid result.
+A Fallow gate counts once per callback even if validation reads it twice.
+Keep gate observations separate from process launches.
 
 Save stdout from two independent runs with matching arguments, analyzer
 versions and host profile. Use each checkout's own release build.

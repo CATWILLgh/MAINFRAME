@@ -92,6 +92,13 @@ def _record(path):
             super().__init__(args, **kwargs)
             with child_lock:
                 counts["started"] += 1
+            if self.stage == "oxlint":
+                # Count only successful starts. Both batch routes use source0.*
+                # even when repeated inputs collapse to one target.
+                names = [arg for arg in args[1:] if arg.startswith("source")]
+                if names:
+                    group = "batch" if names[0].startswith("source0.") else "direct"
+                    events.append((f"oxlint.{group}.targets.{len(names)}", 0, 0))
 
         def poll(self):
             # POSIX poll (also called before kill) otherwise bypasses _try_wait.
@@ -166,15 +173,6 @@ def _record(path):
                 ("mainframe-code-quality", "quality"), ("mainframe-fallow-quality", "fallow"),
                 ("mainframe-commit-checkpoint", "checkpoint"))}
             module._dispatch_data = lambda name, *a, **kw: channels.get(name, dispatch)(name, *a, **kw)
-        if hasattr(module, "_run_oxlint"):
-            lint = module._run_oxlint
-
-            def measure(sources, *args, **kwargs):
-                # Direct scans use source.ts, peer and multi-file batches source0.ts.
-                group = "batch" if any(name.startswith("source0.") for name in sources) else "direct"
-                events.append((f"oxlint.{group}.targets.{len(sources)}", 0, 0))
-                return lint(sources, *args, **kwargs)
-            module._run_oxlint = measure
         if hasattr(module, "_gate"):
             gate = module._gate
             observed = set()

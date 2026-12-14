@@ -51,6 +51,7 @@ def collect(rows):
         extra = ["delayed"] if wave == 1 and spec["delayed"] else []
         for phase in ["PreToolUse", *extra, "PostToolUse", "replay", "Stop"]:
             row = read()
+            require("profiles" not in row)
             require(row["phase"] == phase and type(row["cpu_ms"]) is int and row["cpu_ms"] >= 0)
             metrics["cpu_ms"] += row["cpu_ms"]
             times = row["elapsed_ms"]

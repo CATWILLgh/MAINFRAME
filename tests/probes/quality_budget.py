@@ -128,6 +128,21 @@ def _consume_clones(case, workers, paths, rows):
     return True
 
 
+def _unavailable(message):
+    if "unavailable" not in message:
+        return ""
+    reasons = ("Fallow structural review", "Fallow unavailable", "Oxlint", "Semgrep",
+               "growth review", "Modern web review", "protection unavailable")
+    matched = [key for key in reasons if key in message]
+    return "unavailable " + ", ".join(matched) if matched else "unavailable"
+
+
+def unexpected_output(raw):
+    # Keep silent phases strict without exposing paths or analyzer output.
+    reason = _unavailable(raw.decode(errors="replace"))
+    return "unexpected output" + (": " + reason if reason else "")
+
+
 def finding_issues(message, case, index, paths, git, *, workers=1):
     labels = expected_labels(case, index)
     problems = []
@@ -159,11 +174,8 @@ def finding_issues(message, case, index, paths, git, *, workers=1):
         problems.append("wrong finding count")
     if "complexity:" in labels and "inherited" in message:
         problems.append("wrong complexity attribution")
-    if "unavailable" in message:
-        reasons = ("Fallow structural review", "Fallow unavailable", "Oxlint", "Semgrep",
-                   "growth review", "Modern web review", "protection unavailable")
-        reasons = [key for key in reasons if key in message]
-        problems.append("unavailable " + ", ".join(reasons) if reasons else "unavailable")
+    if reason := _unavailable(message):
+        problems.append(reason)
     if case in ("update", "update-pair") and "Fallow" in message:
         problems.append("unexpected Fallow advice")
 
@@ -247,7 +259,7 @@ def measure(product, commands, home, workers, git, case, check_snapshot=False, p
                     problems.append("missing changed-path discovery")
             problems.extend(post_issues(out, case, index, changes, checkpoints, git, workers, overlap))
         elif out:
-            problems.append("unexpected output")
+            problems.append(unexpected_output(out))
         return elapsed, problems
 
     failures = 0

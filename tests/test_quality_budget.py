@@ -20,6 +20,13 @@ def advice(message):
 
 
 class QualityBudgetTests(unittest.TestCase):
+    def test_silent_phase_failures_only_expose_known_reasons(self):
+        notice = b"private path: Oxlint safety rules were not checked. protection unavailable"
+        self.assertEqual(probe.unexpected_output(notice), "unexpected output: unavailable Oxlint, protection unavailable")
+        for raw in (b"secret", b"unavailable private \xff"):
+            self.assertNotIn("private", probe.unexpected_output(raw))
+            self.assertTrue(probe.unexpected_output(raw).startswith("unexpected output"))
+
     def test_overlap_shares_preimage_but_not_operations_or_postimages(self):
         for product in ("codex", "zcode"):
             with tempfile.TemporaryDirectory() as temp:

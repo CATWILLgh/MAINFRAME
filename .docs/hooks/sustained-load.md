@@ -85,3 +85,68 @@ direct children started and reaped respectively. There were three Oxlint
 timeouts across the two products. All expected findings still arrived.
 The instrumented workload uses one project and one product at a time.
 It cannot attribute the slow mixed wave to an individual stage.
+
+## Locating the slow responses
+
+The first pair above spent 5.98 extra child CPU seconds across 450 calls.
+The first PostToolUse wave alone added 7.41 seconds (28.06 → 35.47), and
+accounted for all eight responses past five seconds, two Codex and six
+ZCode. Other phases together saved 1.44 seconds. In the reverse pair the
+first PostToolUse and second PreToolUse added 2.81 and 2.31 CPU seconds.
+No callback in that pair crossed five seconds. The totals measure
+[child process time](https://docs.python.org/3/library/resource.html#resource.RUSAGE_CHILDREN)
+across callers. They do not measure host utilization or isolate the cost
+of a code change. The original runs lack per-callback scanner traces.
+
+In a separate profiled run of `4115bff`, 13 shared Oxlint launches timed
+out in one 50-edit wave. All 50 then ran individually, for 63 starts.
+In an experiment allowing two seconds for shared Oxlint, another wave
+had eight slow responses (5.049–5.115 s). Three callers timed out on
+shared work and five spent 1.96–2.03 seconds waiting for replies.
+All eight started individual checks and delivered the expected findings.
+This reproduces a failure mode without identifying the original eight.
+
+Keep the one-second Oxlint limit inside the two-second shared budget.
+Extending it saves a retry at 1.25 seconds but loses a blocking finding
+when a stalled batch precedes a 3.2-second individual scan in a fresh
+five-second window. [Pressure tests](../../hooks/tests/test_scan_pressure.py)
+exercise both cases. Withdraw pending work atomically on election timeout
+so another leader cannot take a request already returning to direct work.
+If taken first, keep the bounded reply path. After a timed wait returns
+empty, poll once without waiting for a frame buffered before the caller
+resumed. Preserve the deadline, content stamp and launcher checks.
+
+## Recovery and startup comparison
+
+The detector now compiles language and comment patterns on demand. In
+32 alternating pairs with a cleared regex cache and precompiled Python
+source, median module execution fell from 5.90 to 2.27 ms of process CPU.
+Including source compilation it fell from 46.91 to 42.88 ms. This isolates
+module execution from interpreter startup and scanner work.
+
+Use the same two-wave workload against `d60ee16`. At ten workers all
+four runs passed the 90 calls and both Fallow controls. Across two
+comparisons, all 40 revised PostToolUse responses arrived within two
+seconds. Total CPU seconds changed from 16.74 to 31.91 in forward order
+and 33.83 to 29.99 in reverse order. Only the latter passed the 20%
+comparison. Even the same baseline varied by a factor of two.
+
+At 50 workers neither order established a clean comparison. Before the
+last nonblocking poll, one revised run stopped on unexpected PreToolUse
+output and one baseline run missed 11 Oxlint findings. Comparing just
+the two complete runs would omit those failures. They used 181.16 and
+183.32 CPU seconds, with 81 and 73 late posts respectively. The final
+pair stopped on missing Oxlint coverage in both builds. The revised
+build delivered 28/50 expected findings in wave one. The baseline
+delivered 50/50 then 41/50. All these posts exceeded five seconds.
+Keep this overload case open. Do not infer a speedup or a safe concurrency
+limit from isolated stages.
+
+To isolate scanner grouping, use the [peer test](../../hooks/tests/test_scan_peers.py)
+rendezvous at publication with 50 threads, separate adapter state roots,
+two workspaces, and one distinct updated Promise per file. Use the same
+lane mapping as the sustained probe. In five bursts per build all 500
+edits returned the exact finding and left no peer state. Four revised
+bursts and all baseline bursts used eight Oxlint launches each. The
+other revised burst used twelve. Each burst submitted exactly 50 targets.
+This excludes concurrent interpreter startup, Git and Fallow.

@@ -147,7 +147,7 @@ def run_phase(pool, commands, events, phase, env, checkpoint, *, traces=None):
             if checkpoint and not receipt[0]:
                 problems.append("missing checkpoint")
         elif out:
-            problems.append("unexpected output")
+            problems.append(budget.unexpected_output(out))
         return elapsed, problems
 
     cpu = budget.child_cpu()
