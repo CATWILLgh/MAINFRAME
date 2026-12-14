@@ -1007,6 +1007,16 @@ prove a live app has trusted or activated it.
 
 ## Adapt `mainframe-skill-reminder`
 
+After confirmed delegation, remind the caller to verify the result against
+the original goal and check combined effects. On Codex Desktop 0.177.1 and
+0.177.4 use [the V2 spawn post event](../docs/installation/native/codex.md#desktop-01774-delegation-advice).
+Require the returned child path to match the requested task. Missing caller
+context, failure or ambiguous evidence stays silent. Deliver fixed text once
+per caller, session, working directory and turn, including nested callers.
+Use the existing expiring hash store with a separate claim so this consumes
+no skill suggestions. Never copy the assignment or child metadata into
+advice or state. This reminder cannot enforce review.
+
 This advisory suggests a readable relevant method at a recognized work boundary. The canonical
 parser extracts bounded literal file/directory targets and conservative skill
 candidates without IO or execution. The adapter owns workspace context, catalog

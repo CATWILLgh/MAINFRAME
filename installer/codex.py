@@ -51,8 +51,9 @@ KNOWN_RUNTIME = "0.153.4"
 # Exact Desktop mapping revalidated against the tagged native schemas/sources.
 # This is delivery compatibility, not observed lifecycle/role acceptance.
 TOOL_CWD_DESKTOP_RUNTIME = "0.167.0-alpha.4.1"
-CURRENT_DESKTOP_RUNTIME = "0.177.1"
-TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, "0.169.0-alpha.11.1", "0.173.0-alpha.4.1", CURRENT_DESKTOP_RUNTIME}
+CURRENT_DESKTOP_RUNTIME = "0.177.4"
+TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, "0.169.0-alpha.11.1", "0.173.0-alpha.4.1", "0.177.1", CURRENT_DESKTOP_RUNTIME}
+DELEGATION_ADVICE_RUNTIMES = {"0.177.1", "0.177.4"}
 EXTENDED_DESKTOP_RUNTIMES = {"0.165.0-alpha.1.2"} | TOOL_CWD_DESKTOP_RUNTIMES
 INSPECTED_DESKTOP_RUNTIMES = {"0.159.2", "0.159.0-alpha.12.1"} | EXTENDED_DESKTOP_RUNTIMES
 # Current Desktop PreToolUse command/deny transport was observed unchanged.
@@ -286,10 +287,14 @@ def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path, *, ke
     for event, groups in list(hooks.items()):
         if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
             raise Conflict("A hooks.json event does not contain hook groups.")
-        for previous in prior_groups.get(event, []):
-            for current in groups:
-                if _commands(previous) & _commands(current) and current != previous:
-                    raise Conflict("An owned hook registration was edited; preserve it for review.")
+        # One reminder command serves distinct Bash and spawn matchers. Check
+        # the original groups against the receipt before replacing any of them.
+        recorded = prior_groups.get(event, [])
+        owned_commands = {cmd for group in recorded for cmd in _commands(group)}
+        for current in groups:
+            if _commands(current) & owned_commands and current not in recorded:
+                raise Conflict("An owned hook registration was edited; preserve it for review.")
+        for previous in recorded:
             if previous in desired.get(event, []) and previous in groups:
                 # Native trust identities can depend on registration position.
                 # Keep an unchanged owned group where the user last saw it.
@@ -604,6 +609,11 @@ class Codex:
             groups["SubagentStop"] = [{"hooks": [{
                 "type": "command", "command": hook_command(self.hooks, "mainframe-code-quality", self.event_state, runtime_bin(self.home)),
                 "timeout": 180}]}]
+            if self.version in DELEGATION_ADVICE_RUNTIMES:
+                groups["PostToolUse"].append({"matcher": SELECTION_MATCHER, "hooks": [{
+                    "type": "command",
+                    "command": hook_command(self.hooks, "mainframe-skill-reminder", self.event_state, dispatch_sha256=dispatch_sha256),
+                    "timeout": 2, "additionalContextLimit": 300}]})
         return groups
 
     def todo_group(self, dispatch_sha256=None):

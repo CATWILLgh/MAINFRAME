@@ -16,7 +16,7 @@ from installer import runtime
 from installer.shared import QUALITY_RULES
 from installer.codex import Codex, CURRENT_DESKTOP_RUNTIME as CODEX
 from installer.zcode import ZCode, CURRENT_DESKTOP_RUNTIME as ZCODE, hook_registration, TODO_HOOK
-from installer.core import Conflict, digest, transact
+from installer.core import Conflict, digest, encode_json, transact
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = os.environ.get("MAINFRAME_TEST_NATIVE_BINARY")
@@ -600,7 +600,16 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertIn("mainframe-pre-shell", report["dispatch_activation"]["callbacks"]["PreToolUse"])
         self.assertEqual(len(groups["PreToolUse"][0]["hooks"]), 2)
         self.assertEqual(len(groups["PostToolUse"][0]["hooks"]), 2)
+        spawn = groups["PostToolUse"][-1]
+        self.assertEqual(spawn["matcher"], "^collaborationspawn_agent$")
+        self.assertIn(self.checksum, spawn["hooks"][0]["command"])
         if BINARY:
+            event = dict(tool_name="collaborationspawn_agent", hook_event_name="PostToolUse",
+                         session_id="caller", turn_id="turn", tool_use_id="call", cwd=str(self.home),
+                         tool_input={"task_name": "demo"}, tool_response='{"task_name":"/root/demo"}')
+            callback = shlex.split(spawn["hooks"][0]["command"])
+            self.assertIn(b"additionalContext", run(callback, event))
+            self.assertFalse(run(callback, event))
             marker = self.home / "interpreter-used"
             spy = self.home / "spy"
             spy.write_text(f'#!/bin/sh\ntouch {shlex.quote(str(marker))}\nexec {shlex.quote(sys.executable)} "$@"\n')
@@ -617,7 +626,14 @@ class NativeDispatchTests(unittest.TestCase):
             self.assertIn(b"deny", run(command, event))
             self.assertTrue(marker.exists())
         self.apply(adapter, python_hooks=True)
-        self.assertEqual(path.read_bytes(), original)
+        restored = json.loads(path.read_bytes())
+        # The runtime upgrade adds exactly one registration even without acceleration.
+        reminder = restored["hooks"]["PostToolUse"].pop()
+        self.assertEqual(reminder["matcher"], spawn["matcher"])
+        self.assertEqual(reminder["hooks"], next(
+            group["hooks"] for group in restored["hooks"]["PostToolUse"] if group["matcher"] == "^Bash$"
+        ))
+        self.assertEqual(encode_json(restored), original)
 
     def test_zcode_fallback_does_not_add_the_worktree_to_path(self):
         adapter = self.adapter("zcode")

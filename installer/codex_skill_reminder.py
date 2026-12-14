@@ -353,6 +353,31 @@ def valid_id(value, limit=4096):
     return isinstance(value, str) and 0 < len(value) <= limit and value.isprintable() and bool(value.strip())
 
 
+def _delegation_advice(data, state, detector, budget):
+    """A successful V2 spawn returns the child's canonical path as JSON text."""
+    turn, raw = data.get('turn_id'), data.get('tool_response')
+    task = data['tool_input'].get('task_name')
+    if not valid_id(turn) or not valid_id(task) or not isinstance(raw, str) or len(raw) > 8192:
+        return None
+    result = json.loads(raw)
+    if not isinstance(result, dict) or result.keys() - {'task_name', 'nickname'}:
+        return None
+    path = result.get('task_name')
+    if result.get('nickname') is not None and not isinstance(result['nickname'], str):
+        return None
+    if not valid_id(path) or not path.startswith('/root/') or path.rsplit('/', 1)[1] != task:
+        return None
+    if any(part == 'root' or not re.fullmatch('[a-z0-9_]+', part) for part in path.split('/')[2:]):
+        return None
+    message = getattr(detector, 'DELEGATION_ADVICE', '')
+    if not message or len(message) > budget:
+        return None
+    # Separate from skill suggestions. Sibling calls share the caller's turn.
+    key = ('delegation', data['session_id'], data.get('agent_id') or '', data['cwd'], turn)
+    scope = hashlib.sha256('\0'.join(key).encode()).hexdigest()
+    return message if reserve_many(state, scope, ['delegation']) else None
+
+
 def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None, budget=1600):
     event = data.get('hook_event_name', 'PostToolUse')
     if event not in {'PreToolUse', 'PostToolUse', 'SubagentStart'}:
@@ -374,6 +399,8 @@ def _advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None, 
             return None
         if not isinstance(data.get('tool_input'), dict):
             return None
+        if event == 'PostToolUse' and data.get('tool_name') == 'collaborationspawn_agent':
+            return _delegation_advice(data, state, detector, budget)
         command = data['tool_input'].get('command')
         if not isinstance(command, str) or len(command) > 32768:
             return None

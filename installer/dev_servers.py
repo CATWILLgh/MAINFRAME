@@ -15,12 +15,12 @@ from .state import reconcile_state, set_component
 
 NAME = "mainframe-dev-servers"
 COMPONENT = "hooks." + NAME
-VERSIONS = {"codex": "0.177.1", "zcode": "4.2.0.11320"}
+VERSIONS = {"codex": "0.177.4", "zcode": "4.2.0.11320"}
 
 
 def supported(product, version):
     return version == VERSIONS[product] or (product, version) in {
-        ("codex", "0.173.0-alpha.4.1"), ("zcode", "4.1.2.11125"),
+        ("codex", "0.177.1"), ("codex", "0.173.0-alpha.4.1"), ("zcode", "4.1.2.11125"),
     }
 
 

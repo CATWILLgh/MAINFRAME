@@ -76,6 +76,77 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         return result.stdout
 
+    def test_spawn_advice_reaches_only_the_successful_caller_once_per_turn(self):
+        self.adapter.version = codex.CURRENT_DESKTOP_RUNTIME
+        self.apply()
+        groups = json.loads((self.adapter.codex / "hooks.json").read_bytes())["hooks"]
+        spawn = [g for g in groups["PostToolUse"] if g["matcher"] == codex.SELECTION_MATCHER]
+        self.assertEqual(len(spawn), 1)
+        command = spawn[0]["hooks"][0]["command"]
+        self.assertEqual(self.adapter.plan()[1]["changes"], [])
+        event = dict(hook_event_name="PostToolUse", tool_name="collaborationspawn_agent",
+                     cwd=str(self.home), session_id="session", turn_id="turn", tool_use_id="call",
+                     tool_input={"task_name": "worker", "message": "private brief"},
+                     tool_response=json.dumps({"task_name": "/root/worker", "nickname": "private nickname"}))
+
+        def invoke(**changes):
+            result = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(event | changes),
+                                    capture_output=True, text=True, timeout=5, check=True)
+            self.assertEqual(result.stderr, "")
+            return result.stdout
+
+        for invalid in (dict(turn_id=""), dict(session_id=""), dict(agent_id=[]),
+                        dict(tool_use_id=None), dict(tool_response="failed"),
+                        dict(tool_response='{"task_name":"/root/other"}'),
+                        dict(tool_response='{"task_name":"/root//worker"}'),
+                        dict(tool_response='{"task_name":"/root/worker","nickname":false}'),
+                        dict(tool_response='{"task_name":"/root/worker","isError":true}'),
+                        dict(hook_event_name="SubagentStart"), dict(hook_event_name="PreToolUse"),
+                        dict(tool_name="spawn_agent"), dict(review_only=True)):
+            self.assertEqual(invoke(**invalid), "", invalid)
+        output = json.loads(invoke())
+        context = output["hookSpecificOutput"]
+        self.assertEqual(set(output), {"hookSpecificOutput"})
+        self.assertEqual(set(context), {"hookEventName", "additionalContext"})
+        self.assertEqual(context["hookEventName"], "PostToolUse")
+        self.assertIn("original goal", context["additionalContext"])
+        self.assertNotIn("private", context["additionalContext"])
+        self.assertEqual(invoke(), "")
+        self.assertEqual(invoke(tool_use_id="sibling", tool_input={"task_name": "next"},
+                                tool_response='{"task_name":"/root/next"}'), "")
+        self.assertTrue(invoke(agent_id="child", tool_response='{"task_name":"/root/child/worker"}'))
+        self.assertTrue(invoke(turn_id="next"))
+        self.assertTrue(invoke(session_id="other"))
+        transact(self.adapter.control(False, "mainframe-skill-reminder"),
+                 self.adapter.journal, self.adapter.allowed)
+        self.assertEqual(invoke(turn_id="disabled"), "")
+        changes, _ = self.adapter.plan(remove=True)
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.assertEqual(invoke(turn_id="removed"), "")
+
+    def test_spawn_upgrade_preserves_handler_positions_and_rejects_edited_matcher(self):
+        self.adapter.version = "0.173.0-alpha.4.1"
+        self.apply()
+        path = self.adapter.codex / "hooks.json"
+        document = json.loads(path.read_bytes())
+        before = document["hooks"]["PostToolUse"]
+        self.assertFalse(any(g["matcher"] == codex.SELECTION_MATCHER for g in before))
+        before.append({"matcher": "^Foreign$", "hooks": [{"type": "command", "command": "true"}]})
+        path.write_bytes(encode_json(document))
+        self.adapter.version = "0.177.1"
+        self.apply()
+        upgraded = json.loads(path.read_bytes())
+        post = upgraded["hooks"]["PostToolUse"]
+        self.assertEqual(post[:-1], before)
+        self.assertEqual(post[-1]["matcher"], codex.SELECTION_MATCHER)
+        self.adapter.version = "0.177.4"
+        self.apply()
+        self.assertEqual(json.loads(path.read_bytes()), upgraded)
+        post[-1]["matcher"] = "^custom$"
+        path.write_bytes(encode_json(upgraded))
+        with self.assertRaisesRegex(Conflict, "registration was edited"):
+            self.adapter.plan()
+
     def test_pinned_native_selection_through_installer(self):
         specification = importlib.util.spec_from_file_location("mainframe_release_entrypoint", self.source / "install.py")
         entrypoint = importlib.util.module_from_spec(specification)

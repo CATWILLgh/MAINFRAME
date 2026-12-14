@@ -15,7 +15,7 @@ import unittest
 from installer.core import digest, encode_json
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSIONS = {"codex": "0.177.1", "zcode": "4.2.0.11320"}
+VERSIONS = {"codex": "0.177.4", "zcode": "4.2.0.11320"}
 COMPONENT = "mainframe-dev-servers"
 
 

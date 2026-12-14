@@ -106,9 +106,7 @@
 - Honor assigned product, account, selections and budgets. Where supported,
   explicitly select a verified available model and effort for complexity and
   risk. Otherwise keep configured defaults and disclose material limits.
-- You remain responsible for the original outcome. Check how the parts work
-  together, including cumulative cost and side effects. Resolve conflicts
-  and duplication. Verify the integrated result and required CI coverage.
+- When you delegate, you remain responsible for the original outcome.
 - Test the strongest plausible counterexample before consequential acceptance.
   Independent review requires separate inspection by a non-author. Repeat
   review only for changed evidence or unresolved material concerns.

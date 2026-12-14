@@ -224,7 +224,7 @@ disable settings, and verify an allowed and a denied selection there.
 
 ## Dev-server advisory
 
-Codex Desktop engines `0.177.1` and `0.173.0-alpha.4.1` and ZCode Desktop builds
+Codex Desktop engines `0.177.4`, `0.177.1` and `0.173.0-alpha.4.1` and ZCode Desktop builds
 `4.2.0.11320` and `4.1.2.11125` support a scoped update to an existing installation from this
 checkout. A single synchronous `SessionStart` registration matches `compact`
 and `resume`. Ordinary prompts, shell commands and new chats incur no callback.

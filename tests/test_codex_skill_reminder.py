@@ -40,6 +40,22 @@ class ReminderTests(unittest.TestCase):
         self.data['agent_id']='child'
         self.assertIn('mainframe-python-backend',self.invoke())
 
+    def test_concurrent_spawns_share_one_private_turn_claim_separate_from_skills(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def spawn(index):
+            task = f'private_task_{index}'
+            event = dict(self.data, hook_event_name='PostToolUse', tool_name='collaborationspawn_agent',
+                         turn_id='private_turn', tool_use_id=f'spawn-{index}', tool_input={'task_name': task},
+                         tool_response=json.dumps({'task_name': '/root/' + task}))
+            return reminder.advisory(event, self.state, self.hooks, detector)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(spawn, range(8)))
+        self.assertEqual([msg for msg in results if msg], [detector.DELEGATION_ADVICE])
+        self.assertNotIn(b'private_', (self.state / 'skill-reminders.sqlite3').read_bytes())
+        self.assertIn('mainframe-python-backend', self.invoke())
+
     def test_rust_manifest_routes_to_installed_skill(self):
         skill = self.home / 'skills/mainframe-rust/SKILL.md'
         skill.parent.mkdir()

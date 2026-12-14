@@ -31,6 +31,15 @@ import posixpath
 import re
 
 
+DELEGATION_ADVICE = (
+    "You delegated part of the work. Before accepting it, inspect the actual result "
+    "against the user's original goal and agreed constraints, including any omitted "
+    "from your brief. Treat the delegate's report as a lead. Verify the integrated "
+    "result and required checks. Look for conflicts, duplicate work, cumulative "
+    "cost and side effects. Resolve issues within your authority."
+)
+
+
 MAX_COMMAND_BYTES = 32768
 MAX_TOKENS = 512
 MAX_SEGMENTS = 64

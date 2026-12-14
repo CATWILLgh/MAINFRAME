@@ -902,7 +902,9 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
             return _post_edit(data, state)
         return None
     if name == "mainframe-skill-reminder":
-        if event != "SubagentStart" and (event not in {"PreToolUse", "PostToolUse"} or data.get("tool_name") != "Bash"):
+        spawn = event == "PostToolUse" and data.get("tool_name") in SUBAGENT_TOOLS
+        shell = event in {"PreToolUse", "PostToolUse"} and data.get("tool_name") == "Bash"
+        if event != "SubagentStart" and not (spawn or shell):
             return None
         helper = ROOT / "skill_reminder.py"
         if not helper.is_file() or helper.is_symlink():

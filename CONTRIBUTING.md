@@ -238,6 +238,11 @@ discovery see the [Codex catalog](docs/installation/native/codex.md) and
 [ZCode payload](docs/installation/native/zcode.md) probes.
 For partial upgrades, `PYTHONPATH=tests python3 -B -m unittest test_installer test_zcode_current -k skill_only`
 checks missing sibling files and preservation of unselected packages.
+For caller reminders, `PYTHONPATH=tests python3 -B -m unittest test_codex_current test_codex_skill_reminder -k spawn`
+checks installed callbacks, upgrades, disable and removal, nested recipients
+and concurrent launches locally and in CI. For native acceptance, confirm
+that only each initiating agent gets one reminder for sibling launches in a
+turn and checks the integrated result against the original request.
 Use [decision cases](tests/probes/instruction-decisions.md) for competing
 writes, shared quotas, release continuity, retries and recovery. Delivery alone
 cannot prove those decisions.

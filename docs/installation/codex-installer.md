@@ -6,16 +6,16 @@ the user-facing file-only invocation unchanged.
 
 See [local Rust acceleration](native-hook-releases.md#local-desktop-acceleration)
 for eligible builds. For the [dev-server advisory](native-hook-releases.md#dev-server-advisory)
-use the scoped procedure on Desktop `0.177.1` and `0.173.0-alpha.4.1`.
+use the scoped procedure on Desktop `0.177.4`, `0.177.1` and `0.173.0-alpha.4.1`.
 
 ## Establish the target and plan
 
 On macOS or Linux, use Python 3.11 or newer and Git. Select the surface running
 this request under the [surface rule](verification.md#desktop-and-cli).
-The **Desktop 0.177.1** mapping was reviewed on 2026-12-12. Its bundled
+The **Desktop 0.177.4** mapping was reviewed on 2026-12-14. Its bundled
 engine discovered the standard and accelerated catalogs in disposable homes.
 Confirm trust and activation in the running profile.
-[Current evidence](native/codex.md#desktop-01771-hook-transport)
+[Current evidence](native/codex.md#desktop-01774-delegation-advice)
 Do not upgrade Codex,
 switch the user's model, or claim another version is verified. `plan` works
 read-only. On an unmapped runtime it reports `full_delivery_supported: false`.
@@ -26,7 +26,7 @@ its evidence, rather than bypassing the version check or writing a second instal
 
 CLI remains limited to the inspected **0.153.4** mapping. Desktop admits
 **0.153.4**, **0.159.0-alpha.12.1**, **0.159.2**, **0.165.0-alpha.1.2**,
-**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and **0.177.1**
+**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**
 for full delivery of the supported MAINFRAME components, including complete
 skill packages, roles, explicit commands and native hooks. The mapping
 accounts for every entry in the [canonical inventory](../../ADAPTATION.example.json).
@@ -52,7 +52,7 @@ One positive revalidation requests a repair continuation. A still-positive
 retry emits a visible unresolved warning and retains state. Other hooks can
 still request continuation. The plan reports completion-advice limitations for
 quality and Fallow and workdir limitations for both shell guards. Engine
-**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and **0.177.1** also check relative destructive
+**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4** also check relative destructive
 targets and staged secrets when Bash identifies a separate local workdir in its
 payload. Its host fallback directory alone cannot establish the command's
 execution environment.
@@ -129,7 +129,7 @@ installation or full native mapping. See the [text-update comparison](native/cod
 ### Deliver one skill on Desktop
 
 Desktop **0.165.0-alpha.1.2**, **0.166.0-alpha.5.1**, **0.167.0-alpha.3.2**,
-**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and **0.177.1**
+**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**
 support the explicit skill-only route for an existing same-source installation
 with a matching ownership receipt and schema-2 adaptation state. The tagged
 reader supports complete packages under `$CODEX_HOME/skills`. Builds
@@ -175,7 +175,7 @@ runtime.
 
 ### Deliver the backlog command and guard on Desktop
 
-On **0.165.0-alpha.1.2**, **0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and **0.177.1**,
+On **0.165.0-alpha.1.2**, **0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**,
 an existing same-source installation with a matching receipt and schema-2 state
 can receive the canonical `todo` command and `mainframe-todo-limits` detector
 through the bounded route.
@@ -288,12 +288,12 @@ advisory delivery is absent.
 The report also names two pre-shell partials. Destructive operations keep
 their command-structural Git and root/home deletion guards. Commit secrets keep
 literal and absolute-file metadata inspection. On **0.167.0-alpha.4.1**,
-**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and **0.177.1**,
+**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**,
 both can inspect local workdir overrides when the event identifies one. The
 four pre-shell detectors share one `mainframe-pre-shell` process. A clean
 check is silent and individual disable markers apply inside the bridge.
 Desktop **0.165.0-alpha.1.2**, **0.167.0-alpha.4.1**,
-**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and **0.177.1** retain the
+**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4** retain the
 immediate Fallow advisory described above.
 
 ## Finish the current-surface installation pass

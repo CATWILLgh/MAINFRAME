@@ -1,6 +1,6 @@
 # Codex orientation
 
-Last reviewed 2026-12-12 for Desktop engine `0.177.1`.
+Last reviewed 2026-12-14 for Desktop engine `0.177.4`.
 
 Use the [maintained Codex installer](../codex-installer.md) for its inspected
 runtime mapping. This page owns native evidence and revalidation decisions;
@@ -8,6 +8,33 @@ the installer owns repeatable packaging and lifecycle operations. Recheck the
 version, effective home/configuration layers, and requested Desktop/CLI surface.
 Revisit the relevant official contract when a mapping or observed behavior
 changes instead of repeating full adaptation research for an unchanged runtime.
+
+## Desktop 0.177.4 delegation advice
+
+The [0.177.1](https://github.com/openai/codex/tree/rust-v0.177.1/codex-rs)
+and [0.177.4](https://github.com/openai/codex/tree/rust-v0.177.4/codex-rs)
+tags have identical hook, tool dispatch, skill and role loading sources.
+On these two Desktop engines, review the new `PostToolUse` registration for
+`^collaborationspawn_agent$` after a full update. Preserve intentional disables.
+The existing pre-launch model selection check stays separate.
+
+The [V2 spawn result](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs#L189-L200)
+includes the canonical child path even when nickname metadata is hidden.
+The [tool dispatcher](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/tools/registry.rs#L1293-L1340)
+uses the successful response body as JSON text. The
+[post event](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/hooks/src/events/post_tool_use.rs#L155-L174)
+identifies the caller. See the [reminder contract](../../../hooks/README.md#adapt-mainframe-skill-reminder)
+for delivery limits.
+
+The bundled 0.177.4 engine (SHA-256
+`f991064ea7a2557d663c68eacc5767a18cf5022217b7e2e0f3d30babcef99b9a`)
+discovered 27 skills, ten commands and ten hook identities with no diagnostics
+in the [disposable catalog probe](../../../tests/probes/codex_desktop_contract.py).
+With local acceleration and the optional dev-server hook, the same probe
+found eleven hook identities and no diagnostics. The new registration
+shares the reminder identity. The probe leaves hooks
+untrusted. [Callback tests](../../../tests/test_codex_current.py) use synthetic
+events. Live caller receipt and actual review of delegated work remain unverified.
 
 ## Desktop 0.177.1 hook transport
 
