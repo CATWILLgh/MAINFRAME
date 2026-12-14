@@ -21,6 +21,45 @@ class ScanPressureTests(unittest.TestCase):
     def advance(self, seconds):
         self.now += seconds
 
+    def test_shared_oxlint_uses_existing_window_then_recovers_with_original_deadline(self):
+        path = self.home / "service.ts"
+        path.write_text("eval(input);")
+        peers = q._quality_module("scan_peers")
+
+        def exchange(scope, deadline, tool, profile, text, submit):
+            return submit([text, "const ok = 1;"])[0]
+
+        def scan(command, **options):
+            grouped = "source0.ts" in command
+            calls.append((grouped, options["timeout"]))
+            duration = slow if grouped else direct
+            self.advance(min(duration, options["timeout"]))
+            if duration > options["timeout"]:
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+            name = "source0.ts" if grouped else "source.ts"
+            row = dict(code="no-eval", filename=name, message="eval", labels=[dict(span=dict(line=1))])
+            report = dict(number_of_files=2 if grouped else 1, diagnostics=[row])
+            return subprocess.CompletedProcess(command, 1, q.json.dumps(report))
+
+        for slow, direct in ((1.25, .1), (4, .1), (4, 4)):
+            self.now = .5 if direct == 4 else 0
+            calls = []
+            with self.subTest(slow=slow, direct=direct), patch.object(peers, "exchange", exchange), \
+                    patch.object(q.shutil, "which", return_value="/tools/oxlint"), \
+                    patch.object(q.subprocess, "run", scan):
+                result = q._read_edit_scans([path], self.home, 5, self.home, after_edit=True)[path]
+                if direct == 4:
+                    self.assertEqual([issue.key for issue in result.issues], ["scanner:node-security"])
+                    self.assertTrue(result.channels.isdisjoint(
+                        {q._NODE_SECURITY_CHANNEL, q._NODE_CORRECTNESS_CHANNEL, q._SYNTAX_CHANNEL}))
+                    self.assertEqual([shared for shared, _ in calls], [True, False])
+                    self.assertAlmostEqual(calls[0][1], 1.65)
+                    self.assertAlmostEqual(calls[1][1], peers.RESERVE)
+                    continue
+                self.assertFalse(result.issues)
+                self.assertEqual([(r.line, r.blocking) for r in result.rows], [(1, True)])
+                self.assertEqual(calls, [(True, 2)] if slow == 1.25 else [(True, 2), (False, 3)])
+
     def test_release_outside_last_pair_is_claimed_before_reserve(self):
         for capacity, name in ((8, "go-db-slot"), (10, "node-edit")):
             calls = []

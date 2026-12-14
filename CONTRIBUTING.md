@@ -329,6 +329,9 @@ cutoff. Delayed followers may take validated queued replies
 without waiting. `test_node_batch` checks the remaining fallback budget
 after a missed exchange. `test_scan_pressure` covers late slots, a successful
 last-moment report, slow batches and standard recovery after a failed launch.
+For single-file Oxlint peers require one launch for a 1.25 s batch, the
+original deadline on recovery and unavailable coverage on double failure.
+An election loser must withdraw its request or consume the winner's reply.
 For an optional local comparison run
 `PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_pressure.py`
 with managed Semgrep on PATH. Require correct lines and channels on all

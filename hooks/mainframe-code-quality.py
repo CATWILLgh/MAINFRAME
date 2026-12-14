@@ -1761,7 +1761,9 @@ def _peer_oxlint(text, path, labels, check_tests):
         with _scan_slot(state, "node-edit", 10, _SCAN_DEADLINE.get() - 0.5) as acquired:
             if not acquired:
                 raise _ScanBudgetExpired("Shared Oxlint admission timed out")
-            report = _run_oxlint(sources, labels, check_tests, timeout=1)
+            # _peer_result already caps this pass and reserves individual
+            # recovery. A shorter timeout can restart every peer at once.
+            report = _run_oxlint(sources, labels, check_tests)
         rows = _quality_module("scan_batch").split_oxlint(report, names)
         return [json.dumps(rows[i]).encode() for i in range(len(inputs))]
 

@@ -223,10 +223,9 @@ os._exit(17)
             stack.callback(ready.unlink, missing_ok=True)
             with patch.object(peers.fcntl, "flock", side_effect=BlockingIOError), \
                     patch.object(peers, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)):
-                try:
+                with self.assertRaises(BlockingIOError):
                     peers._claim(ready, "key", stack, {}, 0.003)
-                except BlockingIOError:
-                    pass
+            self.assertFalse(ready.exists(), "a late leader could take the withdrawn request")
             self.assertLessEqual(clock[0], 0.003)
 
     def test_taken_while_contending_at_cutoff_receives_ready_reply(self):
