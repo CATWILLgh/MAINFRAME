@@ -343,8 +343,13 @@ class ReminderTests(unittest.TestCase):
     def test_replayed_partial_message_cannot_spend_another_slot(self):
         self.install_methods("testing", "secrets")
         self.data.update(hook_event_name="PreToolUse", tool_input={"command":"mainframe-secret run KEY -- pytest"})
+        # Both skill paths include the platform's temporary directory.
+        full = reminder.advisory(self.data, self.base / "baseline", self.hooks, detector)
+        self.assertEqual(full.count("SKILL.md"), 2)
+
         def limited():
-            return reminder.advisory(self.data, self.state, self.hooks, detector, budget=270)
+            return reminder.advisory(self.data, self.state, self.hooks, detector, budget=len(full) - 1)
+
         first = limited()
         self.assertIn("mainframe-secrets", first)
         self.assertEqual(first.count("SKILL.md"), 1)
