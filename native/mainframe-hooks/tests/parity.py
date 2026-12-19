@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 HOOK = "mainframe-subagent-selection"
 LIMIT = 262_144
 EVENT = {"hook_event_name": "PreToolUse", "tool_name": "collaborationspawn_agent"}
-VALID = {"model": "gpt-test", "reasoning_effort": "medium", "fork_turns": "none"}
+VALID = {"model": "test-model", "reasoning_effort": "medium", "fork_turns": "none"}
 
 
 def pack(value):
@@ -57,9 +57,9 @@ def cases():
     yield "array root", pack([{}]), False
     yield "positional envelope", pack(["PreToolUse", EVENT["tool_name"], {}]), False
     yield "positional args", event([None, "high", "all"]), False
-    yield "ordinary model-only", event({"model": "gpt-test", "message": "Review the example"}), True
+    yield "ordinary model-only", event({"model": "test-model", "message": "Review the example"}), True
     yield "metadata + missing effort", pack({**EVENT, "cwd": "/tmp", "session_id": "id",
-          "tool_input": {"message": "Review the example", "model": "gpt-test", "fork_turns": "none"}}), True
+          "tool_input": {"message": "Review the example", "model": "test-model", "fork_turns": "none"}}), True
     yield "truncated object", b'{"hook_event_name":"PreToolUse",', False
     yield "trailing garbage", bad + b" oops", False
     yield "invalid UTF-8", b"\xff" + bad, False
@@ -71,7 +71,7 @@ def cases():
         yield encoding, bad.decode().encode(encoding), True
     yield "duplicate valid then missing", good[:-1] + b', "tool_input":{}}', True
     yield "duplicate missing then valid", bad[:-1] + b', "tool_input":' + pack(VALID) + b'}', False
-    yield "escaped duplicate model", good.replace(b'"gpt-test"', br'"gpt-test","mo\u0064el":"auto"'), True
+    yield "escaped duplicate model", good.replace(b'"test-model"', br'"test-model","mo\u0064el":"auto"'), True
     yield "unpaired surrogate", pack({**EVENT, "tool_input": {}, "extra": "\ud800"}), True
     yield "trailing comma", bad[:-1] + b",}", False
     for name, value in [
@@ -120,7 +120,7 @@ def check_process_boundary(directory, python, native):
     observed[2] = spy
     compare("fast path", event(VALID), False, python, observed)
     compare("ordinary missing selection", event({}), True, python, observed)
-    compare("ordinary partial selection", event({"model": "gpt-test", "message": "Review"}), True, python, observed)
+    compare("ordinary partial selection", event({"model": "test-model", "message": "Review"}), True, python, observed)
     compare("ordinary full-history fork", event({**VALID, "fork_turns": "all"}), True, python, observed)
     assert not calls.exists(), "an ordinary selection started Python"
     compare("nonstandard denial delegated", event({**VALID, "model": " AuTo "}), True, python, observed)

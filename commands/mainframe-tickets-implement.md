@@ -1,98 +1,113 @@
 # Implement project tickets
 
-This is a user-invocable command. Execute it only because the current invocation explicitly selected it. It takes no arguments: every invocation processes the complete current project queue that is ready for implementation.
+Run only on explicit invocation, without arguments. Process the whole eligible
+queue, continuing any existing goal across turns without starting another.
+Implement and validate each correction, then route for independent verification.
+No unrelated discovery, refinement, self-acceptance, closure of implemented
+work or deployment.
 
-Implement each eligible ticket completely within its evidenced boundary, validate the result locally, route it for independent verification, and continue until no ready ticket remains that this command can safely process. Do not discover or refine unrelated problems, verify your own implementation as independent work, deploy, or close tickets during this command.
+## Scope and authority
 
-When the user starts a native goal and then invokes this command separately, process the campaign under that existing goal. Preserve progress through continuations; do not create another goal or stop after the first completed ticket.
+Check layout, format and lifecycle in `docs/tickets/AGENTS.md`. If absent or
+conflicting, pause without writes and report the need for explicit
+`mainframe-tickets-init`. Preserve directory states, string IDs, YAML,
+evidence, links and tracked or ignored ownership. Exclude `.campaigns/`
+and `.migration/` from ticket scans.
 
-## Read the initialized ticket contract
+Select only `docs/tickets/open/ready/` records with `execution: autonomous`
+and an evidenced `Autonomous implementation boundary`. Never consume
+`user-approved` records in this campaign. The invocation permits necessary
+reversible local project and ticket edits in the current checkout and, unless
+forbidden by caller or project, a local Conventional Commit per verified fix.
+Preserve branch, unrelated changes, processes and user config. No authority
+here for remote or shared writes, destructive data or history operations,
+material infrastructure changes, deployment or push.
 
-Use only the current project's `docs/tickets/`. Before writing, read its
-`AGENTS.md` and check layout, record format, and lifecycle. If missing or
-conflicting, report the need for explicit `mainframe-tickets-init`.
-Directories own state. Use no YAML `status` field. Preserve string IDs,
-required YAML, evidence, and links. Exclude `.campaigns/` and `.migration/`
-from scans.
+## Work one ticket at a time
 
-Select only `docs/tickets/open/ready/` records with `execution: autonomous` and an evidenced `Autonomous implementation boundary`. Do not consume `user-approved` records through this queue-wide command. Keep the active record in ready while implementing. Add `Implementation` with source locations, pre-change evidence, checks, limitations and checkpoint references; preserve investigation, acceptance, identity and execution metadata. Move a completed verified correction to `open/needs-verification/`; route missing evidence to `open/needs-scope-review/`, unresolved user choices to `open/needs-decision/`, and disproved or duplicate claims to `archive/rejected/` with evidence. Save continuation and resulting commit identities under `.campaigns/`. Preserve ignored record ownership and validate YAML, destination and links after each move.
+Refresh the queue before each selection. Keep the active ticket in ready until
+routed. Limit delegates to that ticket. Inspect their changes, evidence,
+limits and assumptions. Save progress and evidence in the ticket as established.
+Under `.campaigns/` retain active ticket, completed steps, remaining work,
+handled IDs, validation, commit references and pending writes. On resume,
+check actual diff, tickets and commits before repeating work. Revisit blocked
+or rerouted tickets only on material changes.
 
-## Establish the queue and authority
+If a write is unavailable, preserve the complete proposed update and missing
+action in permitted campaign state. Continue independent ready work when
+the checkout remains safe. Never claim unsaved transitions.
 
-Preserve the queue's tracked or ignored ownership.
+## Revalidate readiness before editing code
 
-The explicit invocation authorizes the local, reversible project and ticket changes required to implement ready tickets in the current checkout. It does not authorize deployment, writes to remote or shared environments, destructive data operations, material infrastructure changes, destructive history changes, or pushes. Unless the caller or effective project policy forbids commits, the invocation also authorizes a local Conventional Commit for each completed, verified ticket. It does not authorize a push. Preserve the starting branch, unrelated dirty work, existing processes, and user-owned configuration.
+Establish the current observable problem, supported expected behavior, affected
+scope and testable acceptance. Reuse applicable refinement evidence. Resolve
+external contracts, compatibility, APIs and uncertain choices with current
+primary web sources and available MCP resources when relevant. Record source,
+version, conclusion and uncertainty. Keep private data and credentials out of
+queries. Inspect commands, scripts, fixtures, setup, services and dependencies
+first. Minimize local infrastructure. Remote, shared, staging or production
+access needs existing explicit authority. Public research remains available.
 
-## Process exactly one ticket at a time
+Check whether the correction would decide anything beyond established
+requirements, project instructions or recorded decisions. Consider product
+and business rules, user-visible behavior, public contracts, data meaning,
+ownership, retention, migration, destructive transformation, compatibility,
+security, privacy, access, infrastructure topology, shared or live resources,
+availability, operational risk, recurring cost, irreversible rollout and
+authority. Choose ordinary reversible engineering details within scope.
 
-Read the ready queue afresh. Select one ticket and keep it as the only active ticket until it has been implemented and routed or found ineligible and rerouted. Do not work on separate tickets concurrently. Delegated work, when available and useful, must remain bounded to the same active ticket and return its changes, evidence, limitations, and unverified assumptions for inspection.
+Route ineligible work without implementing it.
 
-After routing the active ticket, refresh the queue and select the next eligible ticket. Do not retry a rerouted or unchanged blocked ticket again in the same run unless its recorded condition has materially changed. Continue with every other ready ticket.
+- `open/needs-scope-review/` for materially incomplete or stale evidence,
+  scope, behavior or acceptance. State the gap and what would resolve it.
+- `open/needs-decision/` for a material choice left to the user or another
+  authority. Record the question, viable options, consequences and why
+  existing authority falls short.
+- `archive/rejected/` for a disproved or duplicate claim with evidence.
 
-Save evidence and meaningful progress in the active ticket as work proceeds. Keep resumable campaign state under the initialized contract's `.campaigns/`: active ticket, completed steps, remaining work, handled records, validation, commit references, and pending writes. After a context change, inspect the actual diff, ticket state, and commits before resuming so completed work is not repeated. Do not use the conversation as the only record.
+If new scope or decisions emerge mid-fix, stop that implementation. Make
+partial work safe, record changes and remaining work, reroute and leave it
+uncommitted. Continue other tickets only with a safe checkout.
 
-If a ticket update cannot be written, preserve its complete proposed update and missing action in permitted campaign state and continue with independent ready work when the checkout remains safe. Do not claim the persistent queue changed or successful campaign completion while required writes or checkpoints remain unresolved.
+## Correct and verify
 
-## Revalidate readiness
+Use `mainframe-testing`. Before changing behavior confirm a faithful focused
+failure and its cause. Follow the shared CI method for CI-only boundaries.
+Validate nonbehavioral prose or structure directly. Changed generated-output
+contracts require behavioral proof through their consumers.
 
-Confirm against the current project that the ticket still describes an observable problem, the expected behavior is fixed by reliable evidence, its meaningful affected scope is known, its acceptance boundary is testable, and no required premise has become stale. Treat a ready label and earlier conclusions as leads rather than current proof.
+Deliver the smallest complete fix across affected locations with regression
+protection. Preserve unrelated behavior. Leave no placeholders, TODOs,
+suppressed failures, weakened assertions, skipped checks, obsolete compatibility
+code or hidden follow-ups in place of required work. Record separate evidenced
+issues through the authorized project route and return to this ticket.
 
-Return the ticket to the project's scope-review state and directory without changing implementation code when its evidence, affected boundary, expected behavior, or acceptance condition is materially incomplete or stale. Reject or reroute a disproved or duplicate claim through the initialized lifecycle. Continue with the remaining queue.
+Confirm the original failure now passes for the intended reason. Run nearby
+fast checks for affected business rules, logic, functional and adjacent paths.
+Broaden only for changed risk or an assigned full pass within authority.
+Diagnose flakes, surface failures and distinguish local results from required
+CI evidence. Record locations, sources, red/green evidence, checks, meaning,
+limits and checkpoint references under `Implementation` for independent replay.
 
-## Apply the final decision gate
+After complete correction and proportionate local validation move to
+`open/needs-verification/`. For every transition preserve investigation,
+acceptance, identity and execution metadata. Verify YAML, Markdown, links and
+destination with no stale ready copy.
 
-Before changing implementation code, evaluate the proposed correction using the
-readiness evidence already collected; inspect further only for unresolved
-consequences. Determine whether it changes or selects any of the following beyond
-the behavior already fixed by project instructions, accepted requirements, or an
-explicit decision recorded in the ticket:
+## Checkpoint before advancing
 
-- product behavior, business rules, user-visible semantics, or contractual behavior;
-- data meaning, ownership, retention, migration, destructive transformation, or compatibility guarantees;
-- public interfaces, security, privacy, access boundaries, or externally relied-on behavior;
-- infrastructure topology, shared or live resources, availability, operational risk, recurring cost, or an irreversible rollout path;
-- authority or tradeoffs whose practical consequences materially exceed the confirmed ticket boundary.
+Inspect the diff. Commit only this ticket's verified changes including tracked
+ticket moves. Reference the ID in the Conventional Commit. Preserve unrelated
+and partially staged changes. Never force-add ignored tickets. Record the
+commit in campaign state or the established ticket mechanism without amending
+a commit to include its own hash. For no code changes explain and route
+appropriately without an empty commit. If policy forbids commits or ownership
+cannot be isolated, preserve verified work and report the exact limitation.
 
-Do not ask for a decision merely because several sound engineering implementations are possible. Choose ordinary reversible technical details within the confirmed boundary using current project conventions and evidence.
-
-When a material choice remains owned by the user or another named authority, do not implement the ticket. Record the exact unresolved decision, the viable known options, their practical consequences, and why existing project authority does not settle it. Route the ticket to the configured decision state and directory, preserving its identity and links, and continue with the next ready ticket.
-
-## Use current external evidence
-
-Use current authoritative internet sources and available MCP resources to resolve relevant implementation contracts, compatibility, supported APIs, and uncertain engineering choices. Inspect the applicable project versions and prefer primary documentation, maintained source, and specifications. Reuse current adequate evidence from refinement; update it when the relevant contract or version changed. Record the specific source, applicable version, conclusion, and material uncertainty in the ticket. External research is part of the work when it can affect correctness, not a requirement to collect decorative links for an entirely internal rule. Do not expose credentials or private project material to external sources; MCP availability does not expand access authority.
-
-## Establish pre-change evidence
-
-Use `mainframe-testing` for TDD, lightweight local verification and required CI evidence; retain the ticket's established behavior and authority boundary.
-
-Before changing behavior, obtain the smallest faithful failing test or reproducible behavioral check and confirm its failure reason. Follow the shared method when the real boundary can only run in CI. Use direct structural or documentation validation for changes that do not alter behavior; generated output still requires behavioral proof when its consumer contract changes.
-
-Inspect a command, script, fixture, setup step, service, or external dependency before using it. Use only the minimum local infrastructure permitted by the effective project instructions. Access to project remote, shared, staging, or production environments requires existing explicit authority; reuse it when supplied. This boundary does not prohibit public documentation research.
-
-## Implement the complete correction
-
-Implement the smallest complete solution for the confirmed ticket across every affected location within its boundary. Preserve existing business and technical behavior outside that boundary. Include the regression protection necessary to keep the confirmed behavior from returning.
-
-Do not leave placeholders, TODOs, suppressed failures, weakened assertions, skipped checks, compatibility debris, or an unrecorded follow-up in place of the required result. If implementation exposes a separate concrete problem, record or reconcile it through the receiving project's problem-recording route when that capability and authority are available, then return to the active ticket without expanding its scope.
-
-If implementation evidence exposes a missing blast radius or a material decision, stop changing that ticket, leave its partial state safe and explicit, record what changed and what remains, route it to scope review or decision as appropriate, and continue only when doing so does not leave the project in a knowingly broken state.
-
-## Validate and route the result
-
-Run the focused proof, then the nearest relevant fast checks for affected business rules, logic, functional behavior, and regressions, using minimum authorized infrastructure. Broader or expensive checks need the changed risk or an assigned full pass. Confirm the original red is green for the intended reason and checked adjacent contracts did not regress. Preserve assertions, surface failures, and diagnose flakes; do not accept unrelated green checks as proof. State each check's meaning and material gaps.
-
-Consolidate implementation locations, external sources, pre-change evidence, validation, and limitations in the ticket so an independent verifier can reproduce and challenge the result. Move it to independent verification only after complete correction and proportionate local validation. Validate required YAML/Markdown, links, and the move, leaving no stale ready copy. Do not close, archive, or independently accept work implemented here.
-
-## Checkpoint the completed ticket
-
-Before starting the next ticket, inspect the diff and create a local Conventional Commit for the completed verified correction, including its ticket transition when those files are tracked. Reference the ticket identity in the commit message. Stage only this ticket's owned changes and preserve unrelated changes and partial staging. Keep intentionally ignored tickets ignored; do not force-add them.
-
-Record the resulting commit identity in the established campaign state or ticket mechanism. Do not create an amendment loop merely to put a commit's own hash inside itself. If there are no code changes, document why and route the ticket appropriately instead of making an empty implementation commit. Do not commit unfinished work after discovering that a ticket requires a user decision. If policy forbids commits or ownership cannot safely be separated, preserve verified work, record the exact checkpoint limitation, and report it without claiming a commit occurred.
-
-## Complete the command
-
-Continue the one-ticket cycle until a refreshed control pass finds no additional ready ticket that this command can safely implement under the current evidence and authority. A rerouted ticket is handled for this run only after its exact missing scope, decision, or authority is recorded or returned as a complete proposed update; it must not prevent processing later tickets.
-
-When a refreshed queue leaves no further eligible engineering work, confirm that all results and transitions are persisted and required permitted commits are present before completing the active goal. Tickets correctly routed to user decisions or unavailable investigation are accounted for, not silently abandoned. User stops, native execution limits, and unresolved write/checkpoint blockers require an accurate stopped or resumable state rather than a success claim.
-
-Return the queue processed, tickets implemented or rerouted, resulting states and paths, implementation locations, local commits or explicit policy exceptions, and observed validation. Include any material decision or incomplete write and what is needed next. State whether the refreshed queue leaves further permitted implementation. Omit empty categories and distinguish persisted transitions from proposals.
+Continue until a fresh pass finds no further permitted implementation. Account
+for every reroute, including missing decisions, evidence and authority. Require
+saved outcomes and transitions and all required permitted checkpoints before
+success. Preserve stopped or resumable status for user stops, native limits
+or unresolved writes or checkpoints. Report queue, tickets, states, paths,
+locations, checks, commits or exceptions, remaining work and decisions or
+missing actions. Distinguish proposals from persisted changes.

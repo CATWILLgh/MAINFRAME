@@ -29,7 +29,7 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temporary_source = tempfile.TemporaryDirectory(prefix="mainframe-current-source-")
         cls.source = Path(cls.temporary_source.name).resolve()
-        for directory in ("instructions", "skills", "agents", "commands", "hooks", "plugins"):
+        for directory in ("LICENSES", "instructions", "skills", "agents", "commands", "hooks", "plugins"):
             shutil.copytree(ROOT / directory, cls.source / directory, ignore=shutil.ignore_patterns("__pycache__"))
         for name in ("ADAPTATION.example.json", ".gitignore", "install.py"):
             shutil.copyfile(ROOT / name, cls.source / name)
@@ -75,6 +75,77 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
                                 capture_output=True, timeout=5)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         return result.stdout
+
+    def test_spawn_advice_reaches_only_the_successful_caller_once_per_turn(self):
+        self.adapter.version = codex.CURRENT_DESKTOP_RUNTIME
+        self.apply()
+        groups = json.loads((self.adapter.codex / "hooks.json").read_bytes())["hooks"]
+        spawn = [g for g in groups["PostToolUse"] if g["matcher"] == codex.SELECTION_MATCHER]
+        self.assertEqual(len(spawn), 1)
+        command = spawn[0]["hooks"][0]["command"]
+        self.assertEqual(self.adapter.plan()[1]["changes"], [])
+        event = dict(hook_event_name="PostToolUse", tool_name="collaborationspawn_agent",
+                     cwd=str(self.home), session_id="session", turn_id="turn", tool_use_id="call",
+                     tool_input={"task_name": "worker", "message": "private brief"},
+                     tool_response=json.dumps({"task_name": "/root/worker", "nickname": "private nickname"}))
+
+        def invoke(**changes):
+            result = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(event | changes),
+                                    capture_output=True, text=True, timeout=5, check=True)
+            self.assertEqual(result.stderr, "")
+            return result.stdout
+
+        for invalid in (dict(turn_id=""), dict(session_id=""), dict(agent_id=[]),
+                        dict(tool_use_id=None), dict(tool_response="failed"),
+                        dict(tool_response='{"task_name":"/root/other"}'),
+                        dict(tool_response='{"task_name":"/root//worker"}'),
+                        dict(tool_response='{"task_name":"/root/worker","nickname":false}'),
+                        dict(tool_response='{"task_name":"/root/worker","isError":true}'),
+                        dict(hook_event_name="SubagentStart"), dict(hook_event_name="PreToolUse"),
+                        dict(tool_name="spawn_agent"), dict(review_only=True)):
+            self.assertEqual(invoke(**invalid), "", invalid)
+        output = json.loads(invoke())
+        context = output["hookSpecificOutput"]
+        self.assertEqual(set(output), {"hookSpecificOutput"})
+        self.assertEqual(set(context), {"hookEventName", "additionalContext"})
+        self.assertEqual(context["hookEventName"], "PostToolUse")
+        self.assertIn("original goal", context["additionalContext"])
+        self.assertNotIn("private", context["additionalContext"])
+        self.assertEqual(invoke(), "")
+        self.assertEqual(invoke(tool_use_id="sibling", tool_input={"task_name": "next"},
+                                tool_response='{"task_name":"/root/next"}'), "")
+        self.assertTrue(invoke(agent_id="child", tool_response='{"task_name":"/root/child/worker"}'))
+        self.assertTrue(invoke(turn_id="next"))
+        self.assertTrue(invoke(session_id="other"))
+        transact(self.adapter.control(False, "mainframe-skill-reminder"),
+                 self.adapter.journal, self.adapter.allowed)
+        self.assertEqual(invoke(turn_id="disabled"), "")
+        changes, _ = self.adapter.plan(remove=True)
+        transact(changes, self.adapter.journal, self.adapter.allowed)
+        self.assertEqual(invoke(turn_id="removed"), "")
+
+    def test_spawn_upgrade_preserves_handler_positions_and_rejects_edited_matcher(self):
+        self.adapter.version = "0.173.0-alpha.4.1"
+        self.apply()
+        path = self.adapter.codex / "hooks.json"
+        document = json.loads(path.read_bytes())
+        before = document["hooks"]["PostToolUse"]
+        self.assertFalse(any(g["matcher"] == codex.SELECTION_MATCHER for g in before))
+        before.append({"matcher": "^Foreign$", "hooks": [{"type": "command", "command": "true"}]})
+        path.write_bytes(encode_json(document))
+        self.adapter.version = "0.177.1"
+        self.apply()
+        upgraded = json.loads(path.read_bytes())
+        post = upgraded["hooks"]["PostToolUse"]
+        self.assertEqual(post[:-1], before)
+        self.assertEqual(post[-1]["matcher"], codex.SELECTION_MATCHER)
+        self.adapter.version = "0.177.4"
+        self.apply()
+        self.assertEqual(json.loads(path.read_bytes()), upgraded)
+        post[-1]["matcher"] = "^custom$"
+        path.write_bytes(encode_json(upgraded))
+        with self.assertRaisesRegex(Conflict, "registration was edited"):
+            self.adapter.plan()
 
     def test_pinned_native_selection_through_installer(self):
         specification = importlib.util.spec_from_file_location("mainframe_release_entrypoint", self.source / "install.py")
@@ -142,7 +213,7 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
             self.assertIn('"permissionDecision":"deny"', canonical)
             if native_artifact:
                 count = python_calls.stat().st_size
-                valid = {"model": "gpt-6-sol", "reasoning_effort": "high", "fork_turns": "none"}
+                valid = {"model": "fixture-model", "reasoning_effort": "high", "fork_turns": "none"}
                 self.assertEqual(self.invoke_selection(command, valid), "")
                 self.assertEqual(python_calls.stat().st_size, count)
             self.assertEqual(self.invoke_selection(command), canonical)
@@ -482,6 +553,10 @@ class CurrentCodexDeliveryTests(unittest.TestCase):
         self.assertEqual(observed(hook_path), old_hooks)
         self.assertEqual(observed(config_path), config)
         self.assertEqual(observed(disabled), disabled_snapshot)
+        state = json.loads(self.adapter.state_path.read_bytes())
+        row = state["components"]["hooks"]["mainframe-subagent-selection"]
+        self.assertEqual(row["verification"], "pending")
+        self.assertIn("Enable the hook", row["next_action"])
         self.assertEqual((self.adapter.hooks / "detectors" / detector.name).read_bytes(), current)
         self.assertFalse(codex.mapping_supported(version, "cli"))
         self.assertFalse(codex.mapping_supported("0.173.0-alpha.4.2", "desktop"))
@@ -831,6 +906,70 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
         self.assertEqual(decision.get("permissionDecision"), "deny")
         self.assertNotIn(secret, json.dumps(decision))
 
+    def test_fallow_discards_finding_when_an_addressed_file_changes_during_analysis(self):
+        target = self.workspace / "file.ts"
+        target.write_text("after\n")
+        text = "*** Begin Patch\n*** Update File: file.ts\n@@\n-before\n+after\n*** End Patch\n"
+        def analyze(*args, **kwargs):
+            target.write_text("other\n")
+            return SimpleNamespace(advisory="stale finding", unavailable=None)
+        with patch.object(codex_hook, "_load_detector", return_value=SimpleNamespace(analyze=analyze)):
+            self.assertIsNone(self.invoke("mainframe-fallow-quality", self.payload(text)))
+        self.assertEqual(target.read_text(), "other\n")
+
+    def test_fallow_discards_same_bytes_on_a_replaced_inode(self):
+        target = self.workspace / "file.ts"
+        target.write_text("after\n")
+        text = "*** Begin Patch\n*** Update File: file.ts\n@@\n-before\n+after\n*** End Patch\n"
+        def analyze(*args, **kwargs):
+            replacement = target.with_suffix(".new")
+            replacement.write_text("after\n")
+            replacement.replace(target)
+            return SimpleNamespace(advisory="stale finding", unavailable=None)
+        with patch.object(codex_hook, "_load_detector", return_value=SimpleNamespace(analyze=analyze)):
+            self.assertIsNone(self.invoke("mainframe-fallow-quality", self.payload(text)))
+        self.assertEqual(target.read_text(), "after\n")
+
+    def test_two_add_operations_on_the_same_absent_path_cannot_claim_creation(self):
+        target = self.workspace / "shared.ts"
+        analyze = unittest.mock.Mock(return_value=SimpleNamespace(advisory="structure", unavailable=None))
+        quality = "mainframe-code-quality"
+        fallow = "mainframe-fallow-quality"
+        detectors = self.support / "detectors"
+        detectors.mkdir()
+        shutil.copyfile(ROOT / "hooks/mainframe-code-quality.py", detectors / (quality + ".py"))
+        original = codex_hook._load_detector
+        def load(name):
+            return SimpleNamespace(analyze=analyze) if name == fallow else original(name)
+        with patch.object(codex_hook, "_load_detector", side_effect=load):
+            for actor in ("a", "b"):
+                content = "// TODO: finish behavior\n" + ("const b = 1;\n" if actor == "b" else "")
+                text = "*** Begin Patch\n*** Add File: shared.ts\n" + "".join("+" + line for line in content.splitlines(True)) + "*** End Patch\n"
+                event = dict(self.payload(text), agent_id=actor)
+                for hook in (quality, fallow):
+                    self.invoke(hook, dict(event, hook_event_name="PreToolUse"))
+            target.write_text("// TODO: finish behavior\n")
+            target.write_text(content)
+            self.invoke(fallow, event)
+            self.invoke(quality, event)
+            self.assertIsNone(self.invoke(quality, dict(event, hook_event_name="SubagentStop")))
+            analyze.assert_not_called()
+
+    def test_consumed_add_claim_does_not_prevent_later_recreation(self):
+        target = self.workspace / "shared.ts"
+        analyze = unittest.mock.Mock(return_value=SimpleNamespace(advisory="structure", unavailable=None))
+        text = "*** Begin Patch\n*** Add File: shared.ts\n+export const x = 1;\n*** End Patch\n"
+        with patch.object(codex_hook, "_load_detector", return_value=SimpleNamespace(analyze=analyze)):
+            for operation in ("create", "recreate"):
+                event = self.payload(text, operation)
+                self.invoke("mainframe-fallow-quality", dict(event, hook_event_name="PreToolUse"))
+                target.write_text("export const x = 1;\n")
+                result = self.invoke("mainframe-fallow-quality", event)
+                self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "structure")
+                self.assertIsNone(self.invoke("mainframe-fallow-quality", event))
+                target.unlink()
+        self.assertEqual(analyze.call_count, 2)
+
     def test_exact_post_patch_diff_excludes_unrelated_changes_and_retains_no_source(self):
         target = self.workspace / "file.ts"
         target.write_text("unrelated user line\nconst newValue = 2;\nanchor\n")
@@ -845,6 +984,7 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
             self.assertIn("bounded structural finding", result["hookSpecificOutput"]["additionalContext"])
             self.assertNotIn("permissionDecision", result["hookSpecificOutput"])
             self.assertIsNone(self.invoke("mainframe-fallow-quality", self.payload(patch_text)))
+        self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1], [str(target)])
         self.assertIn("-const oldValue = 1;", calls[0][2])
         self.assertIn("+const newValue = 2;", calls[0][2])
@@ -899,6 +1039,37 @@ class CurrentCodexAdvisoryTests(unittest.TestCase):
             self.assertIn("unresolved", terminal["systemMessage"])
         self.assertNotEqual(seen[0][0], "shared-parent")
         self.assertEqual(seen[0], seen[1])
+
+    def test_reverse_patch_honors_named_context_and_end_of_file(self):
+        before = ["func a() {", "}", "func b() {", "}"]
+        marker = "// TODO: finish behavior"
+        for body, good, moved in (
+            (["@@ func a() {", "+" + marker, " }"], 1, 3),
+            (["@@ func b() {", "+" + marker, " }"], 3, 1),
+            (["@@", "+" + marker, " }"], 1, 3),
+            (["@@", "+" + marker], 4, 1),
+            (["@@", " }", "+" + marker, "*** End of File"], 4, 2),
+        ):
+            def reverse(index):
+                return codex_hook._reverse_update(before[:index] + [marker] + before[index:],
+                                                  body, matches_before=lambda lines: lines == before)
+            with self.subTest(body=body):
+                self.assertEqual(reverse(good), before)
+                with self.assertRaises(ValueError):
+                    reverse(moved)
+
+    def test_scoped_update_with_repeated_postimage_uses_original_digest(self):
+        nested = self.workspace / "child"
+        nested.mkdir()
+        target = self.workspace / "worker.py"
+        before = "# TODO: finish\nvalue = 1\n"
+        after = "# TODO: finish\n" * 2
+        data = self.payload("*** Begin Patch\n*** Update File: ../worker.py\n@@\n-value = 1\n+# TODO: finish\n*** End Patch\n")
+        data["cwd"] = str(nested)
+        verify = codex_hook._edit_verifier(data)
+        revision = codex_hook.hashlib.sha256(before.encode()).hexdigest()
+        self.assertTrue(verify(target, revision, SimpleNamespace(exists=True, text=after)))
+        self.assertFalse(verify(target, revision, SimpleNamespace(exists=True, text=after + "other = 2\n")))
 
     def test_quality_resolves_native_relative_paths_from_environment_cwd(self):
         subprocess.run(["git", "-C", str(self.workspace), "init", "-q"], check=True)

@@ -5,14 +5,13 @@ server, a build server, or a Swarm node. These roles have different topology,
 registry, storage, networking, and failure implications.
 
 Inspect the current official documentation and live schema for server setup,
-validation, monitoring, Docker operations, and cluster membership. Product
-support differs by version and server type; do not preserve an old package
-checklist or capability claim as permanent truth.
+validation, monitoring, Docker operations, and cluster membership. Check packages
+and capabilities for this version and server type.
 
 Before registration or setup, verify the address, SSH identity, host-key trust,
 architecture, role, capacity, existing workloads, Docker state, firewall,
-storage, and rollback route. Platform setup can install software and change
-host networking; it is not a harmless connectivity test.
+storage, and rollback route. Verify setup authority for software
+installation and host network changes even during connectivity checks.
 
 Build servers may require a registry and may support fewer deployment types
 than deployment servers. Remote servers and Swarm nodes are different

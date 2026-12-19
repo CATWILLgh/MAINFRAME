@@ -7,8 +7,8 @@ For embedded-etcd HA, choose at least three servers with an odd member count;
 three tolerate one member loss. Additional agents do not increase etcd quorum.
 Distribute servers across suitable failure domains with reliable low-latency
 connectivity and fast durable disks. HA does not replicate application volumes.
-An external datastore adds its own availability, TLS, capacity and backup owner;
-choose it for a concrete operational requirement, not simply the word production.
+Choose an external datastore only for a concrete operational need. Assign
+ownership of its availability, TLS, capacity and backups.
 
 Sources: [datastores](https://docs.k3s.io/datastore),
 [embedded etcd](https://docs.k3s.io/datastore/ha-embedded).

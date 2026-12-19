@@ -18,6 +18,10 @@ is paused development source excluded from the release package build.
 
 ## Desktop Host qualification
 
+The table records earlier builds. Vault 2.0.13 clarifies authority and recovery.
+Collaboration 0.5.6 corrects history truncation and reply guidance.
+Both require separate Host qualification.
+
 The macOS Desktop installation at version `0.2.3-alpha.2` ships that exact
 Host, plugin manager and session services. Its embedded CLI rejected the old
 RC-only engine declaration and rolled the disposable profile back. It accepted
@@ -240,8 +244,8 @@ native manager for profile installation, enable/disable, removal, and rollback.
 | Packed payload and checkout independence | `python3 -B -m unittest tests.test_dsh_package` | Deterministic archives, exact plugin inventory and runtime payload, no interpreter provisioning or subprocess |
 | Analytics behavior | Package-cwd `node --test *.test.mjs` | Synthetic SQLite data; not rendered/native acceptance |
 | Message Time behavior | Package-cwd `node --test test.mjs` | Synthetic events |
-| Session Collaboration ordinary-session visibility, waits, and task metadata | Package-cwd `node --test *.test.js` | Synthetic passive directory and session services, no real session or native delivery claim |
-| Vault UI/tool contracts | Package-cwd `node --test clipboard.test.mjs ui-contract.test.mjs recovery-ui.test.mjs` | Source/synthetic boundary, no real credentials |
+| Session Collaboration ordinary-session visibility, exact read limits, waits and task metadata | Package-cwd `node --test *.test.js` | Synthetic passive directory and session services, no real session or native delivery claim |
+| Vault UI/tool contracts | Package-cwd `node --test clipboard.test.mjs ui-contract.test.mjs recovery-ui.test.mjs tool-contract.test.mjs tool-diagnostics.test.mjs` | Source/synthetic boundary, no real credentials |
 | Private config-only generator | `python3 -B -m unittest tests.test_dsh_local_bundle` | No Python override, no profile file reads/writes |
 | Vault encrypted persistence and recovery | Package-cwd `node --test core/core.test.mjs backend.test.mjs recovery.test.mjs recovery-host.test.mjs host.test.mjs` | Isolated synthetic files only; legacy refusal, no real user data |
 | Private UI admission | Disposable packaged Desktop Host | Analytics bootstrap and Vault status succeed for the Desktop UI and reject an unrelated authenticated owner |

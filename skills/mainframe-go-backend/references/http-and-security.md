@@ -20,10 +20,9 @@ convenient response projection.
 
 Keep domain errors distinguishable with wrapping and `errors.Is`/`errors.As` so
 the transport can map them without string matching. Preserve cancellation and
-deadline causes. Log once at the owning boundary with stable request or
-operation identifiers; never log secrets, session material, authorization
-headers, signed URLs, or sensitive bodies.
+deadline causes. Follow the [logging baseline](../../mainframe-logging/SKILL.md)
+for failure ownership, correlation and redaction, including signed URLs and
+authorization headers.
 
-Use `httptest` for the actual handler and middleware boundary. Direct handler or
-store calls do not prove routing, authentication, origin checks, serialization,
-headers, or status mapping.
+Exercise the mounted router and middleware through [httptest](testing.md)
+to check origin, authentication, serialization, headers and status mapping.

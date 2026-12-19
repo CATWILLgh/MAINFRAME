@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 const text = name => readFile(new URL(name, import.meta.url), 'utf8');
 test('catalog has native display metadata and a self-colored icon', async () => {
   const pkg=JSON.parse(await text('package.json'));
-  assert.equal(pkg.version,'2.0.9');
+  assert.equal(pkg.version,'2.0.13');
   assert.deepEqual(pkg.engines,{dsh:'0.2.2-rc.1 || 0.2.3-alpha.2'});
   assert.equal(pkg.exports['./icon'],'./icon.svg');
   assert.ok(pkg.exports['./locale/*.json']);

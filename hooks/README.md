@@ -9,6 +9,9 @@ cross-product installation method lives in the
 The files in this directory define product-agnostic behavior; globally installed
 adapter copies supply native event names, payload and output encoding, paths,
 timeouts, registration, and permissions.
+The optional [Rust callback path](../docs/installation/native-hook-releases.md#local-desktop-acceleration)
+uses the same event and detector contracts. Keep source checks and differential
+fixtures current when changing an accelerated path.
 
 Automatic project checks must work after supported adapter installation and
 native activation, without additional consumer-project setup or agent invocation.
@@ -57,6 +60,12 @@ decision-relevant protection failure as a distinct non-blocking advisory rule;
 otherwise fail silently. Test both semantic findings and operational failures
 during adaptation.
 
+For grouped shell events, claim advice once per native operation. Recheck
+every guard even on replay. Separate script arguments, literal input/output
+redirects, comments and quoted data from executable commands. Honor simple
+short circuits across line breaks. Check later commands independently.
+Keep parsing bounded.
+
 An explicitly disabled hook produces no finding, state, injected context, or
 completion continuation. Its adapter must tolerate late callbacks and launch
 failures under the [hook component guide](../docs/installation/components/hooks.md#preserve-failure-behavior);
@@ -71,9 +80,9 @@ removing a registered executable is not a disable mechanism.
 | `mainframe-rg-short-replace` | `advisory` | Before a shell action, warn when an actual ripgrep invocation uses short `-r`, which selects output replacement rather than recursion | Stateless; adapter deduplicates duplicate delivery of one native event |
 | `mainframe-commit-secrets` | `guard` plus unavailable-check `advisory` | Before an agent-initiated `git commit`, block newly introduced high-confidence secret material; warn without blocking when the prospective commit cannot be inspected | Stateless |
 | `mainframe-commit-checkpoint` | `advisory` | After a successful native edit, remind the responsible agent to checkpoint a coherent verified part when editing has accumulated | Expiring hashes, counters and timestamps only |
-| `mainframe-code-quality` | Post-edit quality, security, and structure advisories plus an attributed-finding completion guard | Around a successful file edit, report new high-confidence residue, security findings, or a size-review threshold crossing; before completion, revalidate and block only attributed blocking findings | One private temporary JSON file per adapter namespace, native execution scope, and workspace |
+| `mainframe-code-quality` | Post-edit quality, security, and structure advisories plus an attributed-finding completion guard | After a successful edit, report new high-confidence residue, security findings or significant growth. Before completion, revalidate and block only attributed blocking findings. | One private temporary JSON file per adapter namespace, native execution scope, and workspace |
 | `mainframe-fallow-quality` | `advisory` | At a continuation-capable completion event after exact-scope TS/JS edits, report newly introduced structural findings or a decision-relevant unavailable check without blocking | Canonical detector is stateless; adapter may retain only bounded short-lived attribution state |
-| `mainframe-skill-reminder` | `advisory` | At a recognized operation, read or specialized role start, suggest one relevant readable skill without changing task authority | Expiring recipient/workspace hashes and skill identities; bounded suggestion count |
+| `mainframe-skill-reminder` | `advisory` | Group readable methods for a recognized operation, read or specialized role start without changing authority | Expiring recipient/workspace hashes and skill identities; bounded suggestion count |
 | `mainframe-subagent-selection` | `guard` | Before native subagent creation with selectable model and reasoning effort, reject omitted or implicit choices | Stateless |
 
 ## Adapt `mainframe-todo-limits`
@@ -199,8 +208,9 @@ consumer invocation. Its denial never quotes the credential name or value.
 For a direct `set`, a following unquoted shell control operator ends that
 invocation; the next command is not a positional credential value. Quoted or
 escaped operator literals remain arguments, and an actual extra value still
-causes a denial. A protected mode can have one trailing stdout redirection
-with one literal destination. This normalization applies only to `set`.
+causes a denial. Ignore trailing literal redirects for `set`. For `get`,
+comments, stdin and stderr redirects leave direct stdout exposure intact.
+Piping or redirecting stdout to a consumer is outside this standalone check.
 
 Keep the detector stateless and silent on allowed actions. It is deliberately
 not a shell parser, authorization mechanism, or credential sandbox. Protect
@@ -293,6 +303,8 @@ partial staging, nested pathspecs and repeated message options.
 
 Treat `mainframe-code-quality.py` as one component with these fixed effects:
 
+- a pre-edit suggestion to check an existing module with the same import stem
+  when creating a file, without reading that module or scanning the project
 - a post-edit advisory for newly introduced high-confidence quality residue;
 - a post-edit advisory for newly introduced high-confidence Ruff or Oxlint
   security findings;
@@ -308,11 +320,11 @@ Treat `mainframe-code-quality.py` as one component with these fixed effects:
   error styling, and missing integrity/CORS on supported external resources;
 - a post-edit advisory for newly introduced errors in shell scripts, GitHub
   Actions workflows, Kubernetes workloads, or recognized PostgreSQL migrations;
-- a post-edit advisory for Go code that discards rows or a connection from
-  `pgxpool` in a recognized pattern;
+- a post-edit advisory for discarded database resources, per-item and
+  adjacent repeat reads, and waits inside transactions or locks;
 - context-dependent Semgrep review advice that never blocks completion;
-- a `new-growth-pressure` structure advisory for a file or Python function that
-  crosses a conservative size-review threshold in the current edit;
+- a `new-growth-pressure` structure advisory on first crossing or substantial
+  further growth of a file or supported function;
 - a completion guard for attributed blocking findings that remain after a
   fresh scan.
 
@@ -351,13 +363,19 @@ advisory once to the recipient responsible for the edit. Do not call the compone
 unsupported extensions, paths outside the current workspace, or changes not
 made through the bound native event.
 
-Deduplicate native pre/post event redelivery. Preserve the first
-before snapshot for an operation and consume it through its matching success or
-failure event only once; a missing snapshot is unavailable attribution, not
-proof of a clean edit. A completion callback must not discard another in-flight
-operation's snapshot in the same scope. It can report unavailable attribution
-without blocking, while the matching post event or bounded expiry retains
-ownership of that snapshot.
+Preserve the first snapshot. Skip repeated pre-edit scans when a pending or
+completed operation is already visible. Never change permissions on a shared
+or linked state directory. Claim each operation before scanning its post
+event and publish the result once. Interrupted scans can retry. Completion
+must leave in-flight snapshots for the matching event or expiry. Check
+the current file against the captured revision and native edit evidence
+before assigning findings. Missing evidence or overlapping edits that
+prevent attribution permit only non-blocking advice. Carry a blocking finding
+across edits only while each verified starting revision matches the last
+attributed result. A matching fingerprint alone cannot restore ownership.
+Older records without a revision cannot block completion.
+If a matching finding already existed, report the increase and file without
+guessing which identical occurrence was added.
 
 From a documented continuation-capable completion event, call
 `check_completion`. Map a returned `block_reason` to native continuation of that
@@ -410,18 +428,113 @@ command references as prose. Ordinary comments, docstrings, `print`,
 extraction string-aware and conservative. Unsupported syntax or an unreadable
 boundary makes inspection unavailable and provides no finding.
 
-Keep `new-growth-pressure` inside this component because it consumes the same
-explicit path and before/after snapshot. Emit it immediately after the
-successful edit, never from the completion guard. A hand-authored code file
-crosses the review threshold only when it moves from at most 400 lines to more
-than 400; a Python function crosses only when it moves from at most 60 lines to
-more than 60. Count a new file or function from zero. Exclude SQL, skip function
-comparison when either Python snapshot cannot be parsed, and keep already-large
-files and functions silent. Bound the advisory and tell the recipient to review
-cohesion rather than mechanically split code to satisfy a number. These defaults
-are review pressure, not project policy; project-specific generated-file,
-complexity, and structural rules remain with the receiving project's own
-configuration and tooling.
+For a missing source path, check up to 32 adjacent entrypoints per operation.
+Match JS/TS counterparts by extension family, file versus directory index,
+Python packages and Rust module layouts. Skip links, expired budgets and
+ambiguous paths. Report the first candidate for import and reuse review.
+Other names and behavior still require a targeted search of callers and tests.
+
+Keep `new-growth-pressure` on the same successful edit and snapshot pair.
+It never blocks or runs at completion. Count physical lines, including blanks
+and comments. New files and functions start at zero. Compare only unambiguous
+named functions and methods with usable measurements on both sides.
+A confirmed missing file supplies an empty baseline. Preserve exact measurements
+of existing inputs. Skip the native growth parser for results shorter than
+the function threshold.
+
+| Scope | First review | Further review |
+| --- | --- | --- |
+| `CODE_EXTENSIONS` except SQL, plus `.phtml` and `.css` | Cross from ≤400 to >400 lines | +200 below 1200, +100 from 1200, +50 from 2000, +25 from 3000 |
+| Python via AST | Cross from ≤60 to >60 lines | 40 more lines |
+| Go, JS/JSX, TS/TSX, Rust, PHP, Java, Kotlin, Shell and CSS rules with [local native hooks](../docs/installation/native-hook-releases.md#local-desktop-acceleration) | Cross from ≤100 to >100 lines | 40 more lines |
+
+For Go, count from `func` through the closing brace. Match methods by
+[receiver base type](https://go.dev/ref/spec#Method_declarations) and name,
+independent of parameter names, pointer syntax and type arguments. Skip
+anonymous functions, blank names, declarations without bodies, ambiguous
+names such as repeated `init`, partial parses and reported syntax errors.
+This measures structure without resolving types or building the package.
+
+For Rust (`.rs`), count from visibility or the first function qualifier
+through the closing brace, excluding outer attributes. Include `async fn`,
+nested items and default trait bodies. Qualify by lexical scope and distinguish
+`Store::load` from `<Store as Cache>::load`. Keep concrete type names, masking
+impl parameters, lifetimes, literal values and macro inputs. Skip duplicate
+keys (including some specializations and `cfg` alternatives), declarations
+without bodies and closures. Never expand macros, resolve types or select
+features. A failed parse leaves file review intact.
+
+For PHP (`.php`, `.phtml`), count from the first modifier or `function`
+through the closing brace, including inline HTML but excluding attributes.
+Qualify functions by namespace even inside a method. Include the declaring
+class, trait or enum for methods. Match ASCII letters case-insensitively
+and preserve display spelling. Skip closures, anonymous-class methods,
+bodyless signatures, ambiguous names and files with `__halt_compiler()`.
+The parser recognizes short `<?` tags for legacy templates regardless of
+server configuration. XML prologs can prevent a reliable parse. Keep file
+advice on parse failure. Review `.phtml` for growth only, using remaining
+path slots after existing checks.
+
+For Java (`.java`) and Kotlin (`.kt`, `.kts`), count from the first modifier
+or declaration token after leading annotations through the body. Include
+Java record constructors, Kotlin secondary constructors with bodies, local
+functions, `suspend` and expression bodies. Distinguish overloads by lexical
+owner, parameter types, type parameter bounds and Kotlin extension receiver.
+Ignore parameter names and defaults. Skip anonymous classes and objects,
+lambdas, free-form test labels and bodyless declarations. Names are syntactic.
+Imports and type aliases are unresolved, so changing type spelling can reset
+growth history. No project code runs.
+
+For JS/JSX (`.js`, `.jsx`, `.mjs`, `.cjs`) and TypeScript (`.ts`, `.mts`,
+`.cts`, `.tsx`), count the callable from its syntax start through its body,
+including expression-bodied arrows. Use the lexical owner and binding name
+for declarations, variables, class members and object properties. Ignore
+bodyless overloads, dynamic keys and unbound callbacks. Use `default` for
+anonymous default exports. Follow the first argument of `memo`, `forwardRef`
+and `useCallback`, including nested calls and the `React.` prefix. These are
+spelling conventions, without import resolution. Aliases may be missed and
+same-named helpers may match. Do not infer framework identity.
+Keep [Fallow](#adapt-mainframe-fallow-quality) complexity and clone advice
+independent. A simple, long function can warrant a size review alone.
+
+For standalone CSS, count each style rule including its nested blocks.
+Match a hash of the selector and enclosing headers. Different media queries
+and layers stay separate. Header edits can restart tracking. Skip repeated
+keys. Show lines only and check scope, cascade and specificity before reuse.
+For `.sh` and `.bash`, measure named functions through the end of their body.
+Skip heredoc text and unsupported interpreters. Preserve quoting, status
+and traps. ShellCheck and modern web checks keep their separate roles.
+
+For the first file reported for growth, compare matching bodies at the
+suggested lines. [Native review](../docs/installation/native-hook-releases.md#local-desktop-acceleration)
+supports Go, JS/TS, Rust, PHP, Java and Kotlin. Go and JS/TS can also
+suggest separate reference groups. Python compares distinct module functions
+or methods of one plain class on bounded production files. Reuse the growth
+parse for single-file edits. Only line numbers survive that comparison. These matches may
+predate the edit. Check callers, shared state and dynamic references before
+extracting anything. A missing pair cannot establish uniqueness or cohesion.
+
+For already large code, measure net growth from the first observed size or
+the last reported size. Pick the step from that baseline, subtract reductions
+and restart from a new low.
+Report a large jump once within the existing row and message bounds.
+Advise tracing callers, reusing an existing owner and separating independent
+responsibilities. Line counts alone cannot justify splitting cohesive code.
+For test paths, group cases by behavior and preserve visible assertions and
+isolated fixtures. Path conventions are hints. SQL, configuration and
+standalone markup retain their own checks.
+
+These are local review defaults. [ESLint](https://eslint.org/docs/latest/rules/max-lines)
+and [Checkstyle](https://checkstyle.org/checks/sizes/filelength.html) use different
+file limits. Consider complexity and nesting alongside length, as in the
+[Linux function guidance](https://docs.kernel.org/process/coding-style.html#functions).
+
+Carry unreported growth only across matching content revisions in the same
+adapter, workspace and execution scope. Keep at most 64 recent paths and 32
+baselines per path as hashes, counts and timestamps. Restart after an hour of
+inactivity, missing continuity or eviction. Intervening writes inside one
+snapshot pair cannot be distinguished. The numbers describe observed file
+changes, not individual authorship.
 
 For Python files, run Ruff in isolated, no-cache, ignore-noqa mode. Keep security
 rules `S102`, `S307`, `S506`, `S602`, `S605`, `S501`, and `S324`. Discard Ruff's
@@ -437,6 +550,37 @@ Select `no-eval`, `no-new-func`, `no-script-url`, and `no-implied-eval`
 for security and `no-unsafe-finally` and `no-async-promise-executor` for review.
 Supply the canonical read-only `setTimeout`, `setInterval`, and `window` globals
 so `no-implied-eval` works without consuming project lint settings.
+
+Within one edit pass, [batch](quality/scan_batch.py) up to eight snapshots
+and 64 KiB of source per invocation. Keep Oxlint test and regular rules
+separate. Match the reported file count and exact generated filenames.
+Group native function metrics by independently verified dialect. Recheck
+each snapshot before reuse. Retry ambiguous output individually within
+the original deadline.
+
+Concurrent edits in one private adapter profile and workspace may
+[share a scanner launch](quality/scan_peers.py). Stop collecting at eight
+distinct targets or 16 callers, whichever comes first. Scan exact duplicates
+once and return the validated result to each caller. Single-file inputs
+are limited to 8 KiB each. Match pre/post phase, launcher,
+runtime search paths, suffix and full ordered rule configuration. Keep
+Oxlint test rules separate. For existing two-to-eight-file JS/TS patches,
+share an Oxlint batch only when its ordered generated names and all
+contents match. Keep Fallow audits and completion checks independent.
+
+Use temporary owner-only FIFOs. Wait 28 ms for peers, release the election
+lock before scanning and cap shared work at two seconds, reserving 2.85
+seconds for individual checks and security recovery. Late leaders leave
+unclaimed requests for peers. During the reserve, followers can consume
+an already buffered reply without waiting. Recompute the Oxlint batch
+timeout after a missed exchange to preserve 0.8 seconds for individual
+fallback. Reject missing or foreign targets, partial replies and changed
+launchers. Require the exact
+[Semgrep target manifest](quality/semgrep_batch.py). On failure or limited
+capacity use normal scanning within the original deadline. Each caller
+interprets its own diagnostics, verifies revisions and owns its receipts,
+notices and completion decisions. Never persist inputs or results for reuse.
+
 In `*.test.*`, `*.spec.*`, and `__tests__/` sources, use Oxlint's
 `vitest/valid-expect` rule for the async assertion syntax shared by Jest
 and Vitest. Report only unawaited assertions whose result is clearly
@@ -453,21 +597,169 @@ new files, without project configuration. Report only newly introduced
 findings. Completion revalidation keeps the security rules and leaves the
 correctness rules advisory.
 
-Run Semgrep only on candidate files. JavaScript and TypeScript retain their
-embedded checks for dynamic child-process execution and disabled TLS
-verification. For an edited `.go` file containing the pgx v5 pool import and a
-candidate discard, check explicit discarded results from `Query` or
-`Acquire` on a recognizable pool. The Go scan uses Semgrep's native
-CLI, a one-second deadline, and the before/after file snapshots. Its scope is
-the explicit discard patterns in that file. It does not trace a result through
-other files or prove that every exit from a function closes it.
+Keep Semgrep advice for dynamic child-process commands and disabled TLS
+verification on JavaScript and TypeScript candidates.
+
+### Database and lock advice
+
+Compare only completed channels on the same edited path. Group new locations
+by file and message. Report a potential cost or ownership issue. Verify the
+actual path before changing release, batching or transaction boundaries.
+
+| Owner | Direct evidence in the edited snapshot |
+| --- | --- |
+| [Python](quality/python_database.py) | SQLite, Psycopg and asyncpg connections, pool checkouts and bound lookups. HTTP or sleep in explicit Psycopg/asyncpg transaction or threading/asyncio lock contexts. |
+| [JavaScript and TypeScript](quality/node_database.py) | Visible pg pool/client or Prisma construction. Lost pg checkouts, serial for-of or repeated awaited lookups, fetch or promise timers in explicit transactions. |
+| [Rust](quality/rust_database.py) | Ignored SQLx begin or commit results, bound fetches and direct waits in SQLx transactions or with Tokio guards. Automatic rollback alone implies no leak. |
+| [Java, Kotlin and PHP](quality/statement_database.py) | Dropped JDBC connections or PDO prepares, prepared point reads, selected synchronous calls after a JDBC write with autocommit disabled or a PDO transaction start. |
+| [Go](quality/go_database.py) | See the resource, read and wait patterns below. |
+
+[SQL access advice](quality/sql_access.py) checks direct literal single-table
+reads on known clients. Review ordered pages skipping 10,000 or more rows
+and `ORDER BY random() LIMIT n`. This threshold selects reviews, not a query
+budget. Skip dynamic SQL, joins and wrappers. For Node, require plain
+single or double quotes. Verify
+[actual plans and result semantics](../skills/mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
+No database access or separate analyzer pass is required.
+
+Python shares one successful parse per single-file edit across docstrings,
+growth and eligible deferred checks. Revalidate the source revision first.
+Release trees between files and edits. Python database analysis covers up to 128,000 characters and
+fewer than 8,000 newlines. Other stacks share eight native Semgrep slots per private
+adapter state directory. Use up to two seconds per native invocation
+inside the five-second edit budget. Defer DB work until
+core checks finish and verify the source revision. For simultaneous JS/TS
+security and advisory candidates, combine at the earlier security check.
+Combined and standalone security scans use the same slots. Stop waiting
+for an individual slot with 0.8 seconds left when security applies.
+This limits waiting only. A late scan can exhaust the budget. A shared
+Semgrep attempt already excludes the last 2.85 seconds of the edit, so
+stop waiting 250 ms before its own cutoff.
+If the native scan fails, try the standard security parser once within the
+remaining budget. Run each Semgrep CLI in a private process group. On
+timeout or interruption, signal the group while the launcher is unreaped so a
+[separate core](https://github.com/semgrep/semgrep/blob/v1.164.0/cli/src/semgrep/core_runner.py#L431-L486)
+in that group cannot keep scanning. If the launcher was already reaped,
+skip the signal to avoid a reused group ID. Discard timed-out output.
+Never retry a failed combined scan as two separate native scans.
+Unrecognized clients, dynamic SQL, wrappers and indirect handoffs need review.
+
+Reuse the Go slot names across upgrades. Only scanner launchers occupy
+slots. Shared single-file Oxlint launches use the same ten slots as
+independent JS/TS post-edit launches per adapter state directory.
+Independent launches wait until three seconds remain in the original
+five-second budget, then proceed even without a slot. Keep the
+Semgrep limit independent. For a single-file security candidate, overlap
+Oxlint with Semgrep under the same deadline, then merge in Oxlint-first
+order. Fall back to serial execution if thread creation fails. Both pools
+use short-lived directory locks outside the state writer. Check all slots
+on entry and in the last 25 ms, rotating through pairs in between.
+A dead owner releases capacity. Scan expiry
+reports unavailable coverage once per scope.
+
+| Go API | Review explicit discards of |
+| --- | --- |
+| [database/sql](https://pkg.go.dev/database/sql) | Connections, prepared statements, transactions, rows and unscanned single rows, including context variants |
+| [pgx v5](https://pkg.go.dev/github.com/jackc/pgx/v5) and [pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool) | Pool acquisitions, transactions, rows, unscanned single rows and batch results |
+
+Match blank resource assignments and narrow assign-discard-return sequences.
+Suppress the latter when a prior binding, defer or callback makes cleanup
+uncertain. Skip ambiguous import names, dot imports and unknown types. Bare calls,
+constructor inference, transfers across files and cleanup on arbitrary paths
+are outside this check. A finding cannot establish pool saturation or query cost.
+
+The Go rules also flag potential N+1 reads when a
+range element, field, indexed value or scanned row key feeds a typed lookup.
+Check adjacent `QueryRow` / `QueryRowContext` scans for the same simple key
+and literal lookup outside loops. Require a narrow SELECT with parameterized
+equality predicates. Skip dynamic SQL, locks, pagination, prepared statements
+without visible SQL and unknown receivers. Neither equal inputs at runtime
+nor safe caching follows from syntax.
+Verify query count and freshness with the [database cost method](../skills/mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking).
+
+In the same scan, flag synchronous [HTTP](https://pkg.go.dev/net/http) calls
+and direct `time.Sleep` or `<-time.After` waits with [explicit durations](https://pkg.go.dev/time)
+of at least a second. Exclude timer creation and `select` timeouts. Require
+the same block after a checked `Begin` or `BeginTx`, or a typed
+[`Mutex` or `RWMutex`](https://pkg.go.dev/sync) acquisition. Report the wait,
+including when cleanup is deferred. Skip visible releases, simple handoffs,
+deferred calls and goroutines. Wrappers, inferred durations and arbitrary
+control flow need review. Measure [hold time and progress](../skills/mainframe-testing/references/transactions.md#bound-contention-and-prove-progress)
+before changing boundaries. An open transaction alone proves neither row
+locking nor excessive latency.
 
 Semgrep runs the selected embedded rules locally with one job, bounded file
 and memory limits, disposable settings, version checks disabled, and metrics
 off. Findings are review advice and stay outside completion revalidation.
 
+### Object structure advice
+
+Review an object when at least eight substantial methods include two groups
+of three or more linked by explicit member use within each group. Short
+helpers and method calls can connect them. Inspect callers, shared state and
+implicit references before proposing a boundary. This local heuristic uses
+[connected components](https://www.isys.uni-klu.ac.at/PDF/1995-0043-MHBM.pdf#page=9)
+and cannot establish separate responsibilities. Skip test paths.
+
+Python uses the existing growth AST for plain classes. Other backend dialects
+use bounded method spans and direct receiver accesses from the shared Semgrep
+pass. Count methods with access on two lines. Skip ambiguous spans, duplicate
+methods, missing links and dynamic receiver forms. Only explicit references
+are visible, particularly for Java and Kotlin. Keep identifiers out of messages
+and persisted evidence. Skip sources above 128,000 characters, and native
+candidates above 512 opening braces or 1,024 possible selectors.
+
+### Resource cost advice
+
+Use the same bounded pass for resource findings. Compare cost and structure
+only across covered snapshots. Skip comment-only changes and sources over
+128,000 characters for these checks. Narrow syntax filters can miss intervening
+comments or complex expressions. Reject Semgrep reports above 2,000,000 bytes
+before parsing. See the [local measurements](../.docs/hooks/resource-cost.md).
+
+Direct per-item sends, simultaneous checkouts from the same pool and repeated
+client construction warrant checking [peak work and pool waits](../skills/mainframe-testing/references/performance.md#bound-work-before-dispatch).
+Require known operations. A loop or join alone proves no capacity problem.
+
+- Go checks typed pool use, goroutine launches and new pools or transports.
+- JS/TS checks pg clients and direct mapped fetches. Python checks asyncpg
+  and HTTPX with the same AST as database advice.
+- Rust checks SQLx checkouts and reqwest client construction. JVM checks
+  HttpClient creation. PHP checks bulk cURL handle registration.
+
+Check growing input before changing repeated work. Go, Python and JS/TS
+flag selected same-collection searches and sorting after each append. PHP
+covers same-array searches. Go, Rust, Java and Kotlin check recompiled
+literal patterns. Preserve equality, first matches, error timing and order.
+
+For queue drains, check repeated tail copies in Go and JS/TS and front
+removal in known Python lists, Rust vectors, JVM array lists and PHP arrays.
+Require a narrow loop over the same collection. Cheap Go reslices and a JS
+`shift()` alone do not qualify. Check movement, retained storage and aliasing
+before replacing the data structure.
+
+For memory, check direct whole-file or result buffering and repeated
+copying of a growing result. Node file copies require literal paths or
+string-typed parameters. Inspect [peak live data](../skills/mainframe-testing/references/performance.md#bound-live-data)
+and resource lifetimes. Syntax cannot establish input size.
+
+Check explicit timeout and cancellation loss, including discarded Go
+cancel functions, Node timeout races, swallowed Python or Kotlin cancellation,
+ignored Java interrupts, detached Tokio tasks and disabled cURL transfer limits.
+Go, Node and Python also check immediate retry loops. A missing local timeout
+alone does not establish an unbounded operation. Verify outer deadlines.
+
+Check [shared dispatch](../skills/mainframe-testing/references/provider-queues.md)
+when a fresh gate covers an individual send, work starts before admission,
+or separate Node queues launch the same request. Check cURL multi completion
+before consuming results. These local patterns cannot prove quota identity,
+cross-replica coordination or a dependency between arbitrary requests.
+
+### File-specific checks
+
 Run the file-specific analyzers against the exact before and after source text
-in an isolated temporary directory. Bound each invocation to one second.
+in an isolated temporary directory. Use the analyzer-specific limits above
+and bound the following file checks to one second each.
 Use static diagnostic descriptions and compare only new findings. See
 [the tested runtime versions](../installer/runtime.py) and
 [the executable tests](tests/test_code_quality.py).
@@ -482,7 +774,7 @@ Use static diagnostic descriptions and compare only new findings. See
 | actionlint | `.github/workflows/*.yml` and `.github/workflows/*.yaml` at the repository root. | Workflow YAML or schema errors, missing or cyclic job dependencies, and invalid identifiers, expressions, conditions, or matrices. |
 | KubeLinter | Plain Kubernetes deployment, stateful set, and daemon set YAML with a container specification. Skip Helm templates and recognized Kustomize overlays and patches. | A workload selector that does not match its pod template, or a container without a readiness probe. Check service selectors and routes against the rendered manifest set. |
 | Squawk | Versioned `.sql` migrations under a PostgreSQL Prisma lock, PostgreSQL Drizzle journal, or the embedded CSS migration layout. | Destructive drops, cascading truncation, type changes, ordinary index creation/removal/rebuilding, overlong SQL identifiers, SQL parser diagnostics, immediate constraint validation, required columns, rewrite-prone defaults, rolling-deployment renames, missing lock timeouts, and concurrent index operations inside an explicit SQL transaction. |
-| Modern web rules | `.html`, `.htm`, `.css`, JS/TS module extensions, JSX/TSX, Vue and Svelte. Use isolated snapshots, Modern Web Guidance's AST/DOM/CSS parser APIs, and the official Svelte compiler for Svelte templates. | Maintained `ime-safe-enter-submit`, `validate-input-after-interaction`, and `secure-external-subresources` rules. |
+| Modern web rules | `.html`, `.htm`, `.css`, JS/TS module extensions, JSX/TSX, Vue and Svelte. Use isolated snapshots, Modern Web Guidance's AST/DOM/CSS parser APIs, and the official Svelte compiler for Svelte templates. | IME, validation, external resources and local transition and control reuse advice. |
 
 These migration findings are advisory, attributed to the current edit, and
 deduplicated against its before snapshot. Connection-setting advice follows
@@ -511,7 +803,9 @@ hook suite. Native delivery and live database behavior remain separate evidence.
 
 Modern Web Guidance runs only for candidate syntax in an addressed web file.
 Skip generated/vendor/build paths, minified bundles, and recognized JS test
-files. The scanner receives one temporary snapshot, with telemetry and file
+files. Check small JS/TS snapshots for relevant guides during the initial
+read. An expired web budget does not affect a known non-candidate.
+The scanner receives one temporary snapshot, with telemetry and file
 logging disabled and no project configuration. Limit its input to 128 KB and
 2000 characters per line, and read at most 2 MB of JSON from a private temporary
 stdout file. Keep all child temporary files inside the snapshot directory so
@@ -522,7 +816,7 @@ within the unchanged shared scan budget. Include upstream-supported tagged
 `css` templates in JS/TS files. Keep output in the ordinary combined advisory. A reached
 bound or unavailable scanner emits one deduplicated availability notice.
 An expired scan deadline is identified in that notice.
-For standalone CSS, the hook can load the same CSS parser directly
+For validation-only standalone CSS, the hook can load the same CSS parser directly
 and apply the existing matcher. Embedded styles, potentially excluded sources,
 and launchers without this capability use the full scanner. Exercise the
 content and attribution contract with [the web hook tests](tests/test_web_quality.py).
@@ -543,6 +837,17 @@ static coverage. Reached unsupported control flow or an exhausted AST budget
 reports unavailable. Version the web channel when semantics change so old
 snapshots cannot attribute inherited findings to a new edit. A clean static
 result does not replace affected browser interaction checks.
+The maintained rules are `ime-safe-enter-submit`, `validate-input-after-interaction`
+and `secure-external-subresources`. Two MAINFRAME advisories use the same parsers.
+
+- `explicit-transition-properties` reviews a transition shorthand starting
+  with `all` and an explicit positive duration. It cannot infer runtime motion.
+- `review-control-reuse` reviews styled native buttons, inputs, selects and
+  textareas in JSX/TSX with a matching control import in that file. Exclude
+  type-only imports, obvious icon imports and literal hidden inputs. Check
+  semantic fit before changing the control. This does not resolve imports,
+  prove duplication or judge visual quality.
+
 Broader modernization uses the [frontend method](../skills/mainframe-frontend/references/modern-web.md).
 
 The code-quality hook uses its existing edit events and configured analyzer
@@ -586,16 +891,44 @@ state is required, keep it outside the receiving repository, key it by a fixed
 adapter namespace plus native session and workspace identities, use atomic
 replacement and locking, expire abandoned state, and never retain source or
 diff text. Reuse the proven state mechanics of `mainframe-code-quality` when practical;
-do not merge the semantic components or inventory rows.
+do not merge the semantic components or inventory rows. The Desktop adapters
+claim a scan for 30 seconds and recheck file identity, timestamps and addressed
+bytes before sending findings.
+Grouped callbacks give one live process the quality, Fallow and checkpoint
+channels per operation. Concurrent copies skip without waiting or holding
+a shared database writer. Process exit releases the group lock. An interrupted
+quality scan can retain its own lock for 60 seconds. A claim before a crash
+does not prove delivery.
 
 The detector runs Fallow with the diff on standard input and reports
 newly introduced findings that intersect the supplied paths. It reports
 an unused file only when the adapter also supplied whole-file ownership. Mark
 verified file creation with a `/dev/null` before path. If Fallow cannot resolve
 `HEAD`, use `health --complexity` for a single verified new file within the
-same timeout. This mode reports measured complexity. Import graphs and clone
-comparisons use the ordinary audit once a Git baseline exists. Output
-is limited to six rows of at most 240 displayed characters, including middle
+same timeout. Go straight to this complexity check for one verified creation
+clearly outside Git. Keep audit first for uncertain discovery or Git overrides.
+With a Git baseline, audit preserves import graphs and clone comparisons.
+For one line replaced in a diff of at most 1 KiB, without whole-file ownership
+or a Fallow Impact store, the verified 2.92.1 launcher can check the current tree first
+with `--gate all`. Only a complete report with no candidate in any relevant
+category can end the check early. Ignore unused files on partial edits.
+Never emit findings from this pass. Candidates need a full `new-only` audit
+within the remaining time. Keep both passes under one deadline and treat
+failed attribution as unavailable. Other launchers keep the original audit.
+Default `GIT_OPTIONAL_LOCKS` to `0` for analyzer children.
+On macOS, resolve system Git once per audit with `xcrun --find git`. Only
+Fallow and its children see the temporary Git link. Preserve custom Git paths.
+
+The verified 2.92.1 launcher handles the audit's worktree commands in a
+private directory outside the project. Git reads HEAD into a separate index
+and checks out the baseline there. Fallow still compares both trees. Reuse
+successful path lists only within that process and project root. Remove
+the snapshot and path lists on exit. On timeout, stop the child process
+group before cleanup. Unknown worktree commands fail the check. Keep stock
+behavior for explicit probes, incompatible launchers, relative search paths
+or unavailable private storage.
+
+Limit output to six rows of at most 240 displayed characters, including middle
 elision that preserves the path prefix and diagnostic suffix. Neutralize control
 characters. Put verification, non-blocking effect, and scoped issue routing
 before findings, including the creation fallback, so native composite limits
@@ -640,12 +973,16 @@ untracked file bodies or bulk source diffs to fill gaps in native input.
 The default thresholds are 25 successful edit operations or 2000 estimated
 touched lines since the observed HEAD or previous reminder. Emit a short native
 advisory only after crossing a threshold and confirming uncommitted Git changes
-through bounded metadata-only status. A clean worktree resets accumulation. Reset counters when Git HEAD changes,
-including the first commit; deduplicate callbacks atomically, isolate scopes and
-repositories, and allow another reminder only after fresh threshold crossing
-and at least 10 minutes. Counters saturate; state has a six-hour TTL and bounded
-scope/event capacity; expired rows are pruned on a subsequent observation,
-without a background process. Retain no raw IDs, paths, commands or source text.
+through bounded metadata-only status. Check literal touched paths when
+available. A clean last path alone cannot trigger advice or erase prior work
+in a dirty tree. Run Git outside the write transaction and recheck HEAD and
+counters before claiming the reminder. A delayed positive check can consume
+only its own accumulated edits. Preserve later increments. Start fresh on a
+clean tree or HEAD change, including the first commit. Deduplicate atomically
+per scope and repository. Require a new threshold crossing and at least ten
+minutes before reminding again. Bound counters, scopes and events. Prune
+expired state on subsequent observations after six hours. Retain no raw
+IDs, paths, commands or source text.
 
 The reminder cannot establish that work is finished or that a diff belongs to
 the agent. It directs the agent to select and verify a coherent owned part,
@@ -670,6 +1007,22 @@ prove a live app has trusted or activated it.
 
 ## Adapt `mainframe-skill-reminder`
 
+After confirmed delegation, remind the caller to verify the result against
+the original goal and check combined effects. On Codex Desktop 0.177.1 and
+0.177.4 use [the V2 spawn post event](../docs/installation/native/codex.md#desktop-01774-delegation-advice).
+Require the returned child path to match the requested task. Missing caller
+context, failure or ambiguous evidence stays silent. Deliver fixed text once
+per caller, session, working directory and turn, including nested callers.
+Use the existing expiring hash store with a separate claim so this consumes
+no skill suggestions. Never copy the assignment or child metadata into
+advice or state. This reminder cannot enforce review.
+
+On [ZCode Desktop 4.2.0.11320](../docs/installation/native/zcode-evidence.md#desktop-42011320-hook-transport)
+send the same text to the primary caller once per session and turn.
+Match successful `Agent` or `Task` results at background launch or
+foreground completion. Ordinary children have no hook runner. Use the
+existing private event store and keep failed or ambiguous calls silent.
+
 This advisory suggests a readable relevant method at a recognized work boundary. The canonical
 parser extracts bounded literal file/directory targets and conservative skill
 candidates without IO or execution. The adapter owns workspace context, catalog
@@ -684,8 +1037,8 @@ pre-tool callback does not prove that the model reconsidered its first submitted
 operation. Reject a known failed read outcome; raw output may leave success unknown.
 Require a session identity and tool-operation identity for tool events, and a
 child identity for role-start events; distinguish child `agent_id` from root. Literal absolute targets remain useful without a workdir. For relative
-reads, a unique explicit literal workdir from bounded recent native transcript
-arguments can supply an advisory hint, not exact operation attribution. Unknown,
+reads, prefer the matching native call. Otherwise require recent matching
+arguments to agree on a literal workdir. This is only an advisory hint. Unknown,
 dynamic, conflicting or nonlocal execution contexts stay silent. Never treat
 session cwd as shell cwd by default. The bounded hint parser reads only the native
 transcript tail in memory, retains no source/commands/output and fails silently
@@ -698,27 +1051,51 @@ invocation-policy metadata stays silent; the bounded fallback accepts only a
 simple explicit opt-in mapping, rather than guessing YAML semantics.
 A uniquely identified project engineering skill must be bound by project guidance.
 Testing routes to the implementation method, not automatically to test audit.
-React candidates need package and application-entry evidence; standalone
-component libraries and React Native stay silent. Source profiles use bounded
+Go, Python and TypeScript backend suggestions include one conditional reminder
+about transaction safety, database cost, shared API quotas and dependent calls.
+This uses existing read and role candidates without inferring a database or provider.
+React candidates need package and application-entry evidence. Standalone
+component libraries and React Native stay silent. A frontend suggestion
+points to sibling components and visual verification. For one confirmed
+React read, mention up to four package-relative markers without reading
+their contents. Check `.docs/DESIGN.md` and `DESIGN.md` in the package and
+its worktree before component and theme markers. Role starts have no source attribution.
+Source profiles use bounded
 reads of relevant non-secret source and nearest package metadata. At most eight
 targets are profiled; symlinks, fixtures, generated files and obvious credential
 files stay silent. Do not infer a backend from a language extension alone. Unknown domains remain governed by ordinary proactive selection.
 
-Send one brief conditional suggestion. Deduplicate by session, recipient,
+Group independent literal actions and unambiguous file matches in one
+conditional message per event. Include each method path once and count each suggestion
+against the shared limit. Never wait for another event or defer a guard.
+Ambiguous source profiles stay silent. On exact role starts name the
+method already required by that role. Deduplicate by session, recipient,
 workspace and skill or operation, with at most three suggestions per scope and
 seven-day expiry. Explicit PostgreSQL or K3s backup commands get one lifecycle
-note. Named Argo CD release commands and explicit scaling of a workload to zero
-share one continuity note per scope. A named OpenSpec apply instruction request
+note. A named Argo CD diff suggests the method only.
+Named sync or rollback, supported Kubernetes or Helm changes and scaling
+to zero share one continuity note. Literal pushes to stage, staging, prod or
+production prompt a trigger check. Explicit GitLab or GitHub CLI retries
+prompt a partial-effects check. Neither establishes that a release is running.
+A named OpenSpec apply instruction request
 gets one note on challenging material risks, acceptance evidence, and live-operation authority. These fixed notes point to a readable
-method and remain useful after an explicit skill read. An explicit read attempt
-suppresses the generic skill suggestion and establishes awareness only. Raw
+method and remain useful after an explicit skill read. Either a delivered
+note or an explicit read attempt suppresses the generic suggestion. Raw
 output cannot prove read success; never parse content as a status envelope. Bounded private state contains hashes and skill identities,
 fixed operation keys, and expiry, never source or raw native IDs. Disable/missing identity/state failures are silent;
 a cached launcher must remain harmless after files are retired. Native receipt
 and useful application require separate observations from a successful callback.
 
-The maintained Codex adapter delivers this advisory. ZCode reports it as
-unsupported because callback payloads lack effective skill policy. The
+Run `python3 -B -m unittest tests.test_hook_context` locally or in CI for
+message bounds, overlapping edits and concurrent delivery. At 2, 10, 25 and
+50 recipients sharing SQLite storage, each gets an independent budget and
+one receipt per event. Also race 49 copies against one paused post-edit
+callback. Require one grouped response and independent progress on another
+operation. Bound lock acquisition before writes. Exhaustion skips advice.
+
+The maintained Codex adapter delivers skill suggestions. ZCode lacks
+effective skill policy in callbacks, so only delegation advice is available
+on the reviewed 4.2 build. The
 [native binding table](skill-reminder-routing.md#native-bindings) gives the
 timing, identity requirements, and verification boundary.
 

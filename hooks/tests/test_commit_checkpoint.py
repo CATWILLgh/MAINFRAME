@@ -40,9 +40,54 @@ class CheckpointTests(unittest.TestCase):
         self.assertIn('Conventional', self.observe('crossing'))
         self.assertIsNone(self.observe('crossing', HOOK.LINE_THRESHOLD))
 
+    def test_unrelated_dirty_path_does_not_trigger_ignored_edit(self):
+        (self.repo / ".gitignore").write_text("ignored.txt\n")
+        ignored = self.repo / "ignored.txt"
+        ignored.write_text("x\n" * 2500)
+        def edit(path):
+            return HOOK.observe("agent", str(self.repo), path.name, 2500, state_root=self.state, paths=[path])
+        self.assertIsNone(edit(ignored))
+        self.assertIsNone(HOOK.observe("agent", str(self.repo), "tiny", 1, state_root=self.state,
+                                       paths=[self.repo / "work.txt"]))
+        self.assertIn("Commit checkpoint", edit(self.repo / "work.txt"))
+
+    def test_clean_last_path_preserves_earlier_accumulation(self):
+        self.observe("owned", 1999)
+        self.assertIsNone(HOOK.observe("session", str(self.repo), "net-zero", 1, state_root=self.state,
+                                       paths=[self.repo / "missing.txt"]))
+        self.assertIsNotNone(self.observe("more", 1))
+
+    def test_slow_old_identity_cannot_replace_later_counter(self):
+        with patch.object(HOOK, "_git_identity", return_value=(str(self.repo), "new")), patch.object(
+                HOOK.time, "time", return_value=200):
+            self.observe("new", 1999)
+        with patch.object(HOOK, "_git_identity", return_value=(str(self.repo), "old")), patch.object(
+                HOOK.time, "time", return_value=100):
+            self.assertIsNone(self.observe("late", 1))
+        with patch.object(HOOK, "_git_identity", return_value=(str(self.repo), "new")), patch.object(
+                HOOK.time, "time", return_value=201):
+            self.assertIsNotNone(self.observe("after", 1))
+
     def test_large_single_edit_reminds_even_before_first_commit(self):
         self.assertIn('Commit checkpoint', self.observe('large', HOOK.LINE_THRESHOLD))
         self.assertIsNone(self.observe('next', HOOK.LINE_THRESHOLD))
+
+    def test_git_identity_uses_one_read_for_a_born_head_and_two_for_unborn(self):
+        self.repo = self.repo.rename(self.repo.with_name('repo\npath '))
+        nested = self.repo / 'nested'
+        nested.mkdir()
+        with patch.object(HOOK.subprocess, 'run', wraps=subprocess.run) as git:
+            branch = self.git('symbolic-ref', 'HEAD').strip()
+            git.reset_mock()
+            self.assertEqual(HOOK._git_identity(str(nested)),
+                             (str(self.repo.resolve()), 'unborn:' + branch))
+            self.assertEqual(git.call_count, 2)
+
+            self.git('commit', '--allow-empty', '-qm', 'chore: fixture baseline')
+            head = self.git('rev-parse', 'HEAD').strip()
+            git.reset_mock()
+            self.assertEqual(HOOK._git_identity(str(nested)), (str(self.repo.resolve()), head))
+            self.assertEqual(git.call_count, 1)
 
     def test_cooldown_requires_new_accumulation_not_just_elapsed_time(self):
         with patch.object(HOOK.time, 'time', return_value=1000):
@@ -72,6 +117,76 @@ class CheckpointTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(other), 'init', '-q'], check=True)
         (other / 'work.txt').write_text('dirty\n')
         self.assertIsNotNone(HOOK.observe('session', str(other), 'large', HOOK.LINE_THRESHOLD, state_root=self.state))
+
+    def test_dirty_crossing_survives_later_clean_path_without_blocking_its_status(self):
+        from threading import Event
+        dirty, clean, release = Event(), Event(), Event()
+        def changes(root, paths=()):
+            if paths == ["work.txt"]:
+                dirty.set()
+                clean.wait(3)
+                return True
+            if paths:
+                clean.set()
+                release.wait(3)
+                return False
+            return True
+
+        def edit(path, lines):
+            return HOOK.observe("scope", str(self.repo), path, lines, state_root=self.state, paths=[self.repo / path])
+        with patch.object(HOOK, "_has_changes", side_effect=changes), ThreadPoolExecutor(2) as pool:
+            first = pool.submit(edit, "work.txt", HOOK.LINE_THRESHOLD)
+            try:
+                self.assertTrue(dirty.wait(2))
+                last = pool.submit(edit, "clean.txt", 1)
+                self.assertTrue(clean.wait(2))
+                self.assertEqual(first.result(2), HOOK.MESSAGE)
+            finally:
+                release.set()
+            self.assertIsNone(last.result(2))
+
+    def test_old_dirty_status_cannot_claim_new_work_after_clean_reset(self):
+        from threading import Event
+        first, later, release, finish = (Event() for _ in range(4))
+        def changes(root, paths=()):
+            if paths == ["first"]:
+                first.set()
+                release.wait(4)
+                return True
+            if paths == ["later"]:
+                later.set()
+                finish.wait(4)
+                return True
+            return False
+
+        def edit(path, lines):
+            return HOOK.observe("scope", str(self.repo), path, lines, state_root=self.state, paths=[self.repo / path])
+        with patch.object(HOOK, "_has_changes", side_effect=changes), ThreadPoolExecutor(2) as pool:
+            try:
+                stale = pool.submit(edit, "first", 2000)
+                self.assertTrue(first.wait(2))
+                self.assertIsNone(edit("clean", 1))
+                current = pool.submit(edit, "later", 2500)
+                self.assertTrue(later.wait(2))
+                release.set()
+                self.assertIsNone(stale.result(2))
+            finally:
+                release.set()
+                finish.set()
+            self.assertEqual(current.result(2), HOOK.MESSAGE)
+
+    def test_git_status_never_holds_writer_and_stale_result_cannot_reset_another_head(self):
+        database = self.state / 'commit-checkpoint.sqlite3'
+        def changes(root):
+            with closing(sqlite3.connect(database, timeout=0)) as con, con:
+                con.execute('BEGIN IMMEDIATE')
+                con.execute("UPDATE counters SET head='new-head', edits=4")
+            return True
+
+        with patch.object(HOOK, '_has_changes', side_effect=changes):
+            self.assertIsNone(self.observe('large', HOOK.LINE_THRESHOLD))
+        with closing(sqlite3.connect(database)) as con:
+            self.assertEqual(con.execute('SELECT head, edits FROM counters').fetchall(), [('new-head', 4)])
 
     def test_concurrent_duplicate_delivery_counts_once(self):
         self.observe('initialize')

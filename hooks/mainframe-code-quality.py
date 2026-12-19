@@ -4,6 +4,7 @@
 This is the canonical, product-neutral implementation of one logical hook
 component with fixed advisory and guard effects:
 
+* before creation, it suggests checking a matching adjacent module for reuse;
 * after an edit, it reports newly introduced high-confidence unfinished-code,
   suppression, disabled-test, debug, or security findings;
 * a completion guard blocks only while an attributed blocking finding remains
@@ -11,8 +12,8 @@ component with fixed advisory and guard effects:
 * Ruff async and context-dependent Semgrep findings are review advice and
   never enter the completion guard;
 * syntax errors and duplicate configuration keys are post-edit review advice;
-* a file or Python function that crosses a conservative size-review threshold
-  produces one non-blocking cohesion advisory;
+* first size crossings and substantial further growth prompt a non-blocking
+  review of file and function responsibilities;
 * unavailable protection is reported once per execution scope and never
   becomes a hard lock.
 
@@ -32,10 +33,15 @@ non-blocking protection advisory and never create a hard lock.
 from __future__ import annotations
 
 import ast
+from _thread import RLock
 from collections import Counter
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
+from functools import lru_cache, partial
+from itertools import islice
+import fcntl
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -44,11 +50,10 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
-import tokenize
-import tomllib
-from typing import Iterable, NamedTuple
+from typing import Callable, Iterable, NamedTuple
 
 
 MAX_FILE_BYTES = 2_000_000
@@ -59,6 +64,7 @@ MAX_ADVISORY_CHARS = 480
 MAX_COMPLETION_CHARS = 1_600
 SCAN_BUDGET_SECONDS = 5
 MAX_COMPLETED_OPERATIONS = 512
+_PEER_SCOPE = ContextVar("mainframe_scan_scope", default=None)
 _SCAN_DEADLINE = ContextVar("mainframe_quality_deadline", default=None)
 PENDING_MAX_AGE_SECONDS = 60 * 60
 STATE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
@@ -109,7 +115,14 @@ class FunctionMetric(NamedTuple):
 
 class GrowthMetrics(NamedTuple):
     lines: int
-    python_functions: dict[str, FunctionMetric] | None
+    functions: dict[str, FunctionMetric | None] | None
+
+
+class _Review(NamedTuple):
+    channels: frozenset[str]
+    database: bool
+    cost: object | None = None
+    structure: bool = False
 
 
 class ScanResult(NamedTuple):
@@ -118,6 +131,9 @@ class ScanResult(NamedTuple):
     issues: tuple[ScanIssue, ...]
     revision: str | None
     growth: GrowthMetrics | None = None
+    inspect: Callable[[], str] | None = None  # Verified only for this pass. Never serialized.
+    review_key: str | None = None
+    pending: _Review | None = None  # Transient admission only. Never retain source or trees.
 
     @property
     def revalidation_channels(self) -> frozenset[str]:
@@ -163,7 +179,18 @@ def _profile(
     heredoc: bool = False,
     exotic: str | None = None,
 ) -> dict[str, object]:
+    # Skip runs that cannot start a token. Include escapes outside literals.
+    starts = set(strings) | {"\\"} | {delimiter[0] for delimiter in line}
+    if block:
+        starts.add(block[0][0])
+    if char:
+        starts.add("'")
+    if backtick:
+        starts.add("`")
+    if heredoc:
+        starts.add("<")
     return {
+        "delimiter": "[" + re.escape("".join(sorted(starts))) + "]",
         "line": line,
         "block": block,
         "nests": nests,
@@ -174,7 +201,7 @@ def _profile(
         "sql_double": sql_double,
         "no_escape": set(no_escape),
         "heredoc": heredoc,
-        "exotic": re.compile(exotic) if exotic else None,
+        "exotic": exotic,
     }
 
 
@@ -209,20 +236,21 @@ _LANG_PROFILES = {
     ".lua": _profile(("--",), exotic=r"--\[\[|\[=*\[|\[\["),
 }
 
-_CHAR_LITERAL = re.compile(r"'(?:\\.|[^'\\\n])'")
-_HEREDOC = re.compile(r"<<([-~]?)\s*\\?(['\"]?)([A-Za-z_]\w*)\2")
+_CHAR_LITERAL = r"'(?:\\.|[^'\\\n])'"
+_HEREDOC = r"<<([-~]?)\s*\\?(['\"]?)([A-Za-z_]\w*)\2"
 
 
-def _python_comments(text: str) -> list[tuple[int, str, str]]:
+_PYTHON_PARSER = ContextVar("python_parser", default=None)
+
+
+def _parse_python(text):
+    return (_PYTHON_PARSER.get() or ast.parse)(text)
+
+
+def _python_docstrings(text: str) -> list[tuple[int, str, str]]:
     rows: list[tuple[int, str, str]] = []
     try:
-        for token in tokenize.generate_tokens(io.StringIO(text).readline):
-            if token.type == tokenize.COMMENT:
-                rows.append((token.start[0], token.string, "comment"))
-    except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
-        pass
-    try:
-        tree = ast.parse(text)
+        tree = _parse_python(text)
         for node in ast.walk(tree):
             if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 value = ast.get_docstring(node, clean=False)
@@ -231,152 +259,6 @@ def _python_comments(text: str) -> list[tuple[int, str, str]]:
     except (SyntaxError, ValueError):
         pass
     return rows
-
-
-def _generic_comments(text: str, profile: dict[str, object]) -> list[tuple[int, str, str]]:
-    rows: list[tuple[int, str, str]] = []
-    size = len(text)
-    index = 0
-    line_number = 1
-    line_delimiters = profile["line"]
-    block = profile["block"]
-    block_open, block_close = block if isinstance(block, tuple) else (None, None)
-    nesting = bool(profile["nests"])
-    strings = profile["strings"]
-    no_escape = profile["no_escape"]
-    pending_heredoc: tuple[str, str] | None = None
-
-    def starts(value: str) -> bool:
-        return text.startswith(value, index)
-
-    while index < size:
-        char = text[index]
-        delimiter = next((value for value in line_delimiters if starts(value)), None)
-        if delimiter is not None:
-            end = text.find("\n", index)
-            if end == -1:
-                end = size
-            rows.append((line_number, text[index:end].rstrip(), "comment"))
-            index = end
-            continue
-
-        if profile["heredoc"] and char == "<" and starts("<<"):
-            match = _HEREDOC.match(text, index)
-            if match:
-                pending_heredoc = (match.group(3), match.group(1))
-                index = match.end()
-                continue
-
-        if block_open and starts(block_open):
-            first_line = line_number
-            buffer = [block_open]
-            index += len(block_open)
-            depth = 1
-            while index < size and depth:
-                if nesting and text.startswith(block_open, index):
-                    depth += 1
-                    buffer.append(block_open)
-                    index += len(block_open)
-                    continue
-                if text.startswith(block_close, index):
-                    depth -= 1
-                    buffer.append(block_close)
-                    index += len(block_close)
-                    continue
-                if text[index] == "\n":
-                    line_number += 1
-                buffer.append(text[index])
-                index += 1
-            rows.append((first_line, "".join(buffer), "comment"))
-            continue
-
-        if profile["backtick"] and char == "`":
-            index += 1
-            while index < size:
-                current = text[index]
-                if current == "\\":
-                    index += 2
-                    continue
-                if current == "\n":
-                    line_number += 1
-                index += 1
-                if current == "`":
-                    break
-            continue
-
-        if profile["char"] and char == "'":
-            match = _CHAR_LITERAL.match(text, index)
-            if match:
-                index = match.end()
-                continue
-            index += 1
-            continue
-
-        if char in strings:
-            delimiter = char
-            escaped = delimiter not in no_escape
-            index += 1
-            while index < size:
-                current = text[index]
-                if escaped and current == "\\":
-                    index += 2
-                    continue
-                if profile["sql_double"] and current == delimiter and index + 1 < size and text[index + 1] == delimiter:
-                    index += 2
-                    continue
-                if current == delimiter:
-                    index += 1
-                    break
-                if current == "\n":
-                    line_number += 1
-                index += 1
-            continue
-
-        if char == "\\":
-            if index + 1 < size and text[index + 1] == "\n":
-                line_number += 1
-            index += 2
-            continue
-
-        if char == "\n":
-            line_number += 1
-            index += 1
-            if pending_heredoc:
-                sentinel, mode = pending_heredoc
-                pending_heredoc = None
-                while index < size:
-                    end = text.find("\n", index)
-                    line_end = end if end != -1 else size
-                    segment = text[index:line_end]
-                    terminator = segment.lstrip("\t") if mode == "-" else segment.strip() if mode == "~" else segment
-                    index = end + 1 if end != -1 else size
-                    if end != -1:
-                        line_number += 1
-                    if terminator == sentinel:
-                        break
-            continue
-        index += 1
-
-    return rows
-
-
-def _extract_comments(text: str, extension: str) -> list[tuple[int, str, str]]:
-    try:
-        if not text:
-            return []
-        if extension in {".py", ".pyi"}:
-            return _python_comments(text)
-        if extension == ".rb":
-            return []
-        profile = _LANG_PROFILES.get(extension)
-        if profile is None:
-            return []
-        exotic = profile["exotic"]
-        if isinstance(exotic, re.Pattern) and exotic.search(text):
-            return []
-        return _generic_comments(text, profile)
-    except Exception:
-        return []
 
 
 def _blank(buffer: list[str], start: int, end: int) -> None:
@@ -393,10 +275,12 @@ def _line_offsets(text: str) -> list[int]:
     return offsets
 
 
-def _python_code_only(text: str) -> str | None:
-    """Return Python with comments and strings masked, or None if uncertain."""
+def _python_code_and_comments(text: str, spans=None) -> tuple[str, list[tuple[int, str, str]]] | None:
+    import tokenize
+
     buffer = list(text)
     offsets = _line_offsets(text)
+    comments: list[tuple[int, str, str]] = []
 
     def absolute(position: tuple[int, int]) -> int:
         row, column = position
@@ -408,20 +292,33 @@ def _python_code_only(text: str) -> str | None:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
             if token.type in {tokenize.COMMENT, tokenize.STRING}:
                 _blank(buffer, absolute(token.start), absolute(token.end))
+            if token.type == tokenize.COMMENT:
+                comments.append((token.start[0], token.string, "comment"))
+                if spans is not None:
+                    spans.append((absolute(token.start), absolute(token.end)))
     except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
         return None
-    return "".join(buffer)
+    try:
+        if "'" in text or '"' in text:
+            comments.extend(_python_docstrings(text))
+    except Exception:
+        comments.clear()
+    return "".join(buffer), comments
 
 
-def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
-    """Conservatively mask strings and comments for code-only detectors."""
+def _generic_code_and_comments(
+    text: str, profile: dict[str, object], spans=None,
+) -> tuple[str, list[tuple[int, str, str]]] | None:
+    """Collect comments while conservatively masking non-code text."""
     exotic = profile["exotic"]
-    if isinstance(exotic, re.Pattern) and exotic.search(text):
+    if exotic and re.search(exotic, text):
         return None
 
     buffer = list(text)
+    comments: list[tuple[int, str, str]] = []
     size = len(text)
     index = 0
+    line = 1
     line_delimiters = profile["line"]
     block = profile["block"]
     block_open, block_close = block if isinstance(block, tuple) else (None, None)
@@ -429,28 +326,38 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
     no_escape = profile["no_escape"]
     pending_heredoc: tuple[str, str] | None = None
 
-    def starts(value: str) -> bool:
-        return text.startswith(value, index)
-
+    search = re.compile(profile["delimiter"]).search
+    heredoc = re.compile(_HEREDOC).match if profile["heredoc"] else None
+    char_literal = re.compile(_CHAR_LITERAL).match if profile["char"] else None
     while index < size:
+        if not pending_heredoc:
+            match = search(text, index)
+            if not match:
+                break
+            if match.start() > index:
+                line += text.count("\n", index, match.start())
+                index = match.start()
         char = text[index]
-        delimiter = next((value for value in line_delimiters if starts(value)), None)
-        if delimiter is not None:
+        if text.startswith(line_delimiters, index):
             end = text.find("\n", index)
             end = size if end == -1 else end
+            comments.append((line, text[index:end].rstrip(), "comment"))
+            if spans is not None:
+                spans.append((index, end))
             _blank(buffer, index, end)
             index = end
             continue
 
-        if profile["heredoc"] and starts("<<"):
-            match = _HEREDOC.match(text, index)
+        if heredoc and text.startswith("<<", index):
+            match = heredoc(text, index)
             if match:
                 pending_heredoc = (match.group(3), match.group(1))
                 index = match.end()
                 continue
 
-        if block_open and starts(block_open):
+        if block_open and text.startswith(block_open, index):
             start = index
+            first_line = line
             index += len(block_open)
             depth = 1
             while index < size and depth:
@@ -462,9 +369,14 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
                     depth -= 1
                     index += len(block_close)
                     continue
+                if text[index] == "\n":
+                    line += 1
                 index += 1
             if depth:
                 return None
+            comments.append((first_line, text[start:index], "comment"))
+            if spans is not None:
+                spans.append((start, index))
             _blank(buffer, start, index)
             continue
 
@@ -476,6 +388,8 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
                 if current == "\\":
                     index += 2
                     continue
+                if current == "\n":
+                    line += 1
                 index += 1
                 if current == "`":
                     break
@@ -484,8 +398,8 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
             _blank(buffer, start, index)
             continue
 
-        if profile["char"] and char == "'":
-            match = _CHAR_LITERAL.match(text, index)
+        if char_literal and char == "'":
+            match = char_literal(text, index)
             if match:
                 _blank(buffer, index, match.end())
                 index = match.end()
@@ -515,6 +429,8 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
                 ):
                     index += 2
                     continue
+                if current == "\n":
+                    line += 1
                 index += 1
                 if current == delimiter:
                     break
@@ -528,6 +444,7 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
             pending_heredoc = None
             content_start = index + 1
             index = content_start
+            line += 1
             found = False
             while index < size:
                 end = text.find("\n", index)
@@ -541,6 +458,8 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
                     else segment
                 )
                 index = end + 1 if end != -1 else size
+                if end != -1:
+                    line += 1
                 if terminator == sentinel:
                     found = True
                     _blank(buffer, content_start, index)
@@ -550,39 +469,30 @@ def _generic_code_only(text: str, profile: dict[str, object]) -> str | None:
             continue
 
         if char == "\\":
+            if index + 1 < size and text[index + 1] == "\n":
+                line += 1
             index += 2
             continue
+        if char == "\n":
+            line += 1
         index += 1
 
-    return "".join(buffer)
+    return "".join(buffer), comments
 
 
-def _code_only(text: str, extension: str) -> str | None:
+def _code_and_comments(text: str, extension: str, spans=None) -> tuple[str, list[tuple[int, str, str]]] | None:
     if extension in {".py", ".pyi"}:
-        return _python_code_only(text)
+        return _python_code_and_comments(text, spans)
     profile = _LANG_PROFILES.get(extension)
     if profile is None:
         return None
     try:
-        return _generic_code_only(text, profile)
+        return _generic_code_and_comments(text, profile, spans)
     except Exception:
         return None
 
 
 _UNFINISHED = r"(?:TODO|FIXME|HACK|XXX)\b"
-_COMMENT_MARKERS = (
-    ("TODO/FIXME/HACK/XXX comment", re.compile(
-        rf"^[ \t]*(?:\#+|//+|/\*+|\*+|--+|<!--)?[ \t]*{_UNFINISHED}"
-        rf"|(?<![\w/]){_UNFINISHED}[ \t]*(?=[:(])",
-        re.IGNORECASE | re.MULTILINE,
-    )),
-    ("@ts-ignore / @ts-nocheck", re.compile(r"@ts-(?:ignore|nocheck)\b")),
-    ("eslint-disable", re.compile(r"eslint-disable\b")),
-    ("# type: ignore", re.compile(r"#\s*type:\s*ignore\b")),
-    ("# noqa", re.compile(r"#\s*noqa\b")),
-    ("pylint: disable", re.compile(r"pylint:\s*disable\b")),
-)
-
 _NODE_EXTENSIONS = _TS_EXTENSIONS | {".js", ".jsx", ".mjs", ".cjs"}
 _JS_EXTENSIONS = _NODE_EXTENSIONS | {".vue", ".svelte"}
 _WEB_EXTENSIONS = _JS_EXTENSIONS | {".css", ".html", ".htm"}
@@ -591,8 +501,10 @@ _WEB_STYLE_EXTENSIONS = {".css", ".html", ".htm", ".vue", ".svelte"}
 _WEB_MAX_BYTES = 128_000
 _WEB_MAX_LINE_CHARS = 2_000
 _WEB_SCAN_BUDGET_SECONDS = 1
-_WEB_CHANNEL = "modern-web-rules-v1"
+_WEB_CHANNEL = "modern-web-rules-v3"
 _WEB_LABELS = {
+    "review-control-reuse": "styled native control alongside a matching import. Check shared variants and a sibling screen before keeping custom markup",
+    "explicit-transition-properties": "transition: all can animate unrelated changes. Name the properties and check interruption and reduced motion",
     "ime-safe-enter-submit": "review text-entry composition guards; ignore buttons and links",
     "validate-input-after-interaction": "error styling can appear before interaction; preserve validation timing and browser support",
     "secure-external-subresources": "review integrity and CORS for external scripts or styles",
@@ -631,6 +543,18 @@ const css = meta('validate-input-after-interaction','039f2593da67',{kind:'css',f
     if (!/(?:^|[\s>+~])(?:input|textarea)(?:[.#][\w-]+|\[[^\]]*\]|:[\w-]+)*:invalid\b/i.test(s)) continue;
     if (!rule.declarations.some(d => (visual.test(d.property.toLowerCase()) || (/:invalid\b[^,]*[+~]/.test(s) && /^(?:display|visibility|opacity)$/.test(d.property))) && !reset.test(d.value.replace(/\s*!important\s*$/i,'').trim().toLowerCase()))) continue;
     return {message:'Apply text-field error styling after interaction using :user-invalid or an explicit touched/validated gate.'};
+  }
+  return null;
+}});
+"""
+
+_WEB_MOTION_RULE = r"""
+const motion = meta('explicit-transition-properties','local-motion',{kind:'css',fastTokens:[':'],matchRule(rule){
+  for (const {property,value} of rule.declarations) {
+    if (property.toLowerCase() !== 'transition') continue;
+    const tokens = value.replace(/\/\*[\s\S]*?\*\//g, ' ').trim();
+    const duration = /^all\s+([+]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)m?s\b/i.exec(tokens);
+    if (duration && Number(duration[1]) > 0) return {message:'Name the properties that should transition.'};
   }
   return null;
 }});
@@ -821,6 +745,34 @@ function textTarget(raw, seen = new Set()) {
   return textElement(tag, name => attrs.get(name) ?? null);
 }
 const imeMessage = 'Enter action on a text field can run during IME composition; guard the same event with isComposing before the action.';
+function controlReuse(sf) {
+  if (!/\.[jt]sx$/i.test(target ?? '')) return [];
+  const tags = new Map([['Button','button'],['Input','input'],['Select','select'],['Textarea','textarea']]);
+  const imported = new Set();
+  for (const decl of sf.getImportDeclarations()) {
+    if (decl.isTypeOnly() || /(?:^|[-/@])icons?(?:[-/]|$)/i.test(decl.getModuleSpecifierValue())) continue;
+    for (const spec of decl.getNamedImports()) {
+      if (!spec.isTypeOnly() && !/Icon$/.test(spec.getAliasNode()?.getText() ?? '')) imported.add(tags.get(spec.getName()));
+    }
+    imported.add(tags.get(decl.getDefaultImport()?.getText()));
+  }
+  imported.delete(undefined);
+  if (!imported.size) return [];
+  const hits = [];
+  for (const el of sf.getDescendants()) {
+    if (!kind(el,'JsxOpeningElement') && !kind(el,'JsxSelfClosingElement')) continue;
+    const tag = el.getTagNameNode().getText();
+    if (!imported.has(tag)) continue;
+    if (tag === 'input') {
+      const type = el.getAttribute('type')?.getInitializer();
+      if (/^hidden$/i.test(literal(kind(type,'JsxExpression') ? type.getExpression() : type))) continue;
+    }
+    if (el.getAttribute('className') || el.getAttribute('style')) {
+      hits.push({line:el.getStartLineNumber(),message:'Check the imported control before restyling a native element.'});
+    }
+  }
+  return hits;
+}
 function jsIme(sf) {
   const hits = [], record = (fn,site) => { if (unsafeHandler(resolve(fn))) hits.push({line:site.getStartLineNumber(), message:imeMessage}); };
   for (const call of descendants(sf, 'CallExpression')) {
@@ -899,7 +851,9 @@ function secureResource(el) {
   return (el.tagName === 'script' ? /\.(?:js|mjs)$/i : /\.css$/i).test(url) ? {message:'Immutable public CDN resource needs Subresource Integrity and crossorigin.'} : null;
 }
 const sri = meta('secure-external-subresources','dfe6b556317c',{kind:'dom',selector:'script[src], link[rel="stylesheet"][href]',fastTokens:['<'],skipIfHasSpread:true,skipIfDynamicAttributes:['integrity','crossorigin','crossOrigin','src','href'],matchElement:(el,ctx) => /\.svelte$/i.test(ctx.filePath) ? null : secureResource(el)});
-""" + _WEB_VALIDATION_CSS_RULE + r"""const rules = [meta('ime-safe-enter-submit','99e3b42fb16a',{kind:'js',fastTokens:['keydown','onKeyDown'],matchFile:jsIme}),imeDom,sri,css];
+""" + _WEB_VALIDATION_CSS_RULE + _WEB_MOTION_RULE + r"""
+const reuse = meta('review-control-reuse','local-reuse',{kind:'js',fastTokens:['import'],matchFile:controlReuse});
+const rules = [meta('ime-safe-enter-submit','99e3b42fb16a',{kind:'js',fastTokens:['keydown','onKeyDown'],matchFile:jsIme}),imeDom,sri,css,motion,reuse];
 const svelteHits = [];
 if (/\.svelte$/i.test(target ?? '') && ((allows('ime-safe-enter-submit') && /keydown/i.test(content)) || (allows('secure-external-subresources') && /<(?:script|link)\b/i.test(content)))) {
   const imported = await import(pathToFileURL(process.argv[3]).href);
@@ -1053,7 +1007,7 @@ process.exitCode = result.exitCode;
 _CODE_MARKERS = (
     (
         "skipped/focused test (.skip/.only/xit/fit)",
-        re.compile(
+        (
             r"(?m)^[ \t]*(?:(?:it|test|describe|suite|context)\.(?:skip|only)"
             r"|(?:xit|fit|xdescribe|fdescribe))\s*\("
         ),
@@ -1061,30 +1015,47 @@ _CODE_MARKERS = (
     ),
     (
         "pytest/unittest skip",
-        re.compile(r"(?m)^[ \t]*@(?:pytest\.mark\.skip|unittest\.skip)\b"),
+        r"(?m)^[ \t]*@(?:pytest\.mark\.skip|unittest\.skip)\b",
         {".py", ".pyi"},
     ),
 )
 
 _DEBUG_MARKERS = (
-    ("debugger statement", re.compile(r"(?m)^[ \t]*debugger[ \t]*(?:;[ \t]*)?$"), _JS_EXTENSIONS),
-    ("console.debug", re.compile(r"(?m)^[ \t]*console\.debug\s*\("), _JS_EXTENSIONS),
-    ("breakpoint()", re.compile(r"(?m)^[ \t]*breakpoint\s*\("), {".py", ".pyi"}),
-    ("pdb.set_trace()", re.compile(r"(?m)^[ \t]*pdb\.set_trace\s*\("), {".py", ".pyi"}),
-    ("var_dump()", re.compile(r"(?m)^[ \t]*var_dump\s*\("), {".php"}),
-    ("dd()", re.compile(r"(?m)^[ \t]*(?:\$[A-Za-z_]\w*->)?dd\s*\("), {".php"}),
+    ("debugger statement", r"(?m)^[ \t]*debugger[ \t]*(?:;[ \t]*)?$", _JS_EXTENSIONS),
+    ("console.debug", r"(?m)^[ \t]*console\.debug\s*\(", _JS_EXTENSIONS),
+    ("breakpoint()", r"(?m)^[ \t]*breakpoint\s*\(", {".py", ".pyi"}),
+    ("pdb.set_trace()", r"(?m)^[ \t]*pdb\.set_trace\s*\(", {".py", ".pyi"}),
+    ("var_dump()", r"(?m)^[ \t]*var_dump\s*\(", {".php"}),
+    ("dd()", r"(?m)^[ \t]*(?:\$[A-Za-z_]\w*->)?dd\s*\(", {".php"}),
 )
 
-_PROCESS_ORDINAL = re.compile(
-    r"\b(?i:phase|stage|step|part|iteration|milestone)"
-    r"\s*[-#:]?\s*(?:\d+|(?!I\b)[A-Z]\b|[IVX]{2,4}\b)(?!\s*[=<>])"
-)
-_PROCESS_EPHEMERAL = re.compile(
-    r"\bas (?:discussed|requested|agreed|we discussed|per our discussion)\b"
-    r"|\b(?:per|from|see|in|follow) the (?:plan|to-?do(?: list)?|task list)\b",
-    re.IGNORECASE,
-)
-_PROCESS_DIVIDER = re.compile(r"={4,}|-{4,}|\*{4,}|#{4,}|_{4,}")
+
+# Idle callbacks and comment-free files never need these matchers.
+@lru_cache(maxsize=1)
+def _comment_patterns():
+    markers = (
+        ("TODO/FIXME/HACK/XXX comment", re.compile(
+            rf"^[ \t]*(?:\#+|//+|/\*+|\*+|--+|<!--)?[ \t]*{_UNFINISHED}"
+            rf"|(?<![\w/]){_UNFINISHED}[ \t]*(?=[:(])",
+            re.IGNORECASE | re.MULTILINE,
+        )),
+        ("@ts-ignore / @ts-nocheck", re.compile(r"@ts-(?:ignore|nocheck)\b")),
+        ("eslint-disable", re.compile(r"eslint-disable\b")),
+        ("# type: ignore", re.compile(r"#\s*type:\s*ignore\b")),
+        ("# noqa", re.compile(r"#\s*noqa\b")),
+        ("pylint: disable", re.compile(r"pylint:\s*disable\b")),
+    )
+    ordinal = re.compile(
+        r"\b(?i:phase|stage|step|part|iteration|milestone)"
+        r"\s*[-#:]?\s*(?:\d+|(?!I\b)[A-Z]\b|[IVX]{2,4}\b)(?!\s*[=<>])"
+    )
+    ephemeral = re.compile(
+        r"\bas (?:discussed|requested|agreed|we discussed|per our discussion)\b"
+        r"|\b(?:per|from|see|in|follow) the (?:plan|to-?do(?: list)?|task list)\b",
+        re.IGNORECASE,
+    )
+    divider = re.compile(r"={4,}|-{4,}|\*{4,}|#{4,}|_{4,}")
+    return markers, ordinal, ephemeral, divider
 
 
 def _line_for(text: str, start_line: int, offset: int) -> int:
@@ -1111,8 +1082,28 @@ def _occurrence(
 
 
 FILE_LENGTH_THRESHOLD = 400
-PYTHON_FUNCTION_LENGTH_THRESHOLD = 60
-_FILE_GROWTH_EXTENSIONS = CODE_EXTENSIONS - {".sql"}
+NATIVE_FUNCTIONS = None  # Optional transport factory supplied by the adapter.
+_PHP_EXTENSIONS = {".php", ".phtml"}
+_GROWTH_ONLY_EXTENSIONS = _PHP_EXTENSIONS - CODE_EXTENSIONS
+_PHP_CASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_NATIVE_DIALECT = {
+    **dict.fromkeys(_NODE_EXTENSIONS - _TS_EXTENSIONS, "js"),
+    **dict.fromkeys(_TS_EXTENSIONS, "ts"), ".tsx": "tsx", ".go": "go", ".rs": "rust",
+    **dict.fromkeys(_PHP_EXTENSIONS, "php"),
+    ".java": "java", ".kt": "kotlin", ".kts": "kotlin",
+    ".css": "css", ".sh": "bash", ".bash": "bash",
+}
+_FUNCTION_KIND = {
+    "js": "JavaScript function", "ts": "TypeScript function", "tsx": "TypeScript function",
+    "go": "Go function", "rust": "Rust function", "php": "PHP function",
+    "java": "Java method", "kotlin": "Kotlin function", "css": "CSS rule", "bash": "Shell function",
+}
+FUNCTION_LIMITS = {"Python function": 60, **dict.fromkeys(_FUNCTION_KIND.values(), 100)}
+FILE_GROWTH_STEPS = ((3000, 25), (2000, 50), (1200, 100), (0, 200))
+FUNCTION_GROWTH_STEP = 40
+MAX_GROWTH_PATHS = 64
+MAX_GROWTH_BASES = 32
+_FILE_GROWTH_EXTENSIONS = (CODE_EXTENSIONS - {".sql"}) | _PHP_EXTENSIONS | {".css"}
 _PYTHON_SECURITY_CHANNEL = "python-security"
 _PYTHON_ASYNC_CHANNEL = "python-async-advice"
 _PYTHON_ERROR_CHANNEL = "python-error-advice"
@@ -1121,14 +1112,19 @@ _NODE_SECURITY_CHANNEL = "node-security"
 _NODE_CORRECTNESS_CHANNEL = "node-correctness-advice"
 _NODE_TEST_CHANNEL = "node-test-advice"
 _SEMGREP_SECURITY_CHANNEL = "semgrep-security-advice"
-_SEMGREP_GO_CHANNEL = "semgrep-go-advice"
+# Labels participate in fingerprints. Old pending edits cannot establish the
+# baseline for the shorter resource and read messages.
+_SEMGREP_GO_CHANNEL = "semgrep-go-advice-v2"
+_GO_READ_CHANNEL = "go-read-advice-v2"
+_GO_HOLD_CHANNEL = "go-hold-advice"
+_GO_CHANNELS = frozenset((_SEMGREP_GO_CHANNEL, _GO_READ_CHANNEL, _GO_HOLD_CHANNEL))
 _SYNTAX_CHANNEL = "syntax"
 _DUPLICATE_KEY_CHANNEL = "duplicate-key"
 _WORKFLOW_DIRECTORY = (".github", "workflows")
 _YAML_EXTENSIONS = {".yaml", ".yml"}
 _JSON_EXTENSIONS = {".json", ".jsonc"}
 _CONFIG_EXTENSIONS = _YAML_EXTENSIONS | _JSON_EXTENSIONS | {".toml"}
-_EDIT_EXTENSIONS = CODE_EXTENSIONS | _CONFIG_EXTENSIONS | _WEB_EXTENSIONS
+_EDIT_EXTENSIONS = CODE_EXTENSIONS | _CONFIG_EXTENSIONS | _WEB_EXTENSIONS | _PHP_EXTENSIONS
 _SDK_SYNTAX_TOOLS = {
     ".go": ("Go", "gofmt"),
     ".dart": ("Dart", "dart"),
@@ -1157,11 +1153,11 @@ _KUBE_LABELS = {
     "mismatching-selector": "workload selector does not match pod labels",
     "no-readiness-probe": "container has no readiness probe",
 }
-_KUBE_WORKLOAD = re.compile(
+_KUBE_WORKLOAD = (
     r"(?m)^kind:[ \t]*['\"]?(?:Deployment|StatefulSet|DaemonSet)['\"]?[ \t]*(?:#.*)?$"
 )
-_KUBE_API = re.compile(r"(?m)^apiVersion:[ \t]*['\"]?apps/v1['\"]?[ \t]*(?:#.*)?$")
-_KUBE_CONTAINER = re.compile(r"(?m)^[ \t]+containers[ \t]*:")
+_KUBE_API = r"(?m)^apiVersion:[ \t]*['\"]?apps/v1['\"]?[ \t]*(?:#.*)?$"
+_KUBE_CONTAINER = r"(?m)^[ \t]+containers[ \t]*:"
 _SQUAWK_LABELS = {
     "ban-drop-table": "dropping a table can remove data and break existing clients",
     "ban-drop-column": "dropping a column can remove data and break existing clients",
@@ -1228,8 +1224,8 @@ _OXLINT_CORRECTNESS_LABELS = {
 _OXLINT_ASYNC_ASSERTION_LABEL = (
     "JavaScript valid-expect: the test discards an async assertion; await or return it"
 )
-_JS_CALL_END = re.compile(rb"(?!(?:if|for|while|with|switch|catch)\()[\w.$]+\([^\r\n]*\)")
-_JS_ASYNC_ASSERTION_END = re.compile(rb"\s*(?:[;}]|\Z)")
+_JS_CALL_END = rb"(?!(?:if|for|while|with|switch|catch)\()[\w.$]+\([^\r\n]*\)"
+_JS_ASYNC_ASSERTION_END = rb"\s*(?:[;}]|\Z)"
 _OXLINT_CONFIG = {
     "globals": {
         "setInterval": "readonly",
@@ -1284,54 +1280,21 @@ _SEMGREP_CONFIG = {
         },
     ]
 }
-_SEMGREP_EXEC_CANDIDATE = re.compile(
+_SEMGREP_EXEC_CANDIDATE = (
     r"\b(?:child_process|require\s*\(\s*['\"](?:node:)?child_process['\"]\s*\))"
     r"[\s\S]{0,400}?\.exec(?:Sync)?\s*\("
 )
-_SEMGREP_TLS_CANDIDATE = re.compile(r"\brejectUnauthorized\s*:\s*false\b")
-_PGXPOOL_IMPORT = '"github.com/jackc/pgx/v5/pgxpool"'
-_PGXPOOL_DISCARD = re.compile(r"\b_\s*(?:,|=[^=])")
-_PGXPOOL_CALL = re.compile(r"\.\s*(?:Query|Acquire)\s*\(")
-_PGXPOOL_HINTS = {
-    "Query": "discarded rows can hold a connection; close them or use Exec when no rows are needed",
-    "Acquire": "discarded connection cannot be released; retain it and call Release",
-}
-_PGXPOOL_LABELS = {
-    f"mainframe.go.pgxpool-{method.lower()}": f"Go pgxpool.{method}: {hint}"
-    for method, hint in _PGXPOOL_HINTS.items()
-}
-_PGXPOOL_RULES = {
-    "rules": [
-        {
-            "id": f"mainframe.go.pgxpool-{method.lower()}",
-            "languages": ["go"],
-            "message": hint,
-            "severity": "WARNING",
-            "patterns": [
-                {"pattern-either": [
-                    {"pattern": f"_, $ERR = $POOL.{method}(...)"},
-                    {"pattern": f"$RESOURCE, $ERR := $POOL.{method}(...)\n_ = $RESOURCE\nreturn $ERR"},
-                    {"pattern": (
-                        f"$RESOURCE, $ERR := $POOL.{method}(...)\n"
-                        "if $ERR != nil { return $ERR }\n_ = $RESOURCE\nreturn nil"
-                    )},
-                ]},
-                {"metavariable-type": {"metavariable": "$POOL", "type": "*pgxpool.Pool"}},
-            ],
-        }
-        for method, hint in _PGXPOOL_HINTS.items()
-    ],
-}
+_SEMGREP_TLS_CANDIDATE = r"\brejectUnauthorized\s*:\s*false\b"
 
 
-def _growth_function_key(name: str) -> str:
+def _state_key(name: str) -> str:
     return hashlib.sha256(name.encode("utf-8", errors="replace")).hexdigest()[:24]
 
 
 class _FunctionMetricVisitor(ast.NodeVisitor):
     def __init__(self) -> None:
         self.stack: list[str] = []
-        self.functions: dict[str, FunctionMetric] = {}
+        self.functions: dict[str, FunctionMetric | None] = {}
 
     def _visit_scope(self, node: ast.AST, *, record: bool) -> None:
         name = getattr(node, "name", None)
@@ -1342,11 +1305,9 @@ class _FunctionMetricVisitor(ast.NodeVisitor):
             start = getattr(node, "lineno", None)
             end = getattr(node, "end_lineno", None)
             if isinstance(start, int) and isinstance(end, int) and end >= start:
-                self.functions[_growth_function_key(qualified)] = FunctionMetric(
-                    qualified,
-                    start,
-                    end - start + 1,
-                )
+                # Conditional definitions and overloads share a name, not an identity.
+                key = _state_key(qualified)
+                self.functions[key] = None if key in self.functions else FunctionMetric(qualified, start, end - start + 1)
         self.stack.append(name)
         self.generic_visit(node)
         self.stack.pop()
@@ -1361,16 +1322,133 @@ class _FunctionMetricVisitor(ast.NodeVisitor):
         self._visit_scope(node, record=True)
 
 
-def _growth_metrics(text: str, extension: str) -> GrowthMetrics | None:
+def _scan_batch(groups, workspace, deadline):
+    if len(groups) > len(set(groups.values())):
+        try:
+            return _quality_module("scan_batch").Batch(groups, workspace, deadline, _read_source)
+        except (OSError, ImportError, AttributeError, RuntimeError, SyntaxError):
+            pass  # Older or incomplete installs retain per-file checks.
+    return None
+
+
+def _add_native_growth(scans: dict[Path, ScanResult], workspace: Path, deadline: float, *, after_edit=False) -> None:
+    if NATIVE_FUNCTIONS is None:
+        return
+    candidates = {}
+    for path, scan in scans.items():
+        lang = _NATIVE_DIALECT.get(path.suffix.lower())
+        if not lang or not scan.growth or any(row.channel == _SYNTAX_CHANNEL for row in scan.rows):
+            continue
+        if scan.revision == "missing":
+            # A confirmed creation has no prior functions. Unknown or invalid
+            # snapshots cannot establish that baseline.
+            scans[path] = scan._replace(growth=GrowthMetrics(0, {}))
+            continue
+        # A short result cannot cross the threshold. Keep existing inputs
+        # for exact before sizes and allow a trailing newline at the boundary.
+        if after_edit and scan.growth.lines < FUNCTION_LIMITS[_FUNCTION_KIND[lang]]:
+            continue
+        candidates[path] = lang
+    if not candidates or time.monotonic() >= deadline:
+        return
+    # A newly installed macOS executable can spend >600 ms starting once.
+    # Share one cold launch allowance across the phase, within the edit deadline.
+    cold = sys.platform == "darwin"
+    limit = min(deadline, time.monotonic() + (1.75 if cold else 0.85))
+
+    def run_parser(command, *, grouped=False, **options):
+        nonlocal cold
+        if cold:
+            cold = False
+            options["timeout"] = 1.5
+        if grouped:
+            # Even a cold batch must leave time for a single-file retry.
+            remaining = limit - time.monotonic() - 0.15
+            if remaining <= 0:
+                raise TimeoutError
+            options["timeout"] = min(options["timeout"], remaining)
+        return _run_scanner(command, **options)
+
+    def unavailable(path):
+        lang = candidates[path]
+        issue = ScanIssue(f"scanner:{lang}-functions", f"{_FUNCTION_KIND[lang]} growth review was unavailable.")
+        scan = scans[path]
+        scans[path] = scan._replace(issues=scan.issues + (issue,))
+
+    try:
+        transport = NATIVE_FUNCTIONS()
+        if transport is None:
+            return
+        # A content-only update can retain an older transport with a closed dialect map.
+        languages = set(candidates.values())
+        languages.update("structure-" + lang for lang in languages - {"css", "bash"})
+        pins = getattr(transport, "ALL_PINS", getattr(transport, "PINS", None))
+        if isinstance(pins, dict):
+            languages.update("batch-" + lang for lang, count in Counter(candidates.values()).items() if count > 1)
+            languages.intersection_update(pins)
+        binaries = transport.resolve(languages) if languages else {}
+        if not binaries:
+            return
+        max_bytes, analyze = transport.MAX_SOURCE, transport.spans
+        if type(max_bytes) is not int or not 0 < max_bytes <= MAX_FILE_BYTES or not callable(analyze):
+            raise ValueError("invalid function transport")
+    except Exception:  # Optional adapter loading must never invalidate completed scans.
+        unavailable(next(iter(candidates)))
+        return
+    token = _SCAN_DEADLINE.set(limit)
+    try:
+        groups = {p: lang for p, lang in candidates.items()
+                  if binaries.get(lang) and binaries[lang] == binaries.get("batch-" + lang)}
+        many = getattr(transport, "batch_spans", None)
+        batch = _scan_batch(groups, workspace, limit) if callable(many) else None
+        # Preserve earlier checks' order within the shared budget.
+        priority = {"go": 0, "rust": 2, "php": 3, "java": 4, "kotlin": 4, "bash": 5, "css": 5}
+        for path, lang in sorted(candidates.items(), key=lambda item: priority.get(item[1], 1)):
+            try:
+                if lang not in binaries:
+                    continue
+                if time.monotonic() >= limit:
+                    unavailable(path)
+                    break
+                scan = scans[path]
+                source = _read_source(path, workspace, max_bytes=max_bytes)
+                if source is None or source.revision != scan.revision:
+                    continue
+                rows = NotImplemented
+                if batch is not None and path in groups:
+                    rows = batch.spans(path, source.text, lang, binaries[lang], many,
+                                       partial(run_parser, grouped=True))
+                if rows is NotImplemented:
+                    rows = analyze(binaries[lang], lang, source.text, run=run_parser)
+                if rows is None:
+                    continue
+                functions = {}
+                for name, line, lines in rows:
+                    key = _state_key(name.translate(_PHP_CASE) if lang == "php" else name)
+                    functions[key] = None if key in functions else FunctionMetric(name, line, lines)
+                inspect = None
+                if len(functions) >= 2 and binaries.get("structure-" + lang):
+                    inspect = partial(_structure_hint, path, workspace, scan.revision, limit,
+                                      transport, binaries["structure-" + lang], lang)
+                scans[path] = scan._replace(growth=scan.growth._replace(functions=functions), inspect=inspect)
+            except Exception:  # Keep transport failures local to this path.
+                unavailable(path)
+    finally:
+        _SCAN_DEADLINE.reset(token)
+
+
+def _growth_metrics(text: str, extension: str, *, review=None) -> GrowthMetrics | None:
     if extension not in _FILE_GROWTH_EXTENSIONS:
         return None
-    functions: dict[str, FunctionMetric] | None = None
+    functions = None
     if extension in _PYTHON_EXTENSIONS:
         try:
-            tree = ast.parse(text)
+            tree = _parse_python(text)
             visitor = _FunctionMetricVisitor()
             visitor.visit(tree)
             functions = visitor.functions
+            if review is not None and extension == ".py" and len(text) <= 128_000 and text.count("def ") >= 8:
+                review(tree)
         except (SyntaxError, ValueError, RecursionError):
             functions = None
     return GrowthMetrics(len(text.splitlines()), functions)
@@ -1380,56 +1458,80 @@ def _serialize_growth(metrics: GrowthMetrics | None) -> dict[str, object] | None
     if metrics is None:
         return None
     functions = None
-    if metrics.python_functions is not None:
+    if metrics.functions is not None:
         functions = {
-            key: metric.lines
-            for key, metric in metrics.python_functions.items()
+            key: metric.lines if metric else None
+            for key, metric in metrics.functions.items()
         }
-    return {"lines": metrics.lines, "python_functions": functions}
+    return {"lines": metrics.lines, "functions": functions}
+
+
+def _growth_history(state: dict) -> dict:
+    """Keep the optional review window independent of blocking findings."""
+    history = state.get("growth")
+    now = time.time()
+    if not isinstance(history, dict):
+        return {}
+    return {
+        key: entry for key, entry in history.items()
+        if isinstance(entry, dict) and isinstance(entry.get("bases"), dict)
+        and len(entry["bases"]) <= MAX_GROWTH_BASES
+        and isinstance(entry.get("updated"), (int, float))
+        and now - PENDING_MAX_AGE_SECONDS < entry["updated"] <= now
+    }
 
 
 def _growth_findings(
-    path: Path,
-    before_value: object,
-    current: GrowthMetrics | None,
+    path: Path, before: dict, scan: ScanResult, history: dict, captured: float,
 ) -> list[GrowthFinding]:
-    if current is None or not isinstance(before_value, dict):
+    """Track only unreported net growth along a continuous chain of snapshots."""
+    current, previous = scan.growth, before.get("growth")
+    path_key = _state_key(str(path))
+    prior = history.get(path_key, {})
+    if prior.get("revision") == scan.revision and prior.get("updated", 0) >= captured:
+        return []  # An overlapping callback already measured this exact result.
+    history.pop(path_key, None)
+    if current is None or not isinstance(previous, dict) or before.get("available") is not True:
         return []
-    before_lines = before_value.get("lines")
-    if not isinstance(before_lines, int) or before_lines < 0:
-        return []
+    contiguous = before.get("revision") and prior.get("revision") == before["revision"]
+    bases = prior["bases"] if contiguous else {}
+    findings = []
+    remaining = {}
 
-    findings: list[GrowthFinding] = []
-    if before_lines <= FILE_LENGTH_THRESHOLD < current.lines:
-        findings.append(
-            GrowthFinding(path, "file", None, None, before_lines, current.lines)
-        )
+    kind = _FUNCTION_KIND.get(_NATIVE_DIALECT.get(path.suffix.lower()), "Python function")
 
-    before_functions = before_value.get("python_functions")
-    if current.python_functions is None or not isinstance(before_functions, dict):
-        return findings
-    for key, metric in current.python_functions.items():
-        previous = before_functions.get(key, 0)
-        if (
-            isinstance(previous, int)
-            and previous >= 0
-            and previous <= PYTHON_FUNCTION_LENGTH_THRESHOLD < metric.lines
-        ):
-            findings.append(
-                GrowthFinding(
-                    path,
-                    "Python function",
-                    metric.name,
-                    metric.line,
-                    previous,
-                    metric.lines,
-                )
-            )
+    def measure(key, old, size, limit, function=None):
+        if type(old) is not int or old < 0 or size <= limit:
+            return
+        base = bases.get(key, old)
+        if type(base) is not int or not limit < base <= old:
+            base = old
+        step = FUNCTION_GROWTH_STEP if function else next(
+            delta for minimum, delta in FILE_GROWTH_STEPS if base >= minimum)
+        if old <= limit or size - base >= step:
+            if function is None:
+                findings.append(GrowthFinding(path, "file", None, None, base, size))
+            else:
+                findings.append(GrowthFinding(path, kind, function.name, function.line, base, size))
+        elif size > base and len(remaining) < MAX_GROWTH_BASES:
+            remaining[key] = base
+
+    measure("file", previous.get("lines"), current.lines, FILE_LENGTH_THRESHOLD)
+    functions = previous.get("functions", previous.get("python_functions"))
+    if isinstance(functions, dict) and current.functions:
+        for key, metric in current.functions.items():
+            if metric:
+                measure(key, functions.get(key, 0), metric.lines, FUNCTION_LIMITS[kind], metric)
+    if remaining or findings:
+        history[path_key] = {"revision": scan.revision, "bases": remaining, "updated": time.time()}
     return findings
 
 
 def _source_excerpt(text: str, row: int, end_row: int) -> str:
-    lines = text.splitlines()
+    return _line_excerpt(text.splitlines(), row, end_row)
+
+
+def _line_excerpt(lines: list[str], row: int, end_row: int) -> str:
     if not lines:
         return ""
     start = max(0, row - 1)
@@ -1437,20 +1539,21 @@ def _source_excerpt(text: str, row: int, end_row: int) -> str:
     return "\n".join(line.strip() for line in lines[start:end])[:1000]
 
 
-def _run_scanner(command, **options):
+def _run_scanner(command, *, runner=None, **options):
     deadline = _SCAN_DEADLINE.get()
     if deadline is not None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise _ScanBudgetExpired("code-quality scan budget exhausted")
         options["timeout"] = min(options["timeout"], remaining)
-    return subprocess.run(command, **options)
+    return (runner or subprocess.run)(command, **options)
 
 
-def _syntax_finding(language: str, line: int, message: str, text: str) -> Occurrence:
+def _syntax_finding(language: str, line: int, message: str, text: str | list[str]) -> Occurrence:
+    lines = text.splitlines() if isinstance(text, str) else text
     return _occurrence(
         f"{language} syntax error", line, "parser",
-        message + "\n" + _source_excerpt(text, line, line),
+        message + "\n" + _line_excerpt(lines, line, line),
         channel=_SYNTAX_CHANNEL, blocking=False,
     )
 
@@ -1496,11 +1599,12 @@ def _python_findings(text: str, path: Path, *, include_advisory: bool = True) ->
         raise RuntimeError("invalid Ruff result")
 
     rows: list[Occurrence] = []
+    lines = text.splitlines() if raw else []
     for item in raw:
         code = item.get("code")
         if code == "invalid-syntax":
             line = int(item["location"]["row"])
-            rows.append(_syntax_finding("Python", line, item["message"], text))
+            rows.append(_syntax_finding("Python", line, item["message"], lines))
             continue
         if code not in labels:
             continue
@@ -1523,7 +1627,7 @@ def _python_findings(text: str, path: Path, *, include_advisory: bool = True) ->
                 labels[code],
                 row,
                 "scanner",
-                _source_excerpt(text, row, end_row),
+                _line_excerpt(lines, row, end_row),
                 channel=channel,
                 blocking=security,
             )
@@ -1561,30 +1665,24 @@ def _discarded_async_assertion(item: dict, span: dict, source: bytes) -> bool:
     elif before.endswith(b")") and b"\n" in prefix[len(before):]:
         # A completed call on the preceding line can omit its semicolon.
         previous_line = before.rsplit(b"\n", 1)[-1].strip()
-        at_boundary = _JS_CALL_END.fullmatch(previous_line) is not None
+        at_boundary = re.fullmatch(_JS_CALL_END, previous_line) is not None
     else:
         at_boundary = not before or before.endswith(b";")
     if not at_boundary:
         return False
-    return _JS_ASYNC_ASSERTION_END.match(source, end) is not None
+    return re.compile(_JS_ASYNC_ASSERTION_END).match(source, end) is not None
 
 
-def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> list[Occurrence]:
-    if not text:
-        return []
+def _run_oxlint(sources, labels, check_tests, *, timeout=15):
     executable = shutil.which("oxlint")
     if executable is None:
         raise RuntimeError("oxlint unavailable")
-    labels = _OXLINT_SECURITY_LABELS
-    if include_advisory:
-        labels = labels | _OXLINT_CORRECTNESS_LABELS
-    check_tests = include_advisory and _js_test_file(path)
     with tempfile.TemporaryDirectory(prefix="mainframe-node-quality-") as directory:
         root = Path(directory)
         config = root / "oxlint.json"
-        source = root / f"source{path.suffix.lower()}"
         config.write_text(json.dumps(_OXLINT_CONFIG), encoding="utf-8")
-        source.write_text(text, encoding="utf-8")
+        for name, text in sources.items():
+            (root / name).write_text(text, encoding="utf-8")
         command = [
             executable,
             "--config",
@@ -1592,6 +1690,7 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
             "-A",
             "all",
             "--disable-nested-config",
+            "--threads=1",
             "--no-ignore",
             "--format=json",
         ]
@@ -1599,12 +1698,12 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
             command.extend(["-D", rule])
         if check_tests:
             command.extend(["--vitest-plugin", "-D", "vitest/valid-expect"])
-        command.append(str(source))
+        command.extend(sources)  # Resolve only generated names against the isolated cwd.
         completed = _run_scanner(
             command,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=timeout,
             cwd=root,
             check=False,
         )
@@ -1618,10 +1717,104 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
         raise RuntimeError("invalid Oxlint result")
     if any(not isinstance(item, dict) for item in raw["diagnostics"]):
         raise RuntimeError("invalid Oxlint diagnostic")
+    return raw
 
+
+def _peer_result(tool, profile, text, submit):
+    scope = _PEER_SCOPE.get()
+    if scope is None:
+        return None
+    try:
+        peers = _quality_module("scan_peers")
+        deadline = _SCAN_DEADLINE.get()
+
+        def run(inputs):
+            # Leave room for the original two-second scan and security recovery.
+            token = _SCAN_DEADLINE.set(min(deadline - peers.RESERVE, time.monotonic() + peers.BATCH_TIME))
+            try:
+                return submit(inputs)
+            finally:
+                _SCAN_DEADLINE.reset(token)
+
+        return peers.exchange(scope, deadline, tool, profile, text, run)
+    except (OSError, ImportError, AttributeError, RuntimeError, SyntaxError, subprocess.SubprocessError):
+        return None
+
+
+class _ScanScope(NamedTuple):
+    state: Path
+    workspace: Path
+    after_edit: bool
+    grouped: bool
+
+
+def _admitted_oxlint(path, sources, labels, check_tests):
+    scope = _PEER_SCOPE.get()
+    if scope and scope.after_edit and not scope.grouped:
+        # Only the process starting Oxlint consumes a launch slot.
+        with _node_edit_slot(scope.state, [path], _SCAN_DEADLINE.get()):
+            return _run_oxlint(sources, labels, check_tests)
+    return _run_oxlint(sources, labels, check_tests)
+
+
+def _peer_oxlint(text, path, labels, check_tests):
+    suffix = path.suffix.lower()
+
+    def submit(inputs):
+        names = {f"source{i}{suffix}": i for i in range(len(inputs))}
+        sources = {name: inputs[i] for name, i in names.items()}
+        state = _PEER_SCOPE.get().state
+        with _scan_slot(state, "node-edit", 10, _SCAN_DEADLINE.get() - 0.5) as acquired:
+            if not acquired:
+                raise _ScanBudgetExpired("Shared Oxlint admission timed out")
+            # Keep individual recovery time even if a fresh batch stalls.
+            report = _run_oxlint(sources, labels, check_tests, timeout=1)
+        rows = _quality_module("scan_batch").split_oxlint(report, names)
+        return [json.dumps(rows[i]).encode() for i in range(len(inputs))]
+
+    profile = ("oxlint", suffix, _OXLINT_CONFIG, labels, check_tests)
+    data = _peer_result(shutil.which("oxlint"), profile, text, submit)
+    if data is not None:
+        try:
+            rows = json.loads(data)
+            if isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+                return rows
+        except ValueError:
+            pass
+    return NotImplemented
+
+
+def _node_findings(text: str, path: Path, *, include_advisory: bool = True, batch=None) -> list[Occurrence]:
+    if not text:
+        return []
+    labels = _OXLINT_SECURITY_LABELS
+    if include_advisory:
+        labels = labels | _OXLINT_CORRECTNESS_LABELS
+    check_tests = include_advisory and _js_test_file(path)
+    diagnostics = NotImplemented
+    if batch is not None:
+        run = _run_oxlint
+        if _PEER_SCOPE.get() and hasattr(batch, "group_oxlint"):
+            run = partial(batch.group_oxlint, run=run, exchange=_peer_result, config=_OXLINT_CONFIG)
+        diagnostics = batch.diagnostics(path, text, run, labels, check_tests)
+    elif (scope := _PEER_SCOPE.get()) and not scope.grouped:
+        shared = _peer_oxlint(text, path, labels, check_tests)
+        if shared is not NotImplemented:
+            try:
+                return _node_rows(shared, text, path, labels, check_tests)
+            except (KeyError, AttributeError, IndexError, TypeError, ValueError, OverflowError):
+                pass
+    if diagnostics is NotImplemented:
+        source = {f"source{path.suffix.lower()}": text}
+        diagnostics = _admitted_oxlint(path, source, labels, check_tests)["diagnostics"]
+    return _node_rows(diagnostics, text, path, labels, check_tests)
+
+
+def _node_rows(diagnostics, text, path, labels, check_tests):
     rows: list[Occurrence] = []
     source_bytes = text.encode("utf-8") if check_tests else b""
-    for item in raw["diagnostics"]:
+    lines = text.splitlines() if diagnostics else []
+    for item in diagnostics:
         code = _normalized_oxlint_code(item.get("code"))
         parser_error = not code and item.get("severity") == "error"
         if not (parser_error or code in labels or (check_tests and code == "valid-expect")):
@@ -1635,7 +1828,7 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
         row = int(span.get("line") or 0)
         if parser_error:
             language = "TypeScript" if path.suffix.lower() in _TS_EXTENSIONS else "JavaScript"
-            rows.append(_syntax_finding(language, row, item["message"], text))
+            rows.append(_syntax_finding(language, row, item["message"], lines))
             continue
         end_row = int(span.get("line_end") or row)
         security = code in _OXLINT_SECURITY_LABELS
@@ -1652,7 +1845,7 @@ def _node_findings(text: str, path: Path, *, include_advisory: bool = True) -> l
                 label,
                 row,
                 "scanner",
-                _source_excerpt(text, row, end_row),
+                _line_excerpt(lines, row, end_row),
                 channel=channel,
                 blocking=security,
             )
@@ -1680,7 +1873,19 @@ def _run_review_tool(tool: str, args: list[str], text: str) -> object:
     return json.loads(_run_review_command(tool, args, text).stdout)
 
 
-def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurrence]:
+def _read_bounded(handle, limit: int, *, size: int | None = None) -> bytes:
+    """Read up to limit + 1 without reserving the full budget for small files."""
+    if size is None:
+        # Scanner stdout is a seekable temporary file.
+        size = handle.seek(0, os.SEEK_END)
+        handle.seek(0)
+    data = handle.read(min(size, limit) + 1)
+    if size < len(data) <= limit:  # Grew after measuring. Keep the overflow byte.
+        data += handle.read(limit + 1 - len(data))
+    return data
+
+
+def _web_guides(text: str, path: Path, workspace: Path) -> list[str]:
     extension = path.suffix.lower()
     if extension not in _WEB_EXTENSIONS or not text:
         return []
@@ -1691,6 +1896,11 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
         return []
     lower = text.lower()
     guides = []
+    if (extension in {".jsx", ".tsx"} and "import" in text
+            and ("className" in text or "style" in text)
+            and re.search(r"\b(?:Button|Input|Select|Textarea)\b", text)
+            and re.search(r"<(?:button|input|select|textarea)\b", text)):
+        guides.append("review-control-reuse")
     if (extension in _JS_EXTENSIONS | _WEB_MARKUP_EXTENSIONS
             and "keydown" in lower and ("Enter" in text or (
                 extension == ".vue" and re.search(r"(?:@|v-on:)keydown(?:\.[\w-]+)*\.enter\b", lower)
@@ -1699,10 +1909,18 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
     style_candidate = extension in _WEB_STYLE_EXTENSIONS or (
         extension in _NODE_EXTENSIONS and re.search(r"\bcss\s*`", text)
     )
+    if style_candidate and re.search(r"(?<![\w-])transition\s*(?:/\*|:\s*(?:all\b|/\*))", lower):
+        guides.append("explicit-transition-properties")
     if style_candidate and ":invalid" in lower and ("input" in lower or "textarea" in lower):
         guides.append("validate-input-after-interaction")
     if extension in _WEB_MARKUP_EXTENSIONS and "https://" in lower and re.search(r"<(?:script|link)\b", lower):
         guides.append("secure-external-subresources")
+    return guides
+
+
+def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurrence]:
+    extension = path.suffix.lower()
+    guides = _web_guides(text, path, workspace)
     if not guides:
         return []
     if len(text.encode("utf-8")) > _WEB_MAX_BYTES or any(len(line) > _WEB_MAX_LINE_CHARS for line in text.splitlines()):
@@ -1719,7 +1937,8 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
         environment["TMPDIR"] = str(root)
         source = root / ("source" + suffix)
         source.write_text(text, encoding="utf-8")
-        program = _WEB_CSS_PROGRAM if suffix == ".css" else _WEB_RULES_PROGRAM
+        validation_only = suffix == ".css" and guides == ["validate-input-after-interaction"]
+        program = _WEB_CSS_PROGRAM if validation_only else _WEB_RULES_PROGRAM
         command = [executable, "--mainframe-rules", program, source.name, "--json"]
         if len(guides) == 1:
             command.extend(["--guide", guides[0]])
@@ -1728,8 +1947,7 @@ def _modern_web_findings(text: str, path: Path, workspace: Path) -> list[Occurre
         with tempfile.TemporaryFile() as output:
             completed = _run_scanner(command, stdout=output, stderr=subprocess.DEVNULL,
                                      cwd=root, env=environment, timeout=1, check=False)
-            output.seek(0)
-            data = output.read(MAX_FILE_BYTES + 1)
+            data = _read_bounded(output, MAX_FILE_BYTES)
     if completed.returncode != 0:
         raise RuntimeError("web scanner failed")
     if len(data) > MAX_FILE_BYTES:
@@ -1773,8 +1991,8 @@ def _duplicate_key_finding(language: str, line: int | None, key: str) -> Occurre
 
 
 _JSON_STRING = r'"(?:[^"\\]|\\.)*"'
-_JSONC_COMMENTS = re.compile(_JSON_STRING + r"|//[^\r\n]*|/\*[\s\S]*?\*/")
-_JSONC_TRAILING_COMMAS = re.compile(_JSON_STRING + r"|,(?=\s*[}\]])")
+_JSONC_COMMENTS = _JSON_STRING + r"|//[^\r\n]*|/\*[\s\S]*?\*/"
+_JSONC_TRAILING_COMMAS = _JSON_STRING + r"|,(?=\s*[}\]])"
 
 
 def _json_findings(text: str, path: Path) -> list[Occurrence]:
@@ -1796,8 +2014,8 @@ def _json_findings(text: str, path: Path) -> list[Occurrence]:
         or path.name == "devcontainer.json"
         or path.parent.name == ".vscode"
     ):
-        text = _JSONC_COMMENTS.sub(blank_comment_or_comma, text)
-        text = _JSONC_TRAILING_COMMAS.sub(blank_comment_or_comma, text)
+        text = re.sub(_JSONC_COMMENTS, blank_comment_or_comma, text)
+        text = re.sub(_JSONC_TRAILING_COMMAS, blank_comment_or_comma, text)
 
     def read_constant(value: str) -> None:
         constants.add(value)
@@ -1815,6 +2033,8 @@ def _json_findings(text: str, path: Path) -> list[Occurrence]:
 
 
 def _toml_findings(text: str) -> list[Occurrence]:
+    import tomllib
+
     try:
         tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -1834,10 +2054,7 @@ def _toml_findings(text: str) -> list[Occurrence]:
     return []
 
 
-_YAML_DIAGNOSTIC = re.compile(
-    r"^stdin:(\d+):\d+: \[error\] (.*?) \((syntax|key-duplicates)\)(?:\n|\Z)",
-    re.MULTILINE | re.DOTALL,
-)
+_YAML_DIAGNOSTIC = r"^stdin:(\d+):\d+: \[error\] (.*?) \((syntax|key-duplicates)\)(?:\n|\Z)"
 
 
 def _yaml_findings(text: str) -> list[Occurrence]:
@@ -1848,7 +2065,7 @@ def _yaml_findings(text: str) -> list[Occurrence]:
     )
     rows = []
     offset = 0
-    for match in _YAML_DIAGNOSTIC.finditer(result.stdout):
+    for match in re.finditer(_YAML_DIAGNOSTIC, result.stdout, re.MULTILINE | re.DOTALL):
         if match.start() != offset:
             break
         offset = match.end()
@@ -1876,6 +2093,8 @@ def _rustfmt_executable() -> str | None:
 
 
 def _rust_edition(path: Path, workspace: Path) -> str:
+    import tomllib
+
     edition = _RUST_EDITIONS[-1]
     inherited = False
     for parent in path.parents:
@@ -2034,8 +2253,9 @@ def _kube_candidate(text: str, path: Path, workspace: Path) -> bool:
         or path.stem.startswith(("patch-", "patch_")) or "{{" in text
     ):
         return False
+    api, workload, containers = (re.compile(pattern).search for pattern in (_KUBE_API, _KUBE_WORKLOAD, _KUBE_CONTAINER))
     return any(
-        _KUBE_API.search(document) and _KUBE_WORKLOAD.search(document) and _KUBE_CONTAINER.search(document)
+        api(document) and workload(document) and containers(document)
         for document in re.split(r"(?m)^---[ \t]*(?:#.*)?$", text)
     )
 
@@ -2083,6 +2303,8 @@ def _migration_metadata(path: Path, workspace: Path) -> str:
 
 
 def _postgres_migration(path: Path, workspace: Path) -> bool:
+    import tomllib
+
     relative = path.relative_to(workspace)
     if (
         relative.parts[-4:-2] == ("prisma", "migrations")
@@ -2173,28 +2395,287 @@ def _scan_file_advice(
 
 
 def _semgrep_candidate(text: str) -> bool:
-    return bool(_SEMGREP_EXEC_CANDIDATE.search(text) or _SEMGREP_TLS_CANDIDATE.search(text))
+    # Each expression requires its exact literal, including the node: alias.
+    return bool(("child_process" in text and re.search(_SEMGREP_EXEC_CANDIDATE, text))
+                or ("rejectUnauthorized" in text and re.search(_SEMGREP_TLS_CANDIDATE, text)))
 
 
 def _semgrep_security_findings(
     text: str,
     extension: str,
+    state: Path | None = None,
+    *,
+    recovery_native: bool | None = None,
 ) -> list[Occurrence]:
     if not _semgrep_candidate(text):
         return []
-    # The pinned Semgrep target selector skips the two Node TypeScript suffixes.
-    # Only the disposable parser input needs the .ts name.
-    if extension in {".mts", ".cts"}:
-        extension = ".ts"
-    return _semgrep_findings(text, extension, _SEMGREP_CONFIG, _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL)
+    # Use the same disposable parser suffix as combined Node scans.
+    args = (text, _DB_SUFFIXES.get(extension, extension), _SEMGREP_CONFIG,
+            _SEMGREP_LABELS, _SEMGREP_SECURITY_CHANNEL)
+    if recovery_native is not None:
+        return _semgrep_findings(*args, native=recovery_native)
+    shared = _peer_semgrep(*args, state)
+    if shared is not None:
+        return shared
+    admitted = False
+    try:
+        with _database_scan_slot(state, reserve=0.8):
+            admitted = True
+            return _semgrep_findings(*args, native=True)
+    except OSError:
+        # A busy or inaccessible slot must not remove independent security coverage.
+        if admitted:
+            raise
+        return _semgrep_findings(*args, native=True)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        # A native parser failure should not remove existing security coverage.
+        # Both invocations share the original edit deadline.
+        return _semgrep_findings(*args, native=False)
 
 
-def _pgxpool_findings(text: str) -> list[Occurrence]:
-    if _PGXPOOL_IMPORT not in text or not _PGXPOOL_DISCARD.search(text) or not _PGXPOOL_CALL.search(text):
+_COST_CHANNEL = "resource-cost"
+_FRONT_CHANNEL = "queue-front-v1"
+_OBJECT_CHANNEL = "object-members-v1"
+_DB_CHANNEL = "database-advice"
+_ACCESS_CHANNEL = "db-plan-v1"
+_DB_OWNERS = {
+    ".go": "go", ".py": "python", ".rs": "rust",
+    **dict.fromkeys(_NODE_EXTENSIONS, "node"),
+    **dict.fromkeys(_PHP_EXTENSIONS, "php"),
+    ".java": "jdbc", ".kt": "jdbc", ".kts": "jdbc",
+}
+_DB_SUFFIXES = {".mts": ".ts", ".cts": ".ts", ".mjs": ".js", ".cjs": ".js",
+                ".kts": ".kt", ".phtml": ".php"}
+
+
+def _database_candidate(text, extension):
+    owner = _DB_OWNERS.get(extension)
+    if owner == "go":
+        return ("database/sql" in text or "github.com/jackc/pgx/v5" in text or
+                ("sync" in text and "Lock" in text and ("net/http" in text or "time" in text)))
+    if owner == "python":
+        return ("sqlite3" in text or "psycopg" in text or "asyncpg" in text or
+                ("Lock" in text and ("threading" in text or "asyncio" in text)))
+    if owner == "node":
+        return "'pg'" in text or '"pg"' in text or "@prisma/client" in text
+    if owner == "rust":
+        return "sqlx" in text or "Mutex" in text or "RwLock" in text
+    if owner == "jdbc":
+        return "java.sql" in text or "javax.sql" in text
+    if owner == "php":
+        return "PDO" in text
+    return False
+
+
+_MODULE_LOCK = RLock()
+
+
+def _quality_module(name):
+    # Oxlint and Semgrep can both reach the same cold cache. Serialize
+    # the lookup and load only, never the analyzers or the peer exchange.
+    with _MODULE_LOCK:
+        return _load_quality_module(name)
+
+
+@lru_cache(maxsize=len(_DB_OWNERS))
+def _load_quality_module(name):
+    path = Path(__file__).parent / "quality" / f"{name}.py"
+    if path.parent.is_symlink() or path.is_symlink():
+        raise RuntimeError("linked quality rules")
+    spec = importlib.util.spec_from_file_location(f"mainframe_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _database_module(owner):
+    return _quality_module(f"{owner}_database")
+
+
+def _cost_module(text, extension):
+    owner = _DB_OWNERS[extension]
+    if owner in ("go", "node", "python"):
+        module = _quality_module(f"{owner}_cost")
+        return module if module.candidate(text) else None
+    module = _quality_module("resource_cost")
+    return module if module.candidate(text, _DB_SUFFIXES.get(extension, extension)) else None
+
+
+def _object_candidate(text, extension):
+    return extension != ".py" and text.count("{") >= 8 and _quality_module("object_structure").candidate(
+        text, _DB_SUFFIXES.get(extension, extension))
+
+
+def _review(text, extension, issues, *, production=True):
+    database = _database_candidate(text, extension)
+    channels = frozenset(_GO_CHANNELS if extension == ".go" else {_DB_CHANNEL})
+    # Never credit a skipped snapshot. Shrinking a file must not make old
+    # findings look like new edits. Existing DB and security limits still apply.
+    if len(text) > 128_000 or extension == ".py" and text.count("\n") >= 8_000:
+        return _Review(channels, database)
+    channels |= {_ACCESS_CHANNEL}
+    cost, structure = None, False
+    try:
+        cost = _cost_module(text, extension)
+        channels |= {_COST_CHANNEL, _FRONT_CHANNEL}
+    except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
+        if issues is None:
+            raise
+        issues.append(ScanIssue("scanner:cost", "Resource cost review unavailable."))
+    if production:
+        try:
+            candidate = _object_candidate(text, extension)
+            if candidate:
+                # The shared graph reducer must be available before adding
+                # native rules. Its absence must not discard other results.
+                structure = callable(_quality_module("python_structure").split_groups)
+            if candidate is False or structure:
+                channels |= {_OBJECT_CHANNEL}
+        except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
+            if issues is None:
+                raise
+            issues.append(ScanIssue("scanner:object", "Class structure review unavailable."))
+    return _Review(channels, database, cost, structure)
+
+
+@contextmanager
+def _database_scan_slot(state: Path | None, *, reserve=0.0):
+    """Bound concurrent native scans per private adapter state, across processes."""
+    deadline = _SCAN_DEADLINE.get()
+    if state is None or deadline is None:
+        yield  # Isolated analyzer probe outside a hook.
+        return
+    with _scan_slot(state, "go-db-slot", 8, deadline - reserve) as acquired:
+        if not acquired:
+            raise _ScanBudgetExpired("Database scan admission timed out")
+        yield
+
+
+@contextmanager
+def _node_edit_slot(state: Path, paths, deadline: float):
+    """Stagger bursts of single-file JS/TS edits before they start Oxlint together."""
+    if len(paths) != 1 or next(iter(paths)).suffix.lower() not in _NODE_EXTENSIONS:
+        yield
+        return
+    # Leave at least three seconds of a fresh edit budget for actual work.
+    # This is soft admission. A busy pool must never suppress a safety scan.
+    entered = False
+    try:
+        with _scan_slot(state, "node-edit", 10, deadline - 3):
+            entered = True
+            yield
+    except OSError:
+        if entered:
+            raise
+        yield
+
+
+@contextmanager
+def _scan_slot(state: Path, group: str, capacity: int, deadline: float):
+    # Use the existing short-lived claim lifecycle, including stale cleanup.
+    # Rotate the first choice so simultaneous edits spread across the slots.
+    slots = [state / (hashlib.sha256(f"{group}:{i}".encode()).hexdigest()[:32] + ".json.lock")
+             for i in range(capacity)]
+    offset, attempts = os.getpid(), len(slots)
+    while time.monotonic() < deadline:
+        # A slot freed outside the last pair would otherwise sit unused
+        # through the cutoff. Check the full pool on the last tick only.
+        if deadline - time.monotonic() <= 0.025:
+            attempts = capacity
+        for _ in range(attempts):
+            if time.monotonic() >= deadline:
+                break
+            offset += 1
+            with _try_claim(slots[offset % len(slots)], lease=False) as acquired:
+                if acquired and time.monotonic() < deadline:
+                    yield True
+                    return
+        # Probe only a pair per intermediate tick to limit contention.
+        attempts = 2
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.025, remaining))
+    yield False
+
+
+def _python_channel(kind, label, cost):
+    if kind == "access":
+        return _ACCESS_CHANNEL
+    if not kind:
+        return _DB_CHANNEL
+    return _FRONT_CHANNEL if label == getattr(cost, "FRONT", None) else _COST_CHANNEL
+
+
+def _database_findings(text, extension, state=None, *, review=None):
+    owner = _DB_OWNERS[extension]
+    module = _database_module("statement" if owner in ("jdbc", "php") else owner)
+    review = review or _review(text, extension, None)
+    cost = review.cost
+    access = ()
+    if (review.database and _ACCESS_CHANNEL in review.channels
+            and (owner == "python" or re.search(r"(?i)\border\s+by\s+", text))):
+        access = _quality_module("sql_access").patterns(text, python=owner == "python")
+    if owner == "python":
+        lines = text.splitlines()
+        return [_occurrence(label, line, "scanner", _line_excerpt(lines, line, line),
+                            channel=_python_channel(kind, label, cost), blocking=False)
+                for kind, line, label in module.findings(
+                    text, cost, database=review.database, parse=_parse_python, access=access)]
+
+    suffix = _DB_SUFFIXES.get(extension, extension)
+    rules, labels = [], {}
+    if review.database:
+        rules, labels = (module.rules_for(text, suffix, access=access) if owner in ("jdbc", "php")
+                         else module.rules_for(text, access=access))
+    if cost:
+        extra, messages = (cost.rules_for(text, module) if owner in ("go", "node")
+                           else cost.rules_for(text, suffix, module))
+        rules = rules + extra
+        labels = {**labels, **messages}
+    if review.structure:
+        extra = _quality_module("object_structure").rules_for(suffix)
+        rules = rules + extra
+        labels = {**labels, **{r["id"]: "" for r in extra}}
+    security = owner == "node" and _semgrep_candidate(text)
+    if security:
+        rules = rules + _SEMGREP_CONFIG["rules"]
+        labels = {**labels, **_SEMGREP_LABELS}
+    if not rules:
         return []
-    return _semgrep_findings(
-        text, ".go", _PGXPOOL_RULES, _PGXPOOL_LABELS, _SEMGREP_GO_CHANNEL, native=True,
-    )
+    channel = _SEMGREP_GO_CHANNEL if owner == "go" else _DB_CHANNEL
+    args = (text, suffix, {"rules": rules}, labels, channel)
+    shared = _peer_semgrep(*args, state)
+    if shared is not None:
+        return shared
+    with _database_scan_slot(state, reserve=0.8 if security else 0.0):
+        return _semgrep_findings(*args, native=True)
+
+
+def _go_db_findings(text: str, state: Path | None = None) -> list[Occurrence]:
+    return _database_findings(text, ".go", state)
+
+
+def _peer_semgrep(text, extension, config, labels, channel, state):
+    scope = _PEER_SCOPE.get()
+    if not scope or scope.grouped:
+        return None
+    executable = shutil.which("semgrep")
+
+    def submit(inputs):
+        # The peer deadline already excludes 2.85 s for individual checks
+        # and recovery. Reserve only the minimum shared launch window here.
+        with _database_scan_slot(state, reserve=0.25):
+            data, paths = _semgrep_report(executable, inputs, extension, config, native=True)
+        return _quality_module("semgrep_batch").split(data, paths)
+
+    profile = ("semgrep-native", extension, config, labels, channel)
+    data = _peer_result(executable, profile, text, submit)
+    if data is not None:
+        try:
+            return _parse_semgrep_findings(data, text, labels, channel)
+        except (KeyError, ValueError, TypeError, RuntimeError):
+            pass
+    return None
 
 
 def _semgrep_findings(
@@ -2204,14 +2685,43 @@ def _semgrep_findings(
     executable = shutil.which("semgrep")
     if executable is None:
         raise RuntimeError("semgrep unavailable")
-    # The pinned native CLI avoids Python startup for this narrow Go check.
+    data, _ = _semgrep_report(executable, [text], extension, config, native=native)
+    return _parse_semgrep_findings(data, text, labels, channel)
+
+
+def _run_semgrep(command, *, timeout, **options):
+    # Both CLI modes may start a separate core. Keep the leader unreaped
+    # until its private group has been signalled, before returning the slot.
+    import signal
+
+    with subprocess.Popen(command, start_new_session=True, **options) as child:
+        try:
+            stdout, stderr = child.communicate(timeout=timeout)
+        except BaseException:
+            # communicate may already have reaped the leader on interruption.
+            # Never signal a group whose ID could have been reused.
+            if child.returncode is None:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
+            raise
+        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+
+
+def _semgrep_report(executable, inputs, extension, config, *, native):
+    # The pinned native CLI avoids Python startup for database candidates.
     native_cli = ["--experimental"] if native else []
-    with tempfile.TemporaryDirectory(prefix="mainframe-semgrep-") as directory:
+    with tempfile.TemporaryDirectory(prefix="mainframe-semgrep-") as directory, tempfile.TemporaryFile() as output:
         root = Path(directory)
         rules = root / "rules.json"
-        source = root / f"source{extension}"
+        paths = []
         rules.write_text(json.dumps(config), encoding="utf-8")
-        source.write_text(text, encoding="utf-8")
+        for i, text in enumerate(inputs):
+            source = root / (f"source{i}{extension}" if len(inputs) > 1 else f"source{extension}")
+            source.write_text(text, encoding="utf-8")
+            paths.append(str(source))
         environment = {
             **os.environ,
             "XDG_CONFIG_HOME": str(root),
@@ -2247,21 +2757,41 @@ def _semgrep_findings(
                 "1",
                 "--max-chars-per-line",
                 "120",
-                str(source),
+                *paths,
             ],
-            capture_output=True,
-            text=True,
-            timeout=1 if native else 12,
+            stdout=output,
+            # Keep the quiet diagnostic stream selectable. With both streams
+            # redirected Python polls waitpid, adding up to 50 ms per file.
+            stderr=subprocess.PIPE,
+            # Concurrent native startups share CPU. The edit deadline still wins.
+            timeout=2 if native else 12,
             cwd=root,
             env=environment,
-            check=False,
+            runner=_run_semgrep,
         )
-    if completed.returncode != 0:
-        raise RuntimeError("Semgrep scan failed")
-    return _parse_semgrep_findings(completed.stdout, text, labels, channel)
+        if completed.returncode != 0:
+            raise RuntimeError("Semgrep scan failed")
+        data = _read_bounded(output, MAX_FILE_BYTES)
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError("Semgrep output exceeds the bounded parser input")
+    return data, paths
 
 
-def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], channel: str) -> list[Occurrence]:
+def _rule_channel(rule_id, default):
+    if rule_id.startswith("mainframe.access."):
+        return _ACCESS_CHANNEL
+    if rule_id.startswith("mainframe.cost."):
+        return _FRONT_CHANNEL if rule_id.endswith("-front") else _COST_CHANNEL
+    if rule_id in _SEMGREP_LABELS:
+        return _SEMGREP_SECURITY_CHANNEL
+    if rule_id.startswith("mainframe.go.hold-"):
+        return _GO_HOLD_CHANNEL
+    if default == _SEMGREP_GO_CHANNEL and rule_id.endswith(("-loop", "-repeat")):
+        return _GO_READ_CHANNEL
+    return default
+
+
+def _parse_semgrep_findings(output: bytes, text: str, labels: dict[str, str], channel: str) -> list[Occurrence]:
     try:
         raw = json.loads(output)
     except json.JSONDecodeError as error:
@@ -2274,6 +2804,8 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
         raise RuntimeError("invalid Semgrep result")
 
     rows: list[Occurrence] = []
+    groups = []
+    lines = text.splitlines() if raw["results"] else []
     for item in raw["results"]:
         if not isinstance(item, dict):
             raise RuntimeError("invalid Semgrep finding")
@@ -2282,61 +2814,94 @@ def _parse_semgrep_findings(output: str, text: str, labels: dict[str, str], chan
         rule_id = raw_id[marker:] if marker >= 0 else raw_id
         if rule_id not in labels:
             continue
-        row = int((item.get("start") or {}).get("line") or 0)
-        end_row = int((item.get("end") or {}).get("line") or row)
+        if rule_id.startswith("mainframe.object."):
+            groups.append(item)
+            continue
+        start, end = item.get("start"), item.get("end")
+        row = start.get("line") if isinstance(start, dict) else None
+        end_row = end.get("line") if isinstance(end, dict) else None
+        if type(row) is not int or type(end_row) is not int or not 1 <= row <= end_row <= len(lines):
+            raise RuntimeError("invalid Semgrep location")
         rows.append(
             _occurrence(
                 labels[rule_id],
                 row,
                 "scanner",
-                _source_excerpt(text, row, end_row),
-                channel=channel,
+                _line_excerpt(lines, row, end_row),
+                channel=_rule_channel(rule_id, channel),
                 blocking=False,
             )
         )
+    if groups:
+        split = _quality_module("python_structure").split_groups
+        for line, owner in _quality_module("object_structure").groups(groups, text, split):
+            rows.append(_occurrence("Object structure: trace separate groups of explicit member uses",
+                                    line, "scanner", owner, channel=_OBJECT_CHANNEL, blocking=False))
     return rows
 
 
-def _scan_text(text: str, extension: str) -> list[Occurrence] | None:
+def _review_key(text, spans):
+    # Compare advisory cost, access and cohesion. Retain string literals, which
+    # can change imports and SQL. Keep comments visible to the marker guards.
+    if spans:
+        pieces, offset = [], 0
+        for start, end in spans:
+            if start > offset:
+                pieces.append(text[offset:start])
+            offset = end
+            if "\n" in text[start:end]:
+                pieces.append("\n")
+            elif pieces and end < len(text):
+                # Only collapse whitespace at the removed comment. Never join
+                # adjacent identifiers or combine operators such as + and +.
+                left, right = pieces[-1][-1], text[end]
+                if left in " \t":
+                    while offset < len(text) and text[offset] in " \t":
+                        offset += 1
+                elif re.fullmatch(r"[\w$]{2}|[+*/%<>=!&|?^-]{2}", left + right):
+                    pieces.append(" ")
+        pieces.append(text[offset:])
+        text = "".join(pieces)
+    return _state_key("\n".join(line.rstrip() for line in text.split("\n") if line.strip()))
+
+
+def _scan_text(text: str, extension: str, spans=None) -> list[Occurrence] | None:
     """Return findings, or None when code-only parsing is not trustworthy."""
     if not isinstance(text, str) or extension.lower() not in CODE_EXTENSIONS:
         return []
     extension = extension.lower()
-    code = _code_only(text, extension)
-    if code is None:
+    parsed = _code_and_comments(text, extension, spans)
+    if parsed is None:
         return None
+    code, comments = parsed
     findings: list[Occurrence] = []
 
-    for start_line, value, kind in _extract_comments(text, extension):
-        for label, pattern in _COMMENT_MARKERS:
+    if comments:
+        markers, ordinal, ephemeral, divider = _comment_patterns()
+    for start_line, value, kind in comments:
+        value_lines = value.splitlines()
+        for label, pattern in markers:
             for match in pattern.finditer(value):
                 line = _line_for(value, start_line, match.start())
-                evidence = value.splitlines()[max(0, line - start_line)] if value.splitlines() else value
+                evidence = value_lines[max(0, line - start_line)] if value_lines else value
                 findings.append(_occurrence(label, line, kind, evidence))
 
-        process_match = _PROCESS_EPHEMERAL.search(value)
+        process_match = ephemeral.search(value)
         if process_match is None and kind == "comment":
-            process_match = _PROCESS_ORDINAL.search(value) or _PROCESS_DIVIDER.search(value)
+            process_match = ordinal.search(value) or divider.search(value)
         if process_match is not None:
             line = _line_for(value, start_line, process_match.start())
-            evidence = value.splitlines()[max(0, line - start_line)] if value.splitlines() else value
+            evidence = value_lines[max(0, line - start_line)] if value_lines else value
             findings.append(_occurrence("temporary process comment", line, kind, evidence))
 
-    for label, pattern, extensions in _CODE_MARKERS:
+    for label, pattern, extensions in (*_CODE_MARKERS, *_DEBUG_MARKERS):
         if extension not in extensions:
             continue
-        for match in pattern.finditer(code):
-            line = 1 + text.count("\n", 0, match.start())
-            evidence = match.group(0)
-            findings.append(_occurrence(label, line, "code", evidence))
-
-    for label, pattern, extensions in _DEBUG_MARKERS:
-        if extension not in extensions:
-            continue
-        for match in pattern.finditer(code):
-            line = 1 + text.count("\n", 0, match.start())
-            evidence = match.group(0)
-            findings.append(_occurrence(label, line, "code", evidence))
+        line, offset = 1, 0
+        for match in re.finditer(pattern, code):
+            line += text.count("\n", offset, match.start())
+            offset = match.start()
+            findings.append(_occurrence(label, line, "code", match.group(0)))
 
     return findings
 
@@ -2385,39 +2950,75 @@ def _empty_state() -> dict[str, object]:
 
 
 def _ensure_private_directory(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
-        path.chmod(0o700)
-    except OSError:
-        pass
+        info = path.lstat()
+    except FileNotFoundError:
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PermissionError("quality state requires a private directory")
+
+
+@contextmanager
+def _try_claim(lock: Path, *, lease=True):
+    """Keep the legacy mkdir lease for state. Scan slots only need a live flock."""
+    stale = None
+    try:
+        lock.mkdir(mode=0o700)
+    except FileExistsError:
+        # Only state leases depend on the previously observed inode. For
+        # scan slots the live flock and current path identity alone decide
+        # ownership, including cleanup of a just-recreated directory.
+        if lease:
+            try:
+                stale = lock.lstat()
+            except FileNotFoundError:
+                yield False
+                return
+            if time.time() - stale.st_mtime <= LOCK_MAX_AGE_SECONDS:
+                yield False
+                return
+    try:
+        fd = os.open(lock, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        yield False
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            current = os.fstat(fd)
+            if (not os.path.samestat(current, lock.lstat())
+                    or stale and not os.path.samestat(current, stale)):
+                yield False
+                return
+        except (BlockingIOError, FileNotFoundError):
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            try:
+                lock.rmdir()
+            except OSError:
+                # A scan slot is released by closing the live flock. Preserve
+                # any foreign contents and the scan result. State leases differ.
+                if lease:
+                    raise
+    finally:
+        os.close(fd)
 
 
 @contextmanager
 def _locked(path: Path):
-    root = path.parent
-    _ensure_private_directory(root)
-    lock = Path(f"{path}.lock")
-    for _ in range(LOCK_RETRIES):
-        try:
-            lock.mkdir(mode=0o700)
-            break
-        except FileExistsError:
-            try:
-                if time.time() - lock.stat().st_mtime > LOCK_MAX_AGE_SECONDS:
-                    lock.rmdir()
-                    continue
-            except FileNotFoundError:
-                continue
+    _ensure_private_directory(path.parent)
+    for attempt in range(LOCK_RETRIES):
+        with _try_claim(Path(f"{path}.lock")) as acquired:
+            if acquired:
+                yield
+                return
+        if attempt + 1 < LOCK_RETRIES:
             time.sleep(LOCK_RETRY_SECONDS)
-    else:
-        raise TimeoutError("temporary state lock is unavailable")
-    try:
-        yield
-    finally:
-        try:
-            lock.rmdir()
-        except FileNotFoundError:
-            pass
+    raise TimeoutError("temporary state lock is unavailable")
 
 
 def _load(path: Path) -> tuple[dict[str, object], bool]:
@@ -2439,7 +3040,25 @@ def _load(path: Path) -> tuple[dict[str, object], bool]:
         return _empty_state(), True
 
 
-def _save(path: Path, state: dict[str, object]) -> None:
+def _refresh_receipt(path: Path) -> bool:
+    # Preserve the idle TTL without replacing identical bytes. Never touch
+    # a link, a shared inode or a file needing a permissions repair.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+                return False
+            os.utime(fd)
+            return True
+        finally:
+            os.close(fd)
+    except (OSError, NotImplementedError, TypeError):
+        return False
+
+
+def _save(path: Path, state: dict[str, object], *, unchanged=False) -> None:
     if not state.get("pending") and not state.get("findings") and not state.get("notices"):
         try:
             path.unlink()
@@ -2447,6 +3066,8 @@ def _save(path: Path, state: dict[str, object]) -> None:
             pass
         return
     _ensure_private_directory(path.parent)
+    if unchanged and _refresh_receipt(path):
+        return
     descriptor, temporary_name = tempfile.mkstemp(prefix=".quality-", dir=path.parent, text=True)
     temporary = Path(temporary_name)
     try:
@@ -2459,34 +3080,57 @@ def _save(path: Path, state: dict[str, object]) -> None:
         except OSError:
             pass
         os.replace(temporary, path)
-    finally:
+    except BaseException:
+        # A successful rename consumed our name. It may now belong to a peer.
         try:
             temporary.unlink()
         except FileNotFoundError:
             pass
+        raise
 
 
 def _cleanup_stale(root: Path) -> None:
+    # Only housekeeping shares this nonblocking lock. Never delay a scan
+    # or a state writer for another callback's directory sweep.
     try:
-        entries = list(root.iterdir())[:512]
-    except FileNotFoundError:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _sweep_stale(root)
+        finally:
+            os.close(fd)
+    except OSError:
         return
+
+
+def _sweep_stale(root: Path) -> None:
+    # Path.iterdir can materialize the entire directory before slicing.
+    with os.scandir(root) as directory:
+        entries = list(islice(directory, 512))
     now = time.time()
     for entry in entries:
-        try:
-            age = now - entry.stat().st_mtime
-            if entry.is_dir() and entry.name.endswith(".lock") and age > LOCK_MAX_AGE_SECONDS:
-                entry.rmdir()
-            elif entry.is_file() and entry.suffix == ".json" and age > STATE_MAX_AGE_SECONDS:
-                if Path(f"{entry}.lock").exists():
-                    continue
-                entry.unlink()
-        except (FileNotFoundError, OSError):
+        if not re.fullmatch(r"[a-f0-9]{32}\.json(?:\.lock|\.[a-f0-9]{24}\.lock)?", entry.name):
             continue
-
-
-def _operation_key(operation_id: str) -> str:
-    return hashlib.sha256(operation_id.encode("utf-8", errors="replace")).hexdigest()[:24]
+        try:
+            info = entry.stat(follow_symlinks=False)
+            age = now - info.st_mtime
+            if entry.name.endswith(".lock"):
+                if age <= LOCK_MAX_AGE_SECONDS or not stat.S_ISDIR(info.st_mode):
+                    continue
+                with _try_claim(Path(entry)):
+                    pass
+            elif age > STATE_MAX_AGE_SECONDS and stat.S_ISREG(info.st_mode):
+                # A sibling may have replaced this snapshot since directory enumeration.
+                path = Path(entry)
+                with _try_claim(Path(f"{path}.lock")) as acquired:
+                    if not acquired:
+                        continue
+                    current = path.lstat()
+                    if (stat.S_ISREG(current.st_mode) and os.path.samestat(info, current)
+                            and now - current.st_mtime > STATE_MAX_AGE_SECONDS):
+                        path.unlink()
+        except OSError:
+            continue
 
 
 def _inside_workspace(path: Path, workspace: Path) -> bool:
@@ -2502,6 +3146,7 @@ def _normalize_paths(
     workspace: Path,
 ) -> tuple[list[Path], bool]:
     result: list[Path] = []
+    deferred: list[Path] = []
     truncated = False
     for raw in paths:
         try:
@@ -2511,28 +3156,31 @@ def _normalize_paths(
             continue
         if not _inside_workspace(candidate, workspace):
             continue
-        if candidate.suffix.lower() not in _EDIT_EXTENSIONS:
+        extension = candidate.suffix.lower()
+        if extension not in _EDIT_EXTENSIONS:
             continue
-        if candidate not in result:
-            if len(result) >= MAX_FILES_PER_EDIT:
+        bucket = deferred if extension in _GROWTH_ONLY_EXTENSIONS else result
+        if candidate not in bucket:
+            if len(bucket) >= MAX_FILES_PER_EDIT:
                 truncated = True
                 continue
-            result.append(candidate)
-    return result, truncated
+            bucket.append(candidate)
+    remaining = MAX_FILES_PER_EDIT - len(result)
+    return result + deferred[:remaining], truncated or len(deferred) > remaining
 
 
-def _read_source(path: Path, workspace: Path) -> SourceSnapshot | None:
+def _read_source(path: Path, workspace: Path, *, max_bytes: int = MAX_FILE_BYTES) -> SourceSnapshot | None:
     try:
         resolved = path.resolve()
         if resolved != path or not _inside_workspace(resolved, workspace) or path.is_symlink():
             return None
         descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(descriptor, "rb") as handle:
+        with os.fdopen(descriptor, "rb", buffering=8192) as handle:
             info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
+            if not stat.S_ISREG(info.st_mode) or not 0 <= info.st_size <= max_bytes:
                 return None
-            raw = handle.read(MAX_FILE_BYTES + 1)
-        if len(raw) > MAX_FILE_BYTES:
+            raw = _read_bounded(handle, max_bytes, size=info.st_size)
+        if len(raw) > max_bytes:
             return None
         source = SourceSnapshot(raw.decode("utf-8", errors="replace"), True)
     except FileNotFoundError:
@@ -2591,6 +3239,79 @@ def _scan_syntax_advice(
         return [], (), issue
 
 
+def _scan_oxlint(text, path, include_advisory, node_batch, check_tests, result):
+    rows, channels, issues = result
+    try:
+        rows.extend(_node_findings(text, path, include_advisory=include_advisory, batch=node_batch))
+        channels.add(_NODE_SECURITY_CHANNEL)
+        if include_advisory:
+            channels.update((_SYNTAX_CHANNEL, _NODE_CORRECTNESS_CHANNEL))
+        if check_tests:
+            channels.add(_NODE_TEST_CHANNEL)
+    except Exception:
+        message = "JavaScript security scanning is unavailable; Oxlint safety rules were not checked."
+        if include_advisory:
+            message += " JavaScript and TypeScript syntax, error-handling, and Promise rules were also unavailable."
+        if check_tests:
+            message += " Async test assertions were not checked."
+        issues.append(
+            ScanIssue(
+                "scanner:node-security",
+                message,
+            )
+        )
+
+
+def _scan_node(text, extension, path, include_advisory, node_batch, state, pending):
+    ox = [], set(), []
+    lint = partial(_scan_oxlint, text, path, include_advisory, node_batch,
+                   include_advisory and _js_test_file(path), ox)
+    worker = None
+    security = include_advisory and _semgrep_candidate(text)
+    # Single-file Oxlint and Semgrep have independent admission limits.
+    # Preserve the enclosing deadline, batch ownership and diagnostic order.
+    if security and state is not None and node_batch is None and _SCAN_DEADLINE.get() is not None:
+        from threading import Thread
+
+        worker = Thread(target=copy_context().run, args=(lint,))
+        try:
+            worker.start()
+        except (RuntimeError, OSError):
+            worker = None
+    if worker is None:
+        lint()
+
+    rows, channels, issues = [], set(), []
+    try:
+        if include_advisory:
+            recovery_native = None
+            if pending and security:
+                # Brief contention should not launch a standalone process per
+                # caller. Reserve time for security if the combined pass fails.
+                try:
+                    rows.extend(_database_findings(text, extension, state, review=pending))
+                    channels.add(_SEMGREP_SECURITY_CHANNEL)
+                    channels.update(pending.channels)
+                except Exception as error:
+                    # If admission failed no native process ran. Otherwise
+                    # recover security directly through the standard parser.
+                    recovery_native = isinstance(error, _ScanBudgetExpired)
+                    issues.append(ScanIssue("scanner:database-node", "Node database and resource review unavailable."))
+                pending = None
+            if _SEMGREP_SECURITY_CHANNEL not in channels:
+                try:
+                    rows.extend(_semgrep_security_findings(text, extension, state, recovery_native=recovery_native))
+                    channels.add(_SEMGREP_SECURITY_CHANNEL)
+                except Exception:
+                    issues.append(ScanIssue("scanner:semgrep-security",
+                                            "Semgrep security advice is unavailable for a candidate change."))
+    finally:
+        if worker is not None:
+            worker.join()
+    ox_rows, ox_channels, ox_issues = ox
+    return ox_rows + rows, ox_channels | channels, ox_issues + issues, pending
+
+
 def _scan_source(
     source: SourceSnapshot,
     extension: str,
@@ -2598,13 +3319,25 @@ def _scan_source(
     workspace: Path,
     *,
     include_advisory: bool,
+    node_batch=None,
+    state: Path | None = None,
 ) -> ScanResult:
     text = source.text
     rows: list[Occurrence] = []
     channels: set[str] = set()
     issues: list[ScanIssue] = []
 
-    marker_rows = _scan_text(text, extension)
+    pending = None
+    spans = None
+    if include_advisory and extension in _DB_OWNERS:
+        pending = _review(text, extension, issues, production=not _test_source(path, workspace))
+        if pending.channels & {_COST_CHANNEL, _OBJECT_CHANNEL}:
+            spans = []
+        if not (pending.database or pending.cost or pending.structure):
+            channels.update(pending.channels)
+            pending = None
+    marker_rows = _scan_text(text, extension, spans)
+    review_key = _review_key(text, spans) if spans is not None and marker_rows is not None else None
     if marker_rows is None:
         issues.append(
             ScanIssue(
@@ -2635,53 +3368,24 @@ def _scan_source(
             )
 
     if extension in _NODE_EXTENSIONS:
-        check_tests = include_advisory and _js_test_file(path)
-        try:
-            rows.extend(_node_findings(text, path, include_advisory=include_advisory))
-            channels.add(_NODE_SECURITY_CHANNEL)
-            if include_advisory:
-                channels.update((_SYNTAX_CHANNEL, _NODE_CORRECTNESS_CHANNEL))
-            if check_tests:
-                channels.add(_NODE_TEST_CHANNEL)
-        except Exception:
-            message = "JavaScript security scanning is unavailable; Oxlint safety rules were not checked."
-            if include_advisory:
-                message += " JavaScript and TypeScript syntax, error-handling, and Promise rules were also unavailable."
-            if check_tests:
-                message += " Async test assertions were not checked."
-            issues.append(
-                ScanIssue(
-                    "scanner:node-security",
-                    message,
-                )
-            )
-        if include_advisory:
-            try:
-                rows.extend(_semgrep_security_findings(text, extension))
-                channels.add(_SEMGREP_SECURITY_CHANNEL)
-            except Exception:
-                issues.append(
-                    ScanIssue(
-                        "scanner:semgrep-security",
-                        "Semgrep security advice is unavailable for a candidate change.",
-                    )
-                )
+        node_rows, node_channels, node_issues, pending = _scan_node(
+            text, extension, path, include_advisory, node_batch, state, pending)
+        rows.extend(node_rows)
+        channels.update(node_channels)
+        issues.extend(node_issues)
 
     if include_advisory:
+        # Resolve small non-candidates on the snapshot already in hand. A later
+        # expired web budget should not report an unavailable check for them.
+        if (extension in _NODE_EXTENSIONS and len(text) <= _WEB_MAX_BYTES
+                and not _web_guides(text, path, workspace)):
+            channels.add(_WEB_CHANNEL)
         if extension in _CONFIG_EXTENSIONS or extension in _SDK_SYNTAX_TOOLS:
             findings, syntax_channels, issue = _scan_syntax_advice(source, extension, path, workspace)
             rows.extend(findings)
             channels.update(syntax_channels)
             if issue:
                 issues.append(issue)
-        if extension == ".go":
-            try:
-                rows.extend(_pgxpool_findings(text))
-                channels.add(_SEMGREP_GO_CHANNEL)
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                issues.append(ScanIssue(
-                    "scanner:semgrep-go", "Semgrep pgxpool review was unavailable for a candidate Go edit.",
-                ))
         channel, findings, issue = _scan_file_advice(text, extension, path, workspace)
         if channel:
             channels.add(channel)
@@ -2689,11 +3393,57 @@ def _scan_source(
         if issue:
             issues.append(issue)
 
+    def review_object(tree):
+        if spans is None or "class " not in text or _test_source(path, workspace):
+            return
+        try:
+            lines = text.splitlines()
+            for line, label in _quality_module("python_structure").findings(tree):
+                rows.append(_occurrence(label, line, "scanner", lines[line - 1],
+                                        channel=_OBJECT_CHANNEL, blocking=False))
+        except (OSError, ImportError, SyntaxError, RuntimeError, AttributeError):
+            issues.append(ScanIssue("scanner:object", "Class structure review unavailable."))
+
+    growth = None
+    if include_advisory:
+        try:
+            growth = _growth_metrics(text, extension, review=review_object)
+        except Exception:
+            growth = None
+    return ScanResult(rows, frozenset(channels), tuple(issues), source.revision, growth,
+                      review_key=review_key, pending=pending)
+
+
+def _python_clone_hint(path, workspace, revision, deadline):
+    # Defer optional work until a growth notice is actually due, after
+    # releasing the writer. Never retain a source or tree in the callback.
     try:
-        growth = _growth_metrics(text, extension)
-    except Exception:
-        growth = None
-    return ScanResult(rows, frozenset(channels), tuple(issues), source.revision, growth)
+        if time.monotonic() >= deadline:
+            return ""
+        source = _read_source(path, workspace)
+        if not source or source.revision != revision or "\ufffd" in source.text:
+            return ""
+        tree = _parse_python(source.text)
+        if next(islice(ast.walk(tree), 8192, None), None) is not None or time.monotonic() >= deadline:
+            return ""
+        pair = _quality_module("python_structure").clone_pair(tree)
+        if pair:
+            return f"compare matching bodies at {pair[0]}/{pair[1]}"
+    except Exception:  # As for optional native inspection, keep size and quality evidence.
+        pass
+    return ""
+
+
+def _with_python_pair(scan, source, path, workspace, deadline):
+    growth = scan.growth
+    if (not growth or not growth.functions or len(growth.functions) < 2
+            or len(source.text) > 128_000 or time.monotonic() >= deadline or _test_source(path, workspace)
+            or None in growth.functions.values()):
+        return scan
+    if growth.lines <= FILE_LENGTH_THRESHOLD and not any(
+            row.lines > FUNCTION_LIMITS["Python function"] for row in growth.functions.values()):
+        return scan
+    return scan._replace(inspect=partial(_python_clone_hint, path, workspace, scan.revision, deadline))
 
 
 def _read_scan(
@@ -2702,6 +3452,9 @@ def _read_scan(
     *,
     include_advisory: bool,
     deadline: float | None = None,
+    node_batch=None,
+    after_edit=False,
+    state: Path | None = None,
 ) -> ScanResult:
     if deadline is not None and time.monotonic() >= deadline:
         return ScanResult([], frozenset(), (ScanIssue(
@@ -2722,9 +3475,13 @@ def _read_scan(
         )
     token = _SCAN_DEADLINE.set(deadline)
     try:
-        return _scan_source(
+        scan = _scan_source(
             source, path.suffix.lower(), path, workspace, include_advisory=include_advisory,
+            state=state, node_batch=node_batch,
         )
+        if after_edit and path.suffix.lower() == ".py" and deadline is not None:
+            return _with_python_pair(scan, source, path, workspace, deadline)
+        return scan
     finally:
         _SCAN_DEADLINE.reset(token)
 
@@ -2736,14 +3493,88 @@ def _revision_matches(path: Path, workspace: Path, revision: str | None) -> bool
     return source is not None and source.revision == revision
 
 
-def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float) -> dict[Path, ScanResult]:
-    # Finish established checks for every path before spending time on new web advice.
-    scans = {path: _read_scan(path, workspace, include_advisory=True, deadline=deadline) for path in paths}
+def _add_database_advice(scans, workspace, deadline, state):
+    # Finish core checks for every file before waiting for a shared scan slot.
+    token = _SCAN_DEADLINE.set(deadline)
+    try:
+        for path, scan in scans.items():
+            extension = path.suffix.lower()
+            if scan.pending is None or scan.revision is None:
+                continue
+            try:
+                if time.monotonic() >= deadline:
+                    raise _ScanBudgetExpired("database review has no remaining edit budget")
+                source = _read_source(path, workspace)
+                if source is None or source.revision != scan.revision:
+                    raise ValueError("review snapshot changed after core scanning")
+                rows = _database_findings(source.text, extension, state, review=scan.pending)
+                scans[path] = scan._replace(rows=scan.rows + rows, channels=scan.channels | scan.pending.channels,
+                                            pending=None)
+            except (OSError, ValueError, ImportError, SyntaxError, AttributeError, RecursionError,
+                    TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+                owner = _DB_OWNERS[extension]
+                key = "semgrep-go" if owner == "go" else f"database-{owner}"
+                message = ("Semgrep Go database and lock review unavailable." if owner == "go"
+                           else f"DB and resource review unavailable for {extension}.")
+                issue = ScanIssue(f"scanner:{key}", message)
+                scans[path] = scan._replace(issues=scan.issues + (issue,))
+            finally:
+                if len(scans) > 1 and extension == ".py" and (parse := _PYTHON_PARSER.get()):
+                    parse.cache_clear()
+    finally:
+        _SCAN_DEADLINE.reset(token)
+
+
+@contextmanager
+def _python_parses():
+    # Keep one exact parse for this operation. Batches evict it between files.
+    parse = lru_cache(maxsize=1)(ast.parse)
+    token = _PYTHON_PARSER.set(parse)
+    try:
+        yield
+    finally:
+        _PYTHON_PARSER.reset(token)
+        parse.cache_clear()
+
+
+def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float,
+                     state: Path | None = None, *, after_edit=False) -> dict[Path, ScanResult]:
+    paths = list(paths)
+    single = len(paths) == 1 and _DB_OWNERS.get(paths[0].suffix.lower()) not in (None, "python")
+    group = 2 <= len(paths) <= 8 and all(p.suffix.lower() in _NODE_EXTENSIONS for p in paths)
+    if state is not None and (single or group):
+        token = _PEER_SCOPE.set(_ScanScope(state, workspace, after_edit, group))
+        try:
+            return _scan_edits(paths, workspace, deadline, state, after_edit)
+        finally:
+            _PEER_SCOPE.reset(token)
+    if _PYTHON_PARSER.get() is not None or not any(path.suffix.lower() in _PYTHON_EXTENSIONS for path in paths):
+        return _scan_edits(paths, workspace, deadline, state, after_edit)
+    with _python_parses():
+        return _scan_edits(paths, workspace, deadline, state, after_edit)
+
+
+def _scan_edits(paths, workspace, deadline, state, after_edit):
+    # State serialization sorts paths. Keep growth-only files behind established checks on both passes.
+    scans = {}
+    deferred = []
+    batch = None
+    if len(paths) > 1:
+        nodes = {p: _js_test_file(p) for p in paths if p.suffix.lower() in _NODE_EXTENSIONS}
+        batch = _scan_batch(nodes, workspace, deadline)
+    for path in paths:
+        if path.suffix.lower() in _GROWTH_ONLY_EXTENSIONS:
+            deferred.append(path)
+        else:
+            scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline,
+                                     state=state, node_batch=batch, after_edit=after_edit)
+            if len(paths) > 1 and path.suffix.lower() in _PYTHON_EXTENSIONS:
+                _PYTHON_PARSER.get().cache_clear()
     web_deadline = min(deadline, time.monotonic() + _WEB_SCAN_BUDGET_SECONDS)
     token = _SCAN_DEADLINE.set(web_deadline)
     try:
         for path, scan in scans.items():
-            if path.suffix.lower() not in _WEB_EXTENSIONS or scan.revision is None:
+            if _WEB_CHANNEL in scan.channels or path.suffix.lower() not in _WEB_EXTENSIONS or scan.revision is None:
                 continue
             try:
                 if time.monotonic() >= web_deadline:
@@ -2761,6 +3592,18 @@ def _read_edit_scans(paths: Iterable[Path], workspace: Path, deadline: float) ->
                 scans[path] = scan._replace(issues=scan.issues + (issue,))
     finally:
         _SCAN_DEADLINE.reset(token)
+    for path in deferred:
+        scans[path] = _read_scan(path, workspace, include_advisory=True, deadline=deadline, state=state)
+    _add_database_advice(scans, workspace, deadline, state)
+    for path, scan in scans.items():
+        if _OBJECT_CHANNEL not in scan.channels:
+            continue
+        if (_test_source(path, workspace) or any(row.channel == _SYNTAX_CHANNEL for row in scan.rows)
+                or any(issue.key == "scanner:object" for issue in scan.issues)
+                or path.suffix.lower() == ".py" and (scan.growth is None or scan.growth.functions is None)):
+            scans[path] = scan._replace(rows=[row for row in scan.rows if row.channel != _OBJECT_CHANNEL],
+                                        channels=scan.channels - {_OBJECT_CHANNEL})
+    _add_native_growth(scans, workspace, deadline, after_edit=after_edit)
     return scans
 
 
@@ -2813,6 +3656,8 @@ def _bounded_row(value: str, limit: int = MAX_ROW_CHARS) -> str:
     value = "".join(char if char.isprintable() else "?" for char in value)
     if len(value) <= limit:
         return value
+    if limit < 5:
+        return value[:max(0, limit)]
     # Preserve both the directory prefix and the file/line/diagnostic suffix.
     half = (limit - 3) // 2
     return value[:half] + " … " + value[-half:]
@@ -2821,9 +3666,8 @@ def _bounded_row(value: str, limit: int = MAX_ROW_CHARS) -> str:
 def _unavailable(stage: str) -> QualityResult:
     return QualityResult(
         advisory=(
-            f"Code-quality protection unavailable during {stage}; this is not "
-            "evidence that the edit or completion is clean. Continue without a "
-            "hook block and verify the changed code directly."
+            f"Code-quality protection unavailable during {stage}. "
+            "No block or clean result. Verify the changed code directly."
         )
     )
 
@@ -2849,20 +3693,24 @@ def _issue_advisory(messages: Iterable[str]) -> str | None:
     body = "\n".join(f"  - {message}" for message in shown)
     if len(unique) > MAX_MESSAGE_ROWS:
         body += f"\n  - … {len(unique) - MAX_MESSAGE_ROWS} more unavailable checks"
-    return (
-        "Code-quality protection unavailable; verify directly:\n"
-        + body
-        + "\nNo clean result or hook block is implied."
-    )
+    return "Code-quality protection unavailable (non-blocking), verify directly:\n" + body
 
 
 def _join_notes(*notes: str | None) -> str | None:
-    sections = [section for note in notes if note for section in note.split("\n\n") if section]
+    sections = list(dict.fromkeys(section for note in notes if note for section in note.split("\n\n") if section))
     if not sections:
         return None
-    limit = (MAX_ADVISORY_CHARS - 2 * (len(sections) - 1)) // len(sections)
+    available = MAX_ADVISORY_CHARS - 2 * (len(sections) - 1)
+    if sum(map(len, sections)) <= available:
+        return "\n\n".join(sections)
+    limits = {}
+    for section in sorted(sections, key=len):
+        limit = min(len(section), available // (len(sections) - len(limits)))
+        limits[section] = limit
+        available -= limit
     compact = []
     for section in sections:
+        limit = limits[section]
         if len(section) <= limit:
             compact.append(section)
             continue
@@ -2877,6 +3725,12 @@ def _join_notes(*notes: str | None) -> str | None:
             compact.append(findings)
             continue
         marker = "\n  - … more findings" if len(rows) > 1 else ""
+        # Keep decision boundaries intact even when all five channels compete.
+        if len(heading) + len(marker) + 32 > limit:
+            heading = heading.replace(" · keep assertions visible", "").replace(" (non-blocking), verify", ", verify")
+            if marker:
+                marker = " …"
+        heading = _bounded_row(heading, max(0, limit - len(marker) - 24))
         row_limit = limit - len(heading) - len(marker) - 1
         first = _bounded_row(rows[0], row_limit)
         compact.append(heading + "\n" + first + marker)
@@ -2908,6 +3762,51 @@ def _prune_pending(state: dict[str, object]) -> bool:
     return removed
 
 
+def _module_candidates(path: Path):
+    # Check only alternative entrypoints with the same import stem.
+    suffix = path.suffix
+    if suffix in _NODE_EXTENSIONS:
+        for js, ts in ((".mjs", ".mts"), (".cjs", ".cts")):
+            if suffix in (js, ts):
+                yield path.with_suffix(ts if suffix == js else js)
+                return
+        entry, extensions = "index", (".ts", ".tsx", ".js", ".jsx")
+        for ext in extensions:
+            if ext != suffix:
+                yield path.with_suffix(ext)
+    elif suffix in {".rs", ".py"}:
+        entry, extensions = ("mod" if suffix == ".rs" else "__init__"), (suffix,)
+    else:
+        return
+    for ext in extensions:
+        if path.stem != entry:
+            yield path.with_suffix("") / (entry + ext)
+        elif path.parent.name:
+            yield path.parent.with_name(path.parent.name + ext)
+
+
+def _reuse_advice(snapshots, workspace, deadline):
+    remaining = 32
+    for raw, snapshot in snapshots.items():
+        if snapshot.get("revision") != "missing":
+            continue
+        path = Path(raw)
+        for candidate in _module_candidates(path):
+            if remaining <= 0 or time.monotonic() >= deadline:
+                return None
+            if candidate == path or not _inside_workspace(candidate, workspace):
+                continue
+            remaining -= 1
+            try:
+                if candidate.resolve() != candidate or not stat.S_ISREG(candidate.lstat().st_mode):
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            pair = f"{path.relative_to(workspace)} and {candidate.relative_to(workspace)}"
+            return "Check imports for reuse or shadowing before adding a module:\n  - " + _bounded_row(pair)
+    return None
+
+
 def capture_before(
     scope_id: str,
     workspace_root: str | os.PathLike[str],
@@ -2923,6 +3822,15 @@ def capture_before(
         operation = _require_identity(operation_id, "operation_id")
         namespace = _require_identity(state_namespace, "state_namespace")
         workspace = _workspace(workspace_root)
+        path = _state_path(scope, workspace, namespace, state_root)
+        operation_key = _state_key(operation)
+        _ensure_private_directory(path.parent)
+        # Atomic replacement permits a read-only replay check before expensive scans.
+        if path.is_file():
+            previous, _ = _load(path)
+            _prune_pending(previous)
+            if operation_key in previous["pending"] or "operation:" + operation_key in previous["notices"]:
+                return QualityResult()
         selected, truncated = _normalize_paths(paths, workspace)
         deadline = time.monotonic() + SCAN_BUDGET_SECONDS
         snapshots: dict[str, object] = {}
@@ -2934,33 +3842,31 @@ def capture_before(
                     "The edit named more code paths than one bounded hook pass can inspect.",
                 )
             )
-        for selected_path, scan in _read_edit_scans(selected, workspace, deadline).items():
+        for selected_path, scan in _read_edit_scans(selected, workspace, deadline, path.parent).items():
             issues.extend(scan.issues)
             snapshots[str(selected_path)] = {
                 "available": scan.revision is not None,
                 "channels": sorted(scan.channels),
                 "counts": _serialize_counts(scan.rows),
                 "growth": _serialize_growth(scan.growth),
+                "review_key": scan.review_key,
+                "revision": scan.revision,
             }
 
-        path = _state_path(scope, workspace, namespace, state_root)
         with _locked(path):
             state, recovered = _load(path)
             _prune_pending(state)
-            claimed = _claim_issues(state, issues)
             pending = state["pending"]
-            assert isinstance(pending, dict)
-            operation_key = _operation_key(operation)
-            if "operation:" + operation_key not in state["notices"]:
-                pending.setdefault(operation_key, {
-                    "created": time.time(),
-                    "paths": snapshots,
-                })
+            if operation_key in pending or "operation:" + operation_key in state["notices"]:
+                return QualityResult()
+            claimed = _claim_issues(state, issues)
+            pending[operation_key] = {"created": time.time(), "paths": snapshots}
             _save(path, state)
         _cleanup_stale(path.parent)
-        note = _join_notes(_issue_advisory(claimed))
-        if recovered:
-            note = _join_notes(note, _unavailable("before-edit capture").advisory)
+        note = _join_notes(
+            _issue_advisory(claimed), _reuse_advice(snapshots, workspace, deadline),
+            _unavailable("before-edit capture").advisory if recovered else None,
+        )
         return QualityResult(advisory=note)
     except Exception:
         return _unavailable("before-edit capture")
@@ -2997,27 +3903,47 @@ def _revalidate_path(
     return unavailable
 
 
-def _advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
-    locations = [_bounded_row(f"{_display_path(path, workspace)}:{row.line} — {row.label}") for path, row in rows]
-    body = "\n".join(f"  - {location}" for location in locations[:MAX_MESSAGE_ROWS])
+def _bounded_locations(locations: list[str]) -> str:
+    body = "\n".join(f"  - {_bounded_row(location)}" for location in locations[:MAX_MESSAGE_ROWS])
     if len(locations) > MAX_MESSAGE_ROWS:
         body += f"\n  - … {len(locations) - MAX_MESSAGE_ROWS} more"
-    return (
-        "Code quality — new findings; fix behavior and verify:\n"
-        + body
-    )
+    return body
+
+
+def _added_occurrences(rows, baseline):
+    if not baseline:
+        return rows
+    # Counts prove an increase, not which identical occurrence is new.
+    return [row._replace(line=None, label=row.label + " (new duplicate, check diff)") for row in rows[baseline:]]
+
+
+def _finding_location(path, row, workspace):
+    location = _display_path(path, workspace)
+    if row.line is not None:
+        location += f":{row.line}"
+    return f"{location} — {row.label}"
+
+
+def _advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
+    locations = [_finding_location(path, row, workspace) for path, row in rows]
+    return "Code quality — fix and verify new findings:\n" + _bounded_locations(locations)
 
 
 def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
     locations = []
+    grouped = {}
+    groupable = {_GO_READ_CHANNEL, _GO_HOLD_CHANNEL, _DB_CHANNEL, _COST_CHANNEL, _ACCESS_CHANNEL, _FRONT_CHANNEL}
     for path, row in rows:
-        location = _display_path(path, workspace)
-        if row.line is not None:
-            location += f":{row.line}"
-        locations.append(_bounded_row(f"{location} — {row.label}"))
-    body = "\n".join(f"  - {location}" for location in locations[:MAX_MESSAGE_ROWS])
-    if len(locations) > MAX_MESSAGE_ROWS:
-        body += f"\n  - … {len(locations) - MAX_MESSAGE_ROWS} more"
+        if row.line is not None and row.channel in groupable:
+            grouped.setdefault((path, row.label), set()).add(row.line)
+        else:
+            locations.append(_finding_location(path, row, workspace))
+    for (path, label), lines in grouped.items():
+        numbers = ",".join(map(str, sorted(lines)[:MAX_MESSAGE_ROWS]))
+        if len(lines) > MAX_MESSAGE_ROWS:
+            numbers += f" (+{len(lines) - MAX_MESSAGE_ROWS})"
+        locations.append(f"{_display_path(path, workspace)}:{numbers} — {label}")
+    body = _bounded_locations(locations)
     if any(row.channel != _SEMGREP_SECURITY_CHANNEL for _, row in rows):
         return (
             "Code review advice (non-blocking):\n"
@@ -3031,29 +3957,76 @@ def _review_advisory(rows: list[tuple[Path, Occurrence]], workspace: Path) -> st
     )
 
 
-def _growth_advisory(rows: list[GrowthFinding], workspace: Path) -> str:
+def _test_source(path: Path, workspace: Path) -> bool:
+    relative = Path(_display_path(path, workspace))
+    stem = relative.stem
+    return (any(part.lower() in {"test", "tests", "__tests__", "spec", "specs"}
+                for part in relative.parts[:-1])
+            or stem.lower().startswith(("test_", "test-"))
+            or stem.lower().endswith(("_test", "_spec", ".test", ".spec", "-test"))
+            or stem.endswith(("Test", "Tests", "Spec")))
+
+
+def _structure_hint(path, workspace, revision, deadline, transport, binary, lang):
+    # Only the first reported path, after unlocking. Never displace core checks.
+    if time.monotonic() >= deadline:
+        return ""
+    token = _SCAN_DEADLINE.set(min(deadline, time.monotonic() + 0.2))
+    try:
+        source = _read_source(path, workspace, max_bytes=transport.MAX_SOURCE)
+        if not source or source.revision != revision:
+            return ""
+        hints = transport.structure(binary, lang, source.text, run=_run_scanner)
+        tips = {}
+        for kind, a, b in hints or ():
+            label = "compare matching bodies" if kind == "clone" else "check groups for shared state"
+            tips.setdefault(kind, f"{label} at {a}/{b}")
+        return " · ".join(tips.values())
+    except Exception:  # Older transports and timeouts must preserve the size review.
+        return ""
+    finally:
+        _SCAN_DEADLINE.reset(token)
+
+
+def _growth_advisory(rows: list[GrowthFinding], workspace: Path, hint: str = "") -> str:
     locations: list[str] = []
-    for row in rows:
+    for i, row in enumerate(rows):
+        # The context compactor may retain only one row. Put related deltas
+        # on opposite sides of the path so middle elision preserves both.
+        if row.kind == "file" and i + 1 < len(rows) and rows[i + 1].path == row.path:
+            continue
+        binding = "CSS rule" if row.kind == "CSS rule" else f"`{row.name}`"
+        if row.name and i and rows[i - 1].kind == "file" and rows[i - 1].path == row.path:
+            file = rows[i - 1]
+            locations.append(f"file {file.before} -> {file.after} · {_display_path(row.path, workspace)}:"
+                             f"{row.line} · {binding} {row.before} -> {row.after}")
+            continue
         path = _display_path(row.path, workspace)
-        if row.kind == "file":
-            locations.append(
-                f"file: {path} crossed {FILE_LENGTH_THRESHOLD} lines "
-                f"({row.before} -> {row.after})"
-            )
-        else:
-            locations.append(
-                f"Python function: {path}:{row.line} `{row.name}` crossed "
-                f"{PYTHON_FUNCTION_LENGTH_THRESHOLD} lines "
-                f"({row.before} -> {row.after})"
-            )
-    body = "\n".join(f"  - {_bounded_row(location)}" for location in locations[:MAX_MESSAGE_ROWS])
-    if len(locations) > MAX_MESSAGE_ROWS:
-        body += f"\n  - … {len(locations) - MAX_MESSAGE_ROWS} more"
-    return (
-        "Code structure review (no forced split):\n"
-        + body
-        + "\nReview the affected responsibilities for cohesion."
-    )
+        limit = FILE_LENGTH_THRESHOLD if row.kind == "file" else FUNCTION_LIMITS[row.kind]
+        if row.name:
+            path += f":{row.line}"
+            if row.kind != "CSS rule":
+                path += f" {binding}"
+        change = (f"crossed {limit} lines" if row.before <= limit
+                  else f"grew by {row.after - row.before} lines")
+        locations.append(f"{row.kind}: {path} {change} ({row.before} -> {row.after})")
+    if hint:
+        locations.insert(1, hint)
+    types = {row.path.suffix.lower() for row in rows}
+    special = _SHELL_EXTENSIONS | {".css"}
+    tests = {row.path for row in rows if _test_source(row.path, workspace)}
+    advice = []
+    if any(row.path not in tests and row.path.suffix.lower() not in special for row in rows):
+        advice.append("Trace callers. Reuse an existing owner or separate independent responsibilities.")
+    heading = "Code structure review (no forced split)"
+    if tests:
+        heading += " · keep assertions visible"
+        advice.append("Group tests by behavior and isolate fixtures.")
+    if ".css" in types:
+        advice.append("Reuse styles. Preserve cascade, scope and specificity.")
+    if types & _SHELL_EXTENSIONS:
+        advice.append("Separate shell steps carefully. Preserve quoting, exit status and traps.")
+    return heading + ":\n" + _bounded_locations(locations) + "\n" + " ".join(advice)
 
 
 def record_after(
@@ -3062,6 +4035,7 @@ def record_after(
     operation_id: str,
     *,
     succeeded: bool = True,
+    verify_edit: Callable[[Path, str, SourceSnapshot], bool] | None = None,
     state_namespace: str = "mainframe",
     state_root: str | os.PathLike[str] | None = None,
 ) -> QualityResult:
@@ -3073,151 +4047,189 @@ def record_after(
         workspace = _workspace(workspace_root)
         path = _state_path(scope, workspace, namespace, state_root)
 
-        with _locked(path):
-            state, recovered_before = _load(path)
-            expired_before = _prune_pending(state)
-            pending = state["pending"]
-            assert isinstance(pending, dict)
-            operation_key = _operation_key(operation)
-            notice_key = "operation:" + operation_key
-            if notice_key in state["notices"]:
+        _ensure_private_directory(path.parent)
+        operation_key = _state_key(operation)
+        with _try_claim(Path(f"{path}.{operation_key}.lock")) as acquired:
+            if not acquired:
                 return QualityResult()
-            _claim_issues(state, [ScanIssue(notice_key, "")])
-            snapshot = pending.pop(operation_key, None)
-            if not succeeded:
-                _save(path, state)
-                if recovered_before or expired_before:
-                    return _unavailable("after-edit verification")
-                return QualityResult()
-            if not isinstance(snapshot, dict) or not isinstance(snapshot.get("paths"), dict):
-                claimed = _claim_issues(state, [ScanIssue(
-                    "boundary:missing-snapshot",
-                    "An edit could not be paired with its before snapshot.",
-                )])
-                _save(path, state)
-                return QualityResult(advisory=_issue_advisory(claimed))
-            _save(path, state)
-
-        before_records: dict[Path, dict[str, object]] = {}
-        issues: list[ScanIssue] = []
-        deadline = time.monotonic() + SCAN_BUDGET_SECONDS
-        for raw_path, before_record in snapshot["paths"].items():
-            if not isinstance(raw_path, str) or not isinstance(before_record, dict):
-                issues.append(
-                    ScanIssue(
-                        "boundary:snapshot",
-                        "At least one before-edit snapshot had an invalid shape.",
-                    )
-                )
-                continue
-            file_path = Path(raw_path)
-            if not _inside_workspace(file_path, workspace):
-                issues.append(
-                    ScanIssue(
-                        "boundary:workspace",
-                        "At least one changed path was outside the active workspace.",
-                    )
-                )
-                continue
-            before_records[file_path] = before_record
-        scanned = _read_edit_scans(before_records, workspace, deadline)
-        issues.extend(issue for scan in scanned.values() for issue in scan.issues)
-
-        new_rows: list[tuple[Path, Occurrence]] = []
-        growth_rows: list[GrowthFinding] = []
-        unavailable = False
-        with _locked(path):
-            state, recovered_after = _load(path)
-            expired_after = _prune_pending(state)
-            active = _active_records(state)
-            for file_path, scan in scanned.items():
-                before_record = before_records[file_path]
-                if scan.revision is None or not _revision_matches(
-                    file_path, workspace, scan.revision
-                ):
-                    issues.append(
-                        ScanIssue(
-                            "boundary:file-revision",
-                            "A changed file moved again before its scan result could be attributed.",
-                        )
-                    )
-                    unavailable = True
-                    continue
-
-                growth_rows.extend(
-                    _growth_findings(file_path, before_record.get("growth"), scan.growth)
-                )
-                unavailable = _revalidate_path(active, file_path, scan) or unavailable
-                raw_channels = before_record.get("channels", ["markers"])
-                if not isinstance(raw_channels, list) or any(
-                    not isinstance(channel, str) for channel in raw_channels
-                ):
-                    issues.append(
-                        ScanIssue(
-                            "boundary:snapshot-channels",
-                            "At least one before-edit snapshot had invalid scanner metadata.",
-                        )
-                    )
-                    unavailable = True
-                    continue
-                before_channels = set(raw_channels)
-                common_channels = before_channels.intersection(scan.channels)
-                if before_record.get("available") is not True:
-                    common_channels.clear()
-
-                before = _deserialize_counts(before_record.get("counts", {}))
-                current_rows = [
-                    row for row in scan.rows if row.channel in common_channels
-                ]
-                after_counts = Counter(row.fingerprint for row in current_rows)
-                rows_by_fingerprint: dict[str, list[Occurrence]] = {}
-                for row in current_rows:
-                    rows_by_fingerprint.setdefault(row.fingerprint, []).append(row)
-                records = active.setdefault(str(file_path), {})
-                for fingerprint, current_count in after_counts.items():
-                    representative = rows_by_fingerprint[fingerprint][0]
-                    before_data = before.get(
-                        fingerprint,
-                        (
-                            representative.label,
-                            0,
-                            representative.channel,
-                            representative.blocking,
-                        ),
-                    )
-                    label, before_count, before_channel, before_blocking = before_data
-                    if before_channel != representative.channel:
-                        before_count = 0
-                    if current_count <= before_count or fingerprint in records:
-                        continue
-                    added_rows = rows_by_fingerprint[fingerprint][before_count:current_count]
-                    new_rows.extend((file_path, row) for row in added_rows)
-                    if representative.blocking and before_blocking:
-                        records[fingerprint] = {
-                            "label": label,
-                            "baseline": before_count,
-                            "channel": representative.channel,
-                        }
-                if not records:
-                    active.pop(str(file_path), None)
-
-            claimed = _claim_issues(state, issues)
-            _save(path, state)
-
-        _cleanup_stale(path.parent)
-        blocking_rows = [item for item in new_rows if item[1].blocking]
-        review_rows = [item for item in new_rows if not item[1].blocking]
-        note = _join_notes(
-            _advisory(blocking_rows, workspace) if blocking_rows else None,
-            _review_advisory(review_rows, workspace) if review_rows else None,
-            _growth_advisory(growth_rows, workspace) if growth_rows else None,
-            _issue_advisory(claimed),
-        )
-        if recovered_before or recovered_after or expired_before or expired_after or unavailable:
-            note = _join_notes(note, _unavailable("after-edit verification").advisory)
-        return QualityResult(advisory=note)
+            return _finish_edit(path, workspace, operation_key, succeeded, verify_edit)
     except Exception:
         return _unavailable("after-edit verification")
+
+
+@_python_parses()
+def _finish_edit(path, workspace, operation_key, succeeded, verify_edit):
+    with _locked(path):
+        state, recovered_before = _load(path)
+        expired_before = _prune_pending(state)
+        pending = state["pending"]
+        assert isinstance(pending, dict)
+        notice_key = "operation:" + operation_key
+        if notice_key in state["notices"]:
+            return QualityResult()
+        snapshot = pending.get(operation_key)
+        if not succeeded or not isinstance(snapshot, dict) or not isinstance(snapshot.get("paths"), dict):
+            _claim_issues(state, [ScanIssue(notice_key, "")])
+            pending.pop(operation_key, None)
+        if not succeeded:
+            _save(path, state)
+            if recovered_before or expired_before:
+                return _unavailable("after-edit verification")
+            return QualityResult()
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("paths"), dict):
+            claimed = _claim_issues(state, [ScanIssue(
+                "boundary:missing-snapshot",
+                "An edit could not be paired with its before snapshot.",
+            )])
+            _save(path, state)
+            return QualityResult(advisory=_issue_advisory(claimed))
+
+    before_records: dict[Path, dict[str, object]] = {}
+    issues: list[ScanIssue] = []
+    deadline = time.monotonic() + SCAN_BUDGET_SECONDS
+    for raw_path, before_record in snapshot["paths"].items():
+        if not isinstance(raw_path, str) or not isinstance(before_record, dict):
+            issues.append(
+                ScanIssue(
+                    "boundary:snapshot",
+                    "At least one before-edit snapshot had an invalid shape.",
+                )
+            )
+            continue
+        file_path = Path(raw_path)
+        if not _inside_workspace(file_path, workspace):
+            issues.append(
+                ScanIssue(
+                    "boundary:workspace",
+                    "At least one changed path was outside the active workspace.",
+                )
+            )
+            continue
+        if verify_edit is not None:
+            source = _read_source(file_path, workspace)
+            try:
+                verified = source and verify_edit(file_path, before_record.get("revision"), source)
+            except (OSError, ValueError, TypeError, UnicodeError):
+                verified = False
+            if not verified:
+                issues.append(ScanIssue("boundary:edit-attribution",
+                                        "Cannot isolate this edit. Review the affected diff directly."))
+                continue
+            before_record = {**before_record, "verified": source.revision}
+        before_records[file_path] = before_record
+    scanned = _read_edit_scans(before_records, workspace, deadline, path.parent, after_edit=True)
+    issues.extend(issue for scan in scanned.values() for issue in scan.issues)
+
+    new_rows: list[tuple[Path, Occurrence]] = []
+    growth_rows: list[GrowthFinding] = []
+    unavailable = False
+    with _locked(path):
+        state, recovered_after = _load(path)
+        expired_after = _prune_pending(state)
+        # Finish only the snapshot we scanned. A timeout before this save leaves
+        # it retryable. Concurrent duplicate deliveries cannot publish twice.
+        if notice_key in state["notices"] or state["pending"].get(operation_key) != snapshot:
+            return QualityResult()
+        state["pending"].pop(operation_key)
+        _claim_issues(state, [ScanIssue(notice_key, "")])
+        active = _active_records(state)
+        growth = _growth_history(state)
+        for file_path, scan in scanned.items():
+            before_record = before_records[file_path]
+            if (scan.revision is None or before_record.get("verified", scan.revision) != scan.revision
+                    or not _revision_matches(file_path, workspace, scan.revision)):
+                issues.append(
+                    ScanIssue(
+                        "boundary:file-revision",
+                        "A changed file moved again before its scan result could be attributed.",
+                    )
+                )
+                unavailable = True
+                continue
+
+            growth_rows.extend(_growth_findings(file_path, before_record, scan, growth, snapshot["created"]))
+            unavailable = _revalidate_path(active, file_path, scan) or unavailable
+            raw_channels = before_record.get("channels", ["markers"])
+            if not isinstance(raw_channels, list) or any(
+                not isinstance(channel, str) for channel in raw_channels
+            ):
+                issues.append(
+                    ScanIssue(
+                        "boundary:snapshot-channels",
+                        "At least one before-edit snapshot had invalid scanner metadata.",
+                    )
+                )
+                unavailable = True
+                continue
+            before_channels = set(raw_channels)
+            common_channels = before_channels.intersection(scan.channels)
+            if scan.review_key and scan.review_key == before_record.get("review_key"):
+                common_channels.difference_update((_COST_CHANNEL, _OBJECT_CHANNEL, _ACCESS_CHANNEL, _FRONT_CHANNEL))
+            if before_record.get("available") is not True:
+                common_channels.clear()
+
+            before = _deserialize_counts(before_record.get("counts", {}))
+            current_rows = [
+                row for row in scan.rows if row.channel in common_channels
+            ]
+            after_counts = Counter(row.fingerprint for row in current_rows)
+            rows_by_fingerprint: dict[str, list[Occurrence]] = {}
+            for row in current_rows:
+                rows_by_fingerprint.setdefault(row.fingerprint, []).append(row)
+            records = active.setdefault(str(file_path), {})
+            # Carry attribution only through a continuous chain of this scope's edits.
+            for record in records.values():
+                if record.get("revision") and record["revision"] == before_record.get("revision"):
+                    record["revision"] = scan.revision
+            for fingerprint, current_count in after_counts.items():
+                representative = rows_by_fingerprint[fingerprint][0]
+                before_data = before.get(
+                    fingerprint,
+                    (
+                        representative.label,
+                        0,
+                        representative.channel,
+                        representative.blocking,
+                    ),
+                )
+                label, before_count, before_channel, before_blocking = before_data
+                if before_channel != representative.channel:
+                    before_count = 0
+                if current_count <= before_count or records.get(fingerprint, {}).get("revision") == scan.revision:
+                    continue
+                added_rows = _added_occurrences(rows_by_fingerprint[fingerprint], before_count)
+                new_rows.extend((file_path, row) for row in added_rows)
+                if representative.blocking and before_blocking:
+                    records[fingerprint] = {
+                        "label": label,
+                        "baseline": before_count,
+                        "revision": scan.revision,
+                        "channel": representative.channel,
+                    }
+            if not records:
+                active.pop(str(file_path), None)
+
+        if growth:
+            newest = sorted(growth.items(), key=lambda item: item[1]["updated"])
+            state["growth"] = dict(newest[-MAX_GROWTH_PATHS:])
+        else:
+            state.pop("growth", None)
+        claimed = _claim_issues(state, issues)
+        _save(path, state)
+
+    _cleanup_stale(path.parent)
+    blocking_rows = [item for item in new_rows if item[1].blocking]
+    review_rows = [item for item in new_rows if not item[1].blocking]
+    inspect = scanned[growth_rows[0].path].inspect if growth_rows else None
+    note = _join_notes(
+        _advisory(blocking_rows, workspace) if blocking_rows else None,
+        _review_advisory(review_rows, workspace) if review_rows else None,
+        _growth_advisory(growth_rows, workspace, inspect() if inspect else "") if growth_rows else None,
+        _issue_advisory(claimed),
+        _unavailable("after-edit verification").advisory
+        if recovered_before or recovered_after or expired_before or expired_after or unavailable else None,
+    )
+    return QualityResult(advisory=note)
 
 
 def _current_unresolved(
@@ -3264,7 +4276,6 @@ def _current_unresolved(
             )
         records = active.get(raw_path, {})
         revalidation_channels = scan.revalidation_channels
-        counts = Counter(row.fingerprint for row in scan.rows)
         by_fingerprint: dict[str, list[Occurrence]] = {}
         for row in scan.rows:
             by_fingerprint.setdefault(row.fingerprint, []).append(row)
@@ -3281,9 +4292,13 @@ def _current_unresolved(
                     )
                 )
                 continue
+            if record.get("revision") != scan.revision:
+                issues.append(ScanIssue("boundary:changed-owner",
+                                        "File changed outside this edit chain. Check finding attribution."))
+                continue
             unresolved.extend(
                 (path, row)
-                for row in by_fingerprint.get(fingerprint, [])[baseline:counts.get(fingerprint, 0)]
+                for row in _added_occurrences(by_fingerprint.get(fingerprint, []), baseline)
             )
     return unresolved, issues
 
@@ -3292,10 +4307,9 @@ def _block(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
     count = len(rows)
     heading = (
         f"Completion blocked: {count} unfinished, suppressed, or security-sensitive code finding"
-        f"{'s' if count != 1 else ''} introduced in this execution scope remain:\n"
-        "Complete or secure the underlying implementation and run relevant "
-        "verification before stopping. Do not remove a marker or suppress a "
-        "diagnostic when it represents required work.\n"
+        f"{'s' if count != 1 else ''} introduced in this execution scope.\n"
+        "Complete or secure the underlying implementation and run verification. "
+        "Do not remove a marker or suppress a diagnostic to hide required work.\n"
     )
     shown = rows[:MAX_MESSAGE_ROWS]
     more = f"\n  - … {count - len(shown)} more" if count > len(shown) else ""
@@ -3304,7 +4318,7 @@ def _block(rows: list[tuple[Path, Occurrence]], workspace: Path) -> str:
         (MAX_COMPLETION_CHARS - len(heading) - len(more)) // max(1, len(shown)) - 5,
     )
     body = "\n".join(
-        "  - " + _bounded_row(f"{_display_path(path, workspace)}:{row.line} — {row.label}", row_limit)
+        "  - " + _bounded_row(_finding_location(path, row, workspace), row_limit)
         for path, row in shown
     )
     return heading + body + more
@@ -3325,6 +4339,7 @@ def check_completion(
         path = _state_path(scope, workspace, namespace, state_root)
         with _locked(path):
             state, recovered_before = _load(path)
+            notice_count = len(state["notices"])
             expired_before = _prune_pending(state)
             pending = state.get("pending")
             incomplete_edits = bool(pending)
@@ -3332,7 +4347,15 @@ def check_completion(
             # scope. Only its matching post event or expiry owns that snapshot.
             active = _active_records(state)
             paths = list(active)
-            _save(path, state)
+            unchanged = (not recovered_before and not expired_before and not paths and not incomplete_edits
+                         and len(state["notices"]) == notice_count)
+            _save(path, state, unchanged=unchanged)
+
+        if not paths and not incomplete_edits:
+            # Nothing needs out-of-lock revalidation. Keep receipt expiry,
+            # recovery and stale cleanup, without re-locking and fsyncing twice.
+            _cleanup_stale(path.parent)
+            return _unavailable("completion verification") if recovered_before or expired_before else QualityResult()
 
         scans: dict[str, ScanResult] = {}
         issues: list[ScanIssue] = []

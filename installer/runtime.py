@@ -19,6 +19,7 @@ import tempfile
 from urllib.request import Request, urlopen
 from urllib.parse import urlsplit
 
+from . import analyzer_launch, fallow_runtime
 from .core import (
     Change, Conflict, atomic_write, digest, encode_json, installation_lock, observed, regular_bytes,
     restore, transact,
@@ -270,8 +271,17 @@ def _web_parser_modules(executable: Path) -> tuple[Path, Path, str]:
     raise Conflict("The prepared web runtime requires the tested Svelte compiler or a compatible newer release.")
 
 
-def _analyzer_shim(name: str, executable: Path) -> bytes:
+def _analyzer_shim(name: str, executable: Path, version: str | None = None) -> bytes:
     body = "#!/bin/sh\n"
+    if name == "semgrep":
+        body += analyzer_launch.semgrep_commands(executable, version)
+    if name == "fallow":
+        commands = fallow_runtime.fast_commands(executable, version, _release_platform())
+        # The verified audit starts this script for each Git query. Avoid
+        # macOS /bin/sh's extra shell dispatch when system dash is available.
+        if commands and os.access("/bin/dash", os.X_OK):
+            body = "#!/bin/dash\n"
+        body += commands
     if name == "modern-web-guidance":
         scanner, compiler, _ = _web_parser_modules(executable)
         body += ('if [ "${1-}" = "--mainframe-rules" ]; then\n'
@@ -374,6 +384,15 @@ def status(home: Path, required: tuple[str, ...]) -> dict:
             continue
         if name == "openspec":
             version = _openspec_status(shim, row)
+        elif name in ("fallow", "semgrep"):
+            executable = _recorded_path(row, "executable")
+            try:
+                launcher, _ = _analyzer_snapshot(name, shim, row)
+                version = _analyzer_version(name, executable) if executable and launcher else None
+                if version and launcher != _analyzer_shim(name, executable, version):
+                    version = None
+            except (OSError, Conflict):
+                version = None
         elif name == "modern-web-guidance":
             executable = _recorded_path(row, "executable")
             try:
@@ -889,8 +908,10 @@ def ensure(home: Path, required: tuple[str, ...]) -> dict:
     def openspec_paths(path):
         return path in (shim, root / "installation.json")
 
+    def cleanup(changes):
+        _cleanup_restored_stages(root, changes)
+
     with installation_lock(root / ".install.lock"):
-        cleanup = lambda changes: _cleanup_restored_stages(root, changes)
         restore(journal, openspec_paths, after_restore=cleanup)
         restore(root / ".analyzers-recovery.json", lambda path: _analyzer_path(root, path),
                 after_restore=cleanup)
@@ -939,6 +960,12 @@ def _analyzer_snapshot(name: str, shim: Path, row: object):
     if snapshot[0] is None:
         return snapshot
     executable = _recorded_path(row, "executable") if isinstance(row, dict) else None
+    if name in ("fallow", "semgrep") and executable and "launcher_sha256" in row:
+        # The package generation may have changed since activation.
+        target = _analyzer_shim(name, executable).removeprefix(b"#!/bin/sh\n")
+        if not snapshot[0].endswith(target) or digest(snapshot[0]) != row["launcher_sha256"]:
+            raise Conflict(f"Existing analyzer launcher was edited: {shim}")
+        return snapshot
     expected = set()
     if executable is not None:
         try:
@@ -1000,10 +1027,12 @@ def _ensure_analyzers(root: Path, home: Path, required: tuple[str, ...], *, refr
             executable, version = candidates[name]
             shim = runtime_bin(home) / name
             snapshot = snapshots[name]
-            data = _analyzer_shim(name, executable)
+            data = _analyzer_shim(name, executable, version)
             changes.append(Change.from_snapshot(shim, snapshot, data, 0o755))
             rows[name] = _tool_row(root, name, executable, version=version,
                                    previous=existing.get(name), fresh=name in staged)
+            if name in ("fallow", "semgrep"):
+                rows[name]["launcher_sha256"] = digest(data)
         changes.append(Change.from_snapshot(manifest_path, manifest_snapshot,
                        encode_json(_with_retirements(root, manifest, rows))))
         transact(changes, journal, lambda path: _analyzer_path(root, path),

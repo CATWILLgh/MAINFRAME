@@ -8,10 +8,9 @@ service or cluster identity, and intended database. A bounded metadata query for
 a permitted connection; none of these alone proves ownership or disposability.
 Do not contact guessed endpoints to discover which one might be production.
 
-Classify two dimensions separately: the server's operational impact and the
-data's sensitivity. A local production-data copy may be operationally disposable
-yet still contain protected records. Do not export, retain, or expose those
-records merely because the server is a fixture.
+Classify operational impact and data sensitivity separately. A disposable
+fixture can contain protected production records. Disposal permission alone
+does not cover export, retention or disclosure.
 
 ## Match authority to the operation
 

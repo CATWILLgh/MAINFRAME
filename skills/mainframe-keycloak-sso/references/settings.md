@@ -1,6 +1,6 @@
 # Settings and API boundary
 
-Adapt routes and persistence to the app; these are contracts, not mandated paths.
+Use the app's routing and storage conventions.
 
 | Operation | Required behavior |
 | --- | --- |
@@ -15,6 +15,8 @@ groups-claim selector, default access policy and ordered group-to-role mappings.
 Show a client-secret update field only for a backend confidential client. Use
 concrete role IDs from the project, not a copied example application's role list.
 
+Before testing or saving, verify any retained credential covers the proposed
+issuer, client and destination. Endpoint approval alone cannot authorize reuse.
 GET returns `hasClientSecret`, never the secret or its suffix. Distinguish secret
 operations explicitly: keep, replace with a nonempty value, and clear. A visual
 mask is a placeholder, not a value sent back to storage. Never interpret arbitrary
@@ -56,6 +58,7 @@ Discovery success proves neither credentials nor usable login. Do not enable
 service accounts just to test SSO. Client-credentials success, where separately
 configured, proves only that grant. An `invalid_grant` from an intentionally bad
 authorization code is not sufficient proof of valid client authentication.
-When a safe credential check is unavailable, say not-tested and complete an
-actual authorization-code login in the designated test environment. Expose
-sanitized error categories rather than raw provider payloads.
+When a safe credential check is unavailable, mark it not-tested. Complete an
+actual authorization-code login in the designated test environment when
+authorized. Otherwise identify that gap. Return sanitized error categories
+and withhold raw provider payloads.

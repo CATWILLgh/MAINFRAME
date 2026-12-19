@@ -16,13 +16,14 @@ import sys
 import tempfile
 import tomllib
 
+from . import native_dispatch
 from .codex_skill_reminder import ROLE_MATCHER
 from .dev_servers import (NAME as DEV_SERVERS, controlled_hooks, dev_servers_handoff, retain_dev_servers,
                           retained_registration, retirement_report, retire_marker, retire_registration)
 from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
                    observed, reconcile_files, regular_bytes, retire_recorded_legacy_file)
-from .shared import (BEGIN, END, DSH_PLUGINS, _instruction, inventory, plan_skill_delivery,
-                     render_skill_artifacts, unsupported_dsh_plugins)
+from .shared import (BEGIN, END, DSH_PLUGINS, _instruction, inventory, plan_skill_delivery, quality_support,
+                     MAPPED_ROLES, READ_ONLY_ROLES, required_method, render_skill_artifacts, unsupported_dsh_plugins)
 from .state import component_keys, reconcile_state, set_component
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, download_hook_release, hook_release_pin, runtime_bin
 
@@ -43,15 +44,16 @@ HOOK_RENAMES = {
     "rg-short-replace": "mainframe-rg-short-replace",
     "code-quality": "mainframe-code-quality",
 }
-READ_ONLY_ROLES = {"mainframe-researcher", "mainframe-test-auditor", "mainframe-consequential-reviewer"}
 READ_ONLY_ROLE_ACTION = "Verify parent permission overrides preserve the read-only role boundary."
+DISABLED_HOOK_ACTION = "Enable the hook only on request, then verify its callback."
 READ_ONLY_ROLE_LIMIT = "The role profile and method are delivered. The native child inherits parent permissions; its role file cannot enforce read-only access."
 KNOWN_RUNTIME = "0.153.4"
 # Exact Desktop mapping revalidated against the tagged native schemas/sources.
 # This is delivery compatibility, not observed lifecycle/role acceptance.
 TOOL_CWD_DESKTOP_RUNTIME = "0.167.0-alpha.4.1"
-CURRENT_DESKTOP_RUNTIME = "0.173.0-alpha.4.1"
-TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, "0.169.0-alpha.11.1", CURRENT_DESKTOP_RUNTIME}
+CURRENT_DESKTOP_RUNTIME = "0.177.4"
+TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, "0.169.0-alpha.11.1", "0.173.0-alpha.4.1", "0.177.1", CURRENT_DESKTOP_RUNTIME}
+DELEGATION_ADVICE_RUNTIMES = {"0.177.1", "0.177.4"}
 EXTENDED_DESKTOP_RUNTIMES = {"0.165.0-alpha.1.2"} | TOOL_CWD_DESKTOP_RUNTIMES
 INSPECTED_DESKTOP_RUNTIMES = {"0.159.2", "0.159.0-alpha.12.1"} | EXTENDED_DESKTOP_RUNTIMES
 # Current Desktop PreToolUse command/deny transport was observed unchanged.
@@ -107,13 +109,7 @@ def _validate_mapping(source: dict) -> None:
         raise Conflict("The Codex adapter has no mapping for the new plugins inventory.")
     if set(components["hooks"]) != set(HOOK_NAMES) | set(LIMITATIONS) | {"mainframe-dev-servers"}:
         raise Conflict("A new hook requires a tested Codex event mapping.")
-    expected_agents = READ_ONLY_ROLES | {
-        "mainframe-typescript-backend-engineer",
-        "mainframe-python-backend-engineer",
-        "mainframe-go-backend-engineer",
-        "mainframe-react-frontend-engineer",
-    }
-    if set(components["agents"]) != expected_agents:
+    if set(components["agents"]) != MAPPED_ROLES:
         raise Conflict("A new role requires a Codex permission mapping.")
 
 
@@ -142,12 +138,13 @@ def native_version(executable: str | None) -> str | None:
 
 def hook_command(base: Path, name: str, state: Path, analyzer_bin: Path | None = None,
                  *, tool_cwd_override: bool = False, native_sha256: str | None = None,
-                 interpreter: Path | None = None) -> str:
+                 interpreter: Path | None = None, dispatch_sha256=None) -> str:
     # This guard is in the registered command itself. It stays callable even
     # after Codex caches it and every MAINFRAME-owned file has been removed.
     script = ('[ -e "$1/.disabled-$3" ] && exit 0; '
               '[ -f "$1/bridge.py" ] || exit 0; '
               '[ -x "$2" ] || exit 0; ')
+    script += native_dispatch.prefix("codex", dispatch_sha256, tool_cwd_override)
     if native_sha256:
         # The registered digest also protects cached commands from a replaced
         # executable. Hash stdin is redirected from the file, never the event.
@@ -290,10 +287,14 @@ def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path, *, ke
     for event, groups in list(hooks.items()):
         if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
             raise Conflict("A hooks.json event does not contain hook groups.")
-        for previous in prior_groups.get(event, []):
-            for current in groups:
-                if _commands(previous) & _commands(current) and current != previous:
-                    raise Conflict("An owned hook registration was edited; preserve it for review.")
+        # One reminder command serves distinct Bash and spawn matchers. Check
+        # the original groups against the receipt before replacing any of them.
+        recorded = prior_groups.get(event, [])
+        owned_commands = {cmd for group in recorded for cmd in _commands(group)}
+        for current in groups:
+            if _commands(current) & owned_commands and current not in recorded:
+                raise Conflict("An owned hook registration was edited; preserve it for review.")
+        for previous in recorded:
             if previous in desired.get(event, []) and previous in groups:
                 # Native trust identities can depend on registration position.
                 # Keep an unchanged owned group where the user last saw it.
@@ -323,7 +324,7 @@ def merge_hooks(raw: bytes | None, desired: dict, prior: dict, base: Path, *, ke
                 continue  # Existing identical registrations remain user-owned.
             for candidates in hooks.values():
                 for candidate in candidates:
-                    if any(str(base) in command for command in _commands(candidate)):
+                    if _binding_names(candidate, base) or any(str(base) in command for command in _commands(candidate)):
                         if candidate not in sum(desired.values(), []):
                             raise Conflict("An unowned MAINFRAME hook registration needs scoped migration.")
             existing.append(group)
@@ -474,9 +475,7 @@ class Codex:
         for name, entry in source["components"]["agents"].items():
             text = (self.root / entry["source"]).read_text()
             description = re.search(r"^Description: (.+)$", text, re.M).group(1)
-            method = re.search(r"^Required method: \[([^]]+)\]", text, re.M).group(1)
-            if method not in source["components"]["skills"]:
-                raise Conflict(f"Unknown method for {name}: {method}")
+            method = required_method(text, name, source["components"]["skills"])
             text = re.sub(r"^(?:Identifier|Description): .+\n\n", "", text, flags=re.M)
             text = re.sub(r"^Required method: .+$", lambda _: f"Required method: [{method}](<{self.skills / method / 'SKILL.md'}>)", text, flags=re.M)
             result = "name = " + json.dumps(name) + "\ndescription = " + json.dumps(description)
@@ -495,6 +494,8 @@ class Codex:
             source_path = self.root / source["components"]["hooks"][name]["source"]
             add(self.hooks / "detectors" / source_path.name, source_path.read_bytes(), "hooks." + name)
         add(self.hooks / "bridge.py", Path(__file__).with_name("codex_hook.py").read_bytes(), "hook transport")
+        for path, (data, mode, component, retain) in quality_support(self.root, self.hooks).items():
+            add(path, data, component, mode, retain)
         add(self.hooks / "skill_profiles.py", Path(__file__).with_name("skill_profiles.py").read_bytes(), "hooks.mainframe-skill-reminder")
         add(self.hooks / "skill_reminder.py", Path(__file__).with_name("codex_skill_reminder.py").read_bytes(), "hooks.mainframe-skill-reminder")
         helper = self.home / ".local/bin/mainframe-secret"
@@ -534,18 +535,19 @@ class Codex:
                 if name in {"todo", "mainframe-review-branch", "mainframe-review-incoming"}
                 else "takes no arguments"
             )
-            description = "Explicit user command: " + body.splitlines()[0].lstrip("# ") + ". User invocation only; " + arguments + "."
+            description = "Explicit user command only: " + body.splitlines()[0].lstrip("# ") + ". It " + arguments + "."
             packaged = "---\nname: " + name + "\ndescription: " + json.dumps(description) + "\n---\n\n" + body
             artifacts[self.skills / name / "SKILL.md"] = (packaged.encode(), 0o600, "commands." + name, False)
             artifacts[self.skills / name / "agents/openai.yaml"] = (b"policy:\n  allow_implicit_invocation: false\n", 0o600, "commands." + name, False)
         return artifacts
 
-    def native_hook_groups(self, previous: dict | None = None, *, native_sha256=None) -> dict:
+    def native_hook_groups(self, previous: dict | None = None, *, native_sha256=None, dispatch_sha256=None) -> dict:
         """Native registrations shared by planning and catalog verification."""
         extended = self.surface == "desktop" and self.version in EXTENDED_DESKTOP_RUNTIMES
         if previous is None:
             previous = self.receipt()
             native_sha256 = previous.get("native_selection_sha256") if extended else None
+            dispatch_sha256 = previous.get("dispatch_sha256") if extended else None
         prior_groups = previous.get("hook_groups", {})
         split_shell = any(PRE_SHELL_TRANSPORT in _binding_names(group, self.hooks)
                           for group in prior_groups.get("PreToolUse", []))
@@ -553,11 +555,11 @@ class Codex:
                          for group in prior_groups.get("PostToolUse", []))
         shell = hook_command(self.hooks, PRE_SHELL_TRANSPORT,
                              self.event_state, runtime_bin(self.home),
-                             tool_cwd_override=self.surface == "desktop" and self.version in TOOL_CWD_DESKTOP_RUNTIMES)
+                             dispatch_sha256=dispatch_sha256, tool_cwd_override=self.surface == "desktop" and self.version in TOOL_CWD_DESKTOP_RUNTIMES)
         groups = {"PreToolUse": [
             {"matcher": "^Bash$", "hooks": [{"type": "command", "command": shell,
               "timeout": 5, "additionalContextLimit": 6000},
-              {"type": "command", "command": hook_command(self.hooks, "mainframe-skill-reminder", self.event_state),
+              {"type": "command", "command": hook_command(self.hooks, "mainframe-skill-reminder", self.event_state, dispatch_sha256=dispatch_sha256),
                "timeout": 2, "additionalContextLimit": 300}]},
             {"matcher": "^apply_patch$", "hooks": [{"type": "command",
               "command": hook_command(self.hooks, "mainframe-code-quality", self.event_state, runtime_bin(self.home)),
@@ -571,7 +573,7 @@ class Codex:
               {"type": "command", "command": hook_command(self.hooks, "mainframe-commit-checkpoint", self.event_state),
                "timeout": 5, "additionalContextLimit": 1000}]},
             {"matcher": "^Bash$", "hooks": [{"type": "command",
-              "command": hook_command(self.hooks, "mainframe-skill-reminder", self.event_state),
+              "command": hook_command(self.hooks, "mainframe-skill-reminder", self.event_state, dispatch_sha256=dispatch_sha256),
               "timeout": 2, "additionalContextLimit": 300}]}],
         "Stop": [{"hooks": [{"type": "command",
               "command": hook_command(self.hooks, "mainframe-code-quality", self.event_state, runtime_bin(self.home)),
@@ -583,7 +585,7 @@ class Codex:
                     and interpreter.is_file() and os.access(interpreter, os.X_OK)):
                 selection = recorded
             groups["PreToolUse"].append(selection)
-        groups["PreToolUse"].append(self.todo_group())
+        groups["PreToolUse"].append(self.todo_group(dispatch_sha256))
         if extended:
             # Native controls use group/handler indices. Retain split layouts
             # on upgrades so independent disables and foreign keys keep meaning.
@@ -591,13 +593,13 @@ class Codex:
                 groups["PreToolUse"][0]["hooks"] = [{"type": "command",
                     "command": hook_command(self.hooks, PRE_EVENT_TRANSPORT, self.event_state,
                                             runtime_bin(self.home),
-                                            tool_cwd_override=self.version in TOOL_CWD_DESKTOP_RUNTIMES),
+                                            dispatch_sha256=dispatch_sha256, tool_cwd_override=self.version in TOOL_CWD_DESKTOP_RUNTIMES),
                     "timeout": 7, "additionalContextLimit": 1600}]
             if not split_post:
                 groups["PostToolUse"][0]["hooks"] = [{"type": "command",
                     "command": hook_command(self.hooks, POST_EDIT_TRANSPORT, self.event_state, runtime_bin(self.home)),
                     "timeout": 20, "additionalContextLimit": 1600}]
-            fallow = hook_command(self.hooks, "mainframe-fallow-quality", self.event_state, runtime_bin(self.home))
+            fallow = hook_command(self.hooks, "mainframe-fallow-quality", self.event_state, runtime_bin(self.home), dispatch_sha256=dispatch_sha256)
             groups["PreToolUse"].append({"matcher": "^apply_patch$", "hooks": [{
                 "type": "command", "command": fallow, "timeout": 2}]})
             if split_post:
@@ -607,11 +609,16 @@ class Codex:
             groups["SubagentStop"] = [{"hooks": [{
                 "type": "command", "command": hook_command(self.hooks, "mainframe-code-quality", self.event_state, runtime_bin(self.home)),
                 "timeout": 180}]}]
+            if self.version in DELEGATION_ADVICE_RUNTIMES:
+                groups["PostToolUse"].append({"matcher": SELECTION_MATCHER, "hooks": [{
+                    "type": "command",
+                    "command": hook_command(self.hooks, "mainframe-skill-reminder", self.event_state, dispatch_sha256=dispatch_sha256),
+                    "timeout": 2, "additionalContextLimit": 300}]})
         return groups
 
-    def todo_group(self):
+    def todo_group(self, dispatch_sha256=None):
         return {"matcher": "^apply_patch$", "hooks": [{"type": "command",
-                "command": hook_command(self.hooks, "mainframe-todo-limits", self.event_state),
+                "command": hook_command(self.hooks, "mainframe-todo-limits", self.event_state, dispatch_sha256=dispatch_sha256),
                 "timeout": 5}]}
 
     def plan_todo(self):
@@ -643,7 +650,6 @@ class Codex:
             raise Conflict("Todo destination belongs to another receipted component.")
         changes, records = reconcile_files(artifacts, old_records, self.allowed)
         receipt = deepcopy(previous)
-        receipt["files"] = {path: record for path, record in previous.get("files", {}).items() if path not in old_records}
         receipt["files"].update(records)
         directories = set(previous.get("directories", []))
         for path in artifacts:
@@ -662,10 +668,11 @@ class Codex:
         groups = document.setdefault("hooks", {}).setdefault("PreToolUse", [])
         if not isinstance(groups, list) or not all(isinstance(group, dict) for group in groups):
             raise Conflict("PreToolUse does not contain native hook groups.")
-        group = self.todo_group()
+        group = self.todo_group(previous.get("dispatch_sha256"))
         def related(current):
-            return any(str(self.hooks) in command and "mainframe-todo-limits" in command
-                       for command in _commands(current))
+            return ("mainframe-todo-limits" in _binding_names(current, self.hooks)
+                    or any(str(self.hooks) in command and "mainframe-todo-limits" in command
+                           for command in _commands(current)))
         for current in groups:
             if related(current) and current != group:
                 raise Conflict("The todo hook registration was edited; preserve it for review.")
@@ -800,41 +807,7 @@ class Codex:
             return None, None, "Python (release unavailable)"
         return pin, data, "pinned release"
 
-    def plan(self, instructions_reviewed=False, remove=False, *, prepare_native=False):
-        if regular_bytes(self.journal) is not None:
-            raise Conflict(f"Interrupted transaction needs recovery: {self.journal}")
-        receipt_snapshot = observed(self.receipt_path)
-        source, previous = ({} if remove else inventory(self.root)), self.receipt(receipt_snapshot)
-        if not remove:
-            _validate_mapping(source)
-        if remove and not previous:
-            return [], {"changes": [], "note": "No installer-owned installation to remove."}
-        artifacts = {} if remove else self.artifacts(source, previous)
-        keep_dev_servers = retain_dev_servers(self, "codex", previous, artifacts, remove)
-        native_sha256 = None
-        if not remove:
-            native_pin, executable, selection_status = self._selection_release(previous, prepare_native)
-            native_sha256 = native_pin[2] if native_pin else None
-            if executable is not None:
-                artifacts[self.selection_executable(native_sha256)] = (
-                    executable, 0o700, "hooks.mainframe-subagent-selection", False
-                )
-        marker_changes = [] if remove else migrate_disabled_markers(
-            previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
-        )
-        if not keep_dev_servers and controlled_hooks((), previous, self.hooks):
-            marker_changes.extend(retire_marker(previous, self.hooks))
-        changes, records = reconcile_files(
-            artifacts, previous.get("files", {}), self.allowed,
-            preserve_obsolete=(self.home / ".local/bin/mainframe-secret",),
-        )
-        if not remove and executable is not None and not records[str(self.selection_executable(native_sha256))]["owned"]:
-            raise Conflict("Refusing to bind a hook executable created outside this installation.")
-        changes.extend(marker_changes)
-        if not remove:
-            changes.extend(retire_recorded_legacy_file(
-                previous, self.home / ".local/bin/secret", "shared.credentials"
-            ))
+    def plan_instruction(self, previous, instructions_reviewed, remove=False):
         instruction_path = Path(previous.get("instruction", {}).get("path", str(self.codex / "AGENTS.md")))
         if not previous.get("instruction") and (self.codex / "AGENTS.override.md").exists():
             instruction_path = self.codex / "AGENTS.override.md"
@@ -860,9 +833,71 @@ class Codex:
         if instruction_record:
             instruction_record["path"] = str(instruction_path)
             instruction_record["user_sha256"] = user_digest
-        changes.append(Change.from_snapshot(instruction_path, instruction_snapshot, instruction,
-                       mode=instruction_snapshot[1] or 0o600, component="instructions.global"))
-        desired_hooks = {} if remove else self.native_hook_groups(previous, native_sha256=native_sha256)
+        change = Change.from_snapshot(instruction_path, instruction_snapshot, instruction,
+                       mode=instruction_snapshot[1] or 0o600, component="instructions.global")
+        return change, instruction_record, review_note
+
+    def plan(self, instructions_reviewed=False, remove=False, *, prepare_native=False, dispatch_build=None, python_hooks=False):
+        if regular_bytes(self.journal) is not None:
+            raise Conflict(f"Interrupted transaction needs recovery: {self.journal}")
+        receipt_snapshot = observed(self.receipt_path)
+        source, previous = ({} if remove else inventory(self.root)), self.receipt(receipt_snapshot)
+        if not remove:
+            _validate_mapping(source)
+        if remove and not previous:
+            return [], {"changes": [], "note": "No installer-owned installation to remove."}
+        artifacts = {} if remove else self.artifacts(source, previous)
+        keep_dev_servers = retain_dev_servers(self, "codex", previous, artifacts, remove)
+        native_sha256 = dispatch_sha256 = None
+        preserved = []
+        if not remove:
+            if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
+                    self.surface != "desktop" or self.version not in EXTENDED_DESKTOP_RUNTIMES):
+                raise Conflict("Local acceleration requires a fully mapped Codex Desktop runtime.")
+            if self.surface == "desktop" and self.version in CONTENT_UPDATE_RUNTIMES:
+                preserved = native_dispatch.preserve_bounded_transport(
+                    self, previous, artifacts, update_bridge=self.version in SELECTION_UPDATE_RUNTIMES,
+                )
+            dispatch_sha256, metrics = native_dispatch.prepare(
+                self, "codex", previous, artifacts, dispatch_build, python_hooks)
+            if dispatch_sha256 or python_hooks:
+                if self.promote_selection:
+                    raise Conflict("Remove local acceleration before switching to release selection.")
+                if previous:
+                    expected, _ = self._recorded_selection(previous)
+                    current = json.loads(regular_bytes(self.codex / "hooks.json") or b"{}")
+                    actual = [g for g in current.get("hooks", {}).get("PreToolUse", [])
+                              if g.get("matcher") == SELECTION_MATCHER]
+                    if not expected or actual != [expected]:
+                        raise Conflict("Changing native dispatch requires an unchanged owned selection callback.")
+                native_sha256 = dispatch_sha256
+                selection_status = "local dispatch" if dispatch_sha256 else "Python"
+            else:
+                native_pin, executable, selection_status = self._selection_release(previous, prepare_native)
+                native_sha256 = native_pin[2] if native_pin else None
+                if executable is not None:
+                    artifacts[self.selection_executable(native_sha256)] = (
+                        executable, 0o700, "hooks.mainframe-subagent-selection", False
+                    )
+        marker_changes = [] if remove else migrate_disabled_markers(
+            previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
+        )
+        if not keep_dev_servers and controlled_hooks((), previous, self.hooks):
+            marker_changes.extend(retire_marker(previous, self.hooks))
+        changes, records = reconcile_files(
+            artifacts, previous.get("files", {}), self.allowed,
+            preserve_obsolete=(self.home / ".local/bin/mainframe-secret",),
+        )
+        if native_sha256 and selection_status != "pending download" and not records[str(self.selection_executable(native_sha256))]["owned"]:
+            raise Conflict("Refusing to bind a hook executable created outside this installation.")
+        changes.extend(marker_changes)
+        if not remove:
+            changes.extend(retire_recorded_legacy_file(
+                previous, self.home / ".local/bin/secret", "shared.credentials"
+            ))
+        instruction_change, instruction_record, review_note = self.plan_instruction(previous, instructions_reviewed, remove)
+        changes.append(instruction_change)
+        desired_hooks = {} if remove else self.native_hook_groups(previous, native_sha256=native_sha256, dispatch_sha256=dispatch_sha256)
         hook_path = self.codex / "hooks.json"
         hook_snapshot = observed(hook_path)
         old_hooks = hook_snapshot[0]
@@ -883,6 +918,8 @@ class Codex:
                        mode=config_snapshot[1] or 0o600, component="feedback permission"))
         report = {"target": str(self.codex), "runtime_version": self.version, "surface": self.surface,
                   "instruction_review": review_note, "permission_handoff": permission_note}
+        if preserved:
+            report["preserved_hook_files"] = preserved
         if remove:
             # Remove owned Codex adapter artifacts and preserve shared credential
             # support, native trust caches, and sessions.
@@ -914,9 +951,29 @@ class Codex:
             if keep_dev_servers and "dev_servers_created_events" in previous:
                 receipt["dev_servers_created_events"] = previous["dev_servers_created_events"]
             report["native_selection"] = selection_status
+            if previous.get("dispatch_sha256") != dispatch_sha256:
+                prior_groups = previous.get("hook_groups", {})
+                changed = {}
+                for event, groups in hook_groups.items():
+                    old = {cmd for group in prior_groups.get(event, []) for cmd in _commands(group)}
+                    names = {hook_binding_name(cmd, self.hooks) for group in groups
+                             for cmd in _commands(group) if cmd not in old} - {None}
+                    if names:
+                        changed[event] = sorted(names)
+                report["dispatch_activation"] = {
+                    "callbacks": changed,
+                    "next": "Reload Desktop, review trust for every changed command, preserve intentional disables "
+                            "and confirm the Bash and TODO guards before relying on them."
+                }
             if native_sha256:
                 receipt["native_selection_sha256"] = native_sha256
-                receipt["native_selection_version"] = native_pin[0]
+                if dispatch_sha256:
+                    receipt["dispatch_sha256"] = report["dispatch_sha256"] = dispatch_sha256
+                    receipt.update(metrics)
+                    if native_dispatch.BUNDLE in metrics:
+                        report[native_dispatch.BUNDLE] = metrics[native_dispatch.BUNDLE]
+                else:
+                    receipt["native_selection_version"] = native_pin[0]
                 old_group, _ = self._recorded_selection(previous)
                 if old_group not in desired_hooks.get("PreToolUse", []):
                     report["native_selection_activation"] = (
@@ -935,7 +992,7 @@ class Codex:
             policy = {key: configuration.get(key) for key in ("sandbox_mode", "approval_policy", "permissions",
                       "permission_profile", "sandbox_workspace_write", "agents", "skills", "features")}
             fingerprint = digest(encode_json({"files": {p: r for p, r in records.items() if not r["retain"]},
-                "instruction": digest(instruction or b""), "hooks": desired_hooks, "permission": permission,
+                "instruction": digest(instruction_change.after or b""), "hooks": desired_hooks, "permission": permission,
                 "policy": policy, "version": self.version, "adapter": digest(Path(__file__).read_bytes())}))
             receipt["fingerprint"] = fingerprint
             state_snapshot = observed(self.state_path)
@@ -988,6 +1045,11 @@ class Codex:
                 delivered=delivered, unsupported=unsupported, pending=pending,
                 next_actions=next_actions,
             )
+            for name in HOOK_NAMES:
+                key = ("hooks", name)
+                if key in delivered and (self.hooks / (".disabled-" + name)).exists():
+                    set_component(state, key, delivery="installed", verification="pending",
+                                  next_action=DISABLED_HOOK_ACTION)
             if keep_dev_servers:
                 marker = self.hooks / (".disabled-" + DEV_SERVERS)
                 disabled = regular_bytes(marker) is not None
@@ -1213,7 +1275,7 @@ class Codex:
                     set_component(
                         state, ("hooks", hook), delivery="installed", verification="pending",
                         next_action=(
-                            "Enable the hook before verifying its callback."
+                            DISABLED_HOOK_ACTION
                             if not enabled else "Verify the enabled hook on the current surface."
                         ),
                     )

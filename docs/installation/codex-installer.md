@@ -4,18 +4,20 @@ Use this maintained route when the user sends the bootstrap from the open
 MAINFRAME repository. It replaces manual per-file adaptation for Codex. Keep
 the user-facing file-only invocation unchanged.
 
-For the scoped dev-server advisory on Desktop `0.173.0-alpha.4.1`, use the
-[native hook build and delivery procedure](native-hook-releases.md#dev-server-advisory).
+See [local Rust acceleration](native-hook-releases.md#local-desktop-acceleration)
+for eligible builds. For the [dev-server advisory](native-hook-releases.md#dev-server-advisory)
+use the scoped procedure on Desktop `0.177.4`, `0.177.1` and `0.173.0-alpha.4.1`.
+For an existing Desktop installation, use the [instruction-only route](components/instructions.md#update-only-an-existing-managed-instruction)
+when the request covers only the global rules.
 
 ## Establish the target and plan
 
 On macOS or Linux, use Python 3.11 or newer and Git. Select the surface running
 this request under the [surface rule](verification.md#desktop-and-cli).
-The current native mapping was reviewed against **Desktop 0.173.0-alpha.4.1**
-on 2026-12-07. The public installer upgraded the previous split-hook profile
-in a disposable home and converged. The bundled engine discovered the native
-catalog there. Confirm trust and activation in the running profile.
-[Current evidence](native/codex.md#desktop-01730-alpha41-full-upgrade)
+The **Desktop 0.177.4** mapping was reviewed on 2026-12-14. Its bundled
+engine discovered the standard and accelerated catalogs in disposable homes.
+Confirm trust and activation in the running profile.
+[Current evidence](native/codex.md#desktop-01774-delegation-advice)
 Do not upgrade Codex,
 switch the user's model, or claim another version is verified. `plan` works
 read-only. On an unmapped runtime it reports `full_delivery_supported: false`.
@@ -26,7 +28,7 @@ its evidence, rather than bypassing the version check or writing a second instal
 
 CLI remains limited to the inspected **0.153.4** mapping. Desktop admits
 **0.153.4**, **0.159.0-alpha.12.1**, **0.159.2**, **0.165.0-alpha.1.2**,
-**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, and **0.173.0-alpha.4.1**
+**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**
 for full delivery of the supported MAINFRAME components, including complete
 skill packages, roles, explicit commands and native hooks. The mapping
 accounts for every entry in the [canonical inventory](../../ADAPTATION.example.json).
@@ -43,8 +45,8 @@ the verified collaboration interface and installs the Fallow detector plus a
 non-blocking `PostToolUse` advisory for supported exact patches. Fallow uses
 bounded in-memory reconstruction of addressed files. A `PreToolUse` check
 captures a short-lived hash for verified new TS/JS files. See the
-[hook runtime dependencies](components/hooks.md#runtime-support). The native callback gives
-Fallow seven seconds within its ten-second handler timeout.
+[hook runtime dependencies](components/hooks.md#runtime-support). Both
+post-edit layouts allow seven seconds for Fallow.
 
 Quality completion checks now bind both primary `Stop` and worker
 `SubagentStop`, with worker state isolated by native session and agent identity.
@@ -52,7 +54,7 @@ One positive revalidation requests a repair continuation. A still-positive
 retry emits a visible unresolved warning and retains state. Other hooks can
 still request continuation. The plan reports completion-advice limitations for
 quality and Fallow and workdir limitations for both shell guards. Engine
-**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, and **0.173.0-alpha.4.1** also check relative destructive
+**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4** also check relative destructive
 targets and staged secrets when Bash identifies a separate local workdir in its
 payload. Its host fallback directory alone cannot establish the command's
 execution environment.
@@ -66,6 +68,10 @@ preserves existing trust state, hook order, deliberate disables, foreign files,
 user roles and configuration; it never writes native trust hashes. Discovery,
 recipient delivery and native execution remain pending until observed on this
 surface. Other nearby versions and current-version CLI are not admitted.
+
+On bounded routes, `preserved_hook_files` lists older quality or bridge files
+kept outside the update scope. The installer checks ownership, digest and mode.
+Use a full supported update for the current hook code.
 
 Desktop **0.154.0-alpha.6.2** also supports a bounded update of an existing
 same-source installation. The installer recognizes the exact prerelease string
@@ -125,7 +131,7 @@ installation or full native mapping. See the [text-update comparison](native/cod
 ### Deliver one skill on Desktop
 
 Desktop **0.165.0-alpha.1.2**, **0.166.0-alpha.5.1**, **0.167.0-alpha.3.2**,
-**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, and **0.173.0-alpha.4.1**
+**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**
 support the explicit skill-only route for an existing same-source installation
 with a matching ownership receipt and schema-2 adaptation state. The tagged
 reader supports complete packages under `$CODEX_HOME/skills`. Builds
@@ -154,6 +160,10 @@ state rows are preserved. A previous shared-root destination requires its own
 authorized migration. Owned edits and conflicting foreign files stop delivery.
 
 Skill-only verification checks `scoped_update_matches` for file convergence.
+It also checks file presence for inline links to sibling Markdown files,
+excluding anchors and content. Plan and apply report `missing_skill_references`
+without updating those packages. Missing files fail verification.
+Update the listed skills within authority and verify again.
 It neither checks nor provisions unrelated hook analyzers and makes no full
 `structure_matches` claim. For `mainframe-openspec`, apply prepares the
 [shared CLI](components/integrations.md#shared-openspec-cli) and verify also
@@ -167,7 +177,7 @@ runtime.
 
 ### Deliver the backlog command and guard on Desktop
 
-On **0.165.0-alpha.1.2**, **0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, and **0.173.0-alpha.4.1**,
+On **0.165.0-alpha.1.2**, **0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**,
 an existing same-source installation with a matching receipt and schema-2 state
 can receive the canonical `todo` command and `mainframe-todo-limits` detector
 through the bounded route.
@@ -280,12 +290,12 @@ advisory delivery is absent.
 The report also names two pre-shell partials. Destructive operations keep
 their command-structural Git and root/home deletion guards. Commit secrets keep
 literal and absolute-file metadata inspection. On **0.167.0-alpha.4.1**,
-**0.169.0-alpha.11.1**, and **0.173.0-alpha.4.1**,
+**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**,
 both can inspect local workdir overrides when the event identifies one. The
 four pre-shell detectors share one `mainframe-pre-shell` process. A clean
 check is silent and individual disable markers apply inside the bridge.
 Desktop **0.165.0-alpha.1.2**, **0.167.0-alpha.4.1**,
-**0.169.0-alpha.11.1**, and **0.173.0-alpha.4.1** retain the
+**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4** retain the
 immediate Fallow advisory described above.
 
 ## Finish the current-surface installation pass

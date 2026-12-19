@@ -37,7 +37,7 @@ class InstallationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.sources = tempfile.TemporaryDirectory(prefix="mainframe-installer-source-")
         cls.source = Path(cls.sources.name).resolve()
-        for directory in ("instructions", "skills", "agents", "commands", "hooks", "plugins", "installer"):
+        for directory in ("LICENSES", "instructions", "skills", "agents", "commands", "hooks", "plugins", "installer"):
             shutil.copytree(ROOT / directory, cls.source / directory,
                             ignore=shutil.ignore_patterns("__pycache__", "native-hooks-release.json"))
         for name in ("ADAPTATION.example.json", ".gitignore", "install.py"):
@@ -93,6 +93,27 @@ class InstallationTests(unittest.TestCase):
              "--runtime-version", "0.165.0-alpha.1.2", "--skill", name, *extra],
             cwd=self.source, text=True, capture_output=True, timeout=20,
         )
+
+    def test_skill_only_reports_missing_links_without_updating_sibling_packages(self):
+        self.adapter = Codex(self.source, self.home, version="0.164.0-alpha.11.1", surface="desktop")
+        self.install()
+        # A previous testing package predates the two linked references.
+        missing = ["mainframe-testing/references/" + name for name in ("provider-queues.md", "transactions.md")]
+        receipt = self.adapter.receipt()
+        for relative in missing:
+            path = self.adapter.skills / relative
+            path.unlink()
+            del receipt["files"][str(path)]
+        self.adapter.receipt_path.write_text(json.dumps(receipt))
+        for action in ("plan", "apply", "verify"):
+            result = self.skill_cli(action, "mainframe-go-backend")
+            self.assertEqual(result.returncode, int(action == "verify"), result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["missing_skill_references"], missing)
+            self.assertFalse(any((self.adapter.skills / item).exists() for item in missing))
+        self.assertTrue(report["scoped_update_matches"])
+        self.assertEqual(self.skill_cli("apply", "mainframe-testing").returncode, 0)
+        self.assertEqual(self.skill_cli("verify", "mainframe-go-backend").returncode, 0)
 
     def test_skill_only_cli_adds_package_preserves_installation_and_converges(self):
         self.adapter = Codex(self.source, self.home, version="0.164.0-alpha.11.1", surface="desktop")
@@ -163,10 +184,11 @@ class InstallationTests(unittest.TestCase):
         result = self.skill_cli("verify", "mainframe-leanrea", "--runtime-version", "0.167.0-alpha.3.2")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["scoped_update_matches"])
-        self.assertEqual(
-            (self.adapter.skills / "mainframe-leanrea/LICENSE").read_bytes(),
-            (self.source / "skills/mainframe-leanrea/LICENSE").read_bytes(),
-        )
+        package = self.adapter.skills / "mainframe-leanrea"
+        self.assertFalse((package / "LICENSE").exists())
+        for notice in ("LeanREA-MIT.txt", "REA-MIT.txt"):
+            self.assertEqual((package / "LICENSES" / notice).read_bytes(),
+                             (self.source / "LICENSES" / notice).read_bytes())
 
     def test_skill_only_preserves_conflicting_owned_and_foreign_files(self):
         self.install()
@@ -246,7 +268,7 @@ class InstallationTests(unittest.TestCase):
         groups = json.loads((self.adapter.codex / "hooks.json").read_text())["hooks"]["PreToolUse"]
         import re
         self.assertTrue(any(re.fullmatch(g.get("matcher", ""), data["tool_name"]) for g in groups))
-        data["tool_input"].update(model="gpt-6-luna", reasoning_effort="low")
+        data["tool_input"].update(model="fixture-model", reasoning_effort="low")
         self.assertEqual(self.invoke_payload("mainframe-subagent-selection", data).stdout, "")
         data["tool_input"].pop("fork_turns")
         self.assertIn('"permissionDecision":"deny"', self.invoke_payload("mainframe-subagent-selection", data).stdout)
@@ -315,9 +337,20 @@ class InstallationTests(unittest.TestCase):
         self.assertIn("mainframe-python-backend", result.stdout)
         self.assertNotIn("permissionDecision", result.stdout)
         self.assertEqual(self.invoke_payload("mainframe-skill-reminder", payload).stdout, "")
+        promotion = dict(payload, hook_event_name="PreToolUse", tool_use_id="promotion",
+                         tool_input={"command": "git push origin HEAD:stage"})
+        promotion.pop("tool_response")
+        notice = self.invoke_payload("mainframe-skill-reminder", promotion)
+        self.assertEqual(notice.returncode, 0)
+        self.assertIn("auto-deploy", notice.stdout)
+        self.assertNotIn("permissionDecision", notice.stdout)
+        self.assertNotIn("HEAD:stage", notice.stdout)
+        self.assertEqual(self.invoke_payload("mainframe-skill-reminder", promotion).stdout, "")
         (self.adapter.hooks / ".disabled-mainframe-skill-reminder").write_text("")
         payload["agent_id"] = "child"
         self.assertEqual(self.invoke_payload("mainframe-skill-reminder", payload).stdout, "")
+        promotion["agent_id"] = "child"
+        self.assertEqual(self.invoke_payload("mainframe-skill-reminder", promotion).stdout, "")
 
     def test_plan_is_read_only_and_repeat_install_converges(self):
         _, report = self.adapter.plan()
@@ -785,7 +818,7 @@ class InstallationTests(unittest.TestCase):
         workspace.mkdir()
         source = workspace / "sample.go"
         source.write_text("package sample\n", encoding="utf-8")
-        patch_text = "*** Begin Patch\n*** Update File: sample.go\n*** End Patch\n"
+        patch_text = "*** Begin Patch\n*** Update File: sample.go\n@@\n package sample\n+// TODO: finish behavior\n*** End Patch\n"
 
         def event(name, operation):
             return {
@@ -810,7 +843,11 @@ class InstallationTests(unittest.TestCase):
         unresolved = json.loads(self.invoke_payload("mainframe-code-quality", continued).stdout)
         self.assertEqual(set(unresolved), {"systemMessage"})
         self.assertIn("unresolved", unresolved["systemMessage"])
+        self.assertIn("Completion blocked:", blocked["reason"])
+        self.assertNotIn("Completion blocked:", unresolved["systemMessage"])
+        self.assertIn(blocked["reason"].removeprefix("Completion blocked: "), unresolved["systemMessage"])
 
+        patch_text = patch_text.replace("+// TODO", "-// TODO")
         self.assertEqual(self.invoke_payload("mainframe-code-quality", event("PreToolUse", "repair")).stdout, "")
         source.write_text("package sample\n", encoding="utf-8")
         self.assertEqual(self.invoke_payload("mainframe-code-quality", event("PostToolUse", "repair")).stdout, "")
@@ -827,6 +864,7 @@ class InstallationTests(unittest.TestCase):
                 "command": "*** Begin Patch\n*** Add File: new/worker.mts\n"
                            "+export const result: number = ;\n"
                            "*** Add File: new/config.json\n+{\"limit\": 1, \"limit\": 2}\n"
+                           "*** Add File: new/panel.css\n+.panel { transition: all 150ms; }\n"
                            "*** End Patch\n",
             },
             "session_id": "quality-first-patch",
@@ -838,6 +876,7 @@ class InstallationTests(unittest.TestCase):
         (workspace / "new").mkdir()
         (workspace / "new" / "worker.mts").write_text("export const result: number = ;\n")
         (workspace / "new" / "config.json").write_text('{"limit": 1, "limit": 2}\n')
+        (workspace / "new" / "panel.css").write_text(".panel { transition: all 150ms; }\n")
         after = self.invoke_payload(
             "mainframe-code-quality", {**event, "hook_event_name": "PostToolUse"},
         )
@@ -845,6 +884,7 @@ class InstallationTests(unittest.TestCase):
         advice = json.loads(after.stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("new/worker.mts:1 — TypeScript syntax error", advice)
         self.assertIn("new/config.json — JSON duplicate key", advice)
+        self.assertIn("new/panel.css:1 — Modern Web explicit-transition-properties", advice)
 
     def test_permission_comments_are_preserved_for_a_bounded_handoff(self):
         raw = b'[sandbox_workspace_write]\nwritable_roots = [\n  "/user", # important user annotation\n]\n'
@@ -965,6 +1005,11 @@ class InstallationTests(unittest.TestCase):
         hooks = {"data": [{"cwd": str(cwd), "hooks": []}]}
         result = summarize(self.adapter, source, skills, hooks, cwd)
         self.assertTrue(all(not row["discovered"] for group in ("skills", "commands", "hooks") for row in result[group].values()))
+        hooks["data"][0].update(warnings=["private diagnostic"], errors=["problem"])
+        result = summarize(self.adapter, source, skills, hooks, cwd)
+        self.assertEqual(result["diagnostic_warnings"], 1)
+        self.assertEqual(result["diagnostic_errors"], 1)
+        self.assertNotIn("private diagnostic", str(result))
         hooks["data"][0]["cwd"] = str(self.source)
         with self.assertRaisesRegex(Conflict, "requested isolated scope"):
             summarize(self.adapter, source, skills, hooks, cwd)
@@ -1269,6 +1314,54 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("existing same-source installation", result.stderr)
         self.assertFalse(self.adapter.receipt_path.exists())
+
+    def test_bounded_quality_upgrade_preserves_verified_bridges_and_detectors(self):
+        for product, adapter, versions in (
+            ("codex", self.adapter, ("0.154.0-alpha.6.2", "0.162.0-alpha.17.2")),
+            ("zcode", ZCode(self.source, self.home, version="3.11.2.6792"), ("3.14.3.7762", "3.14.5.7961")),
+        ):
+            adapter.surface = "desktop"
+            original = adapter.artifacts
+            protected = {adapter.hooks / "bridge.py", adapter.hooks / "detectors/mainframe-code-quality.py"}
+
+            def prior_artifacts(*args):
+                artifacts = original(*args)
+                for path in protected:
+                    data, *fields = artifacts[path]
+                    artifacts[path] = (data + b"\n# prior build\n", *fields)
+                return artifacts
+
+            with patch.object(adapter, "artifacts", side_effect=prior_artifacts):
+                changes, _ = adapter.plan(True)
+                transact(changes, adapter.journal, adapter.allowed)
+            previous = adapter.receipt()
+            for version in versions:
+                with self.subTest(product=product, version=version):
+                    adapter.version = version
+                    changes, report = adapter.plan(True)
+                    self.assertEqual(set(report["preserved_hook_files"]), {"bridge.py", "detectors/mainframe-code-quality.py"})
+                    self.assertFalse(protected.intersection(c.path for c in changes if c.needed))
+                    if version == "3.14.5.7961":
+                        adapter.validate_skill_delivery(changes, previous)
+                    else:
+                        adapter.validate_content_update(changes, previous)
+            bridge = adapter.hooks / "bridge.py"
+            if product == "codex":
+                adapter.version = "0.163.0-alpha.11"
+                changes, report = adapter.plan(True)
+                adapter.validate_content_update(changes, previous)
+                self.assertIn(bridge, {c.path for c in changes if c.needed})
+                self.assertEqual(report["preserved_hook_files"], ["detectors/mainframe-code-quality.py"])
+            else:
+                adapter.version = "3.14.3.7762"
+                with patch("installer.zcode.COMPATIBLE_UPDATE_BRIDGE_SHA256", {core.digest(bridge.read_bytes())}):
+                    changes, report = adapter.plan(True)
+                    adapter.validate_content_update(changes, previous)
+                    self.assertIn(bridge, {c.path for c in changes if c.needed})
+                    self.assertEqual(report["preserved_hook_files"], ["detectors/mainframe-code-quality.py"])
+            bridge.write_bytes(b"locally modified")
+            with self.assertRaises(Conflict):
+                adapter.plan(True)
 
     def test_desktop_detector_update_converges_without_changing_native_contract(self):
         self.adapter.surface = "desktop"
@@ -1683,7 +1776,7 @@ class InstallationTests(unittest.TestCase):
         self.assertNotIn('permissionDecision',context)
         for command, expected in (
             ('kubectl -n stage exec db-0 -- pg_dump -Fc app > copy.dump', 'cleanup owner'),
-            ('argocd app diff service --revision candidate', 'user route'),
+            ('argocd app diff service --revision candidate', 'mainframe-argocd'),
         ):
             payload['tool_input'] = {'command': command}
             result = self.invoke_payload('mainframe-skill-reminder', payload)

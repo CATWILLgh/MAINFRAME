@@ -318,13 +318,13 @@ const result = {
     nearest_lockfile: nearestLockfile,
   },
   evidence_limits: [
-    "dependency values are declared specifiers, not installed resolutions or proof of active use",
-    "script bodies are intentionally omitted",
+    "verify declared dependencies against installed versions and imports",
+    "script bodies omitted",
     "compiler options are direct values only and may be inherited or overridden",
     "module and moduleResolution strings are declarations, not compiler-validated modes",
-    "directory presence does not prove the active entrypoint or router",
+    "verify the active entrypoint and router separately",
     "extended config references are not loaded or resolved",
-    "metadata has type, length, collection and total declaration limits; omissions are listed in metadata_omissions",
+    "check metadata_omissions for type, length, collection and total declaration limits",
   ],
   runtime: {
     node_declared: safeSpecifier(objectSection(pkg.engines, "engines").node, "engines.node"),
@@ -390,4 +390,4 @@ const result = {
   metadata_omissions: [...omissions],
 };
 
-process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+process.stdout.write(`${JSON.stringify(result)}\n`);

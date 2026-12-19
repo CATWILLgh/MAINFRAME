@@ -28,6 +28,16 @@ content, actual product payload, and historical disclosure separately.
 - Do not add telemetry, permission-audit storage, committed generated exports, bundled
   product copies, transcripts, or permanent execution logs.
 
+## Project document locations
+
+Default new MAINFRAME-managed documents in a receiving worktree to `.docs/`.
+Group related files by topic, as in [TODO notes](commands/todo.md) and
+[OpenSpec](skills/mainframe-openspec/SKILL.md). Use `.docs/DESIGN.md` for
+new shared design guidance. Reuse an existing owner before creating a document.
+Preserve established paths such as [project tickets](commands/mainframe-tickets-init.md),
+native skill locations and ordinary project documentation. Keep discovery,
+writing and checks consistent. A new default does not authorize migration.
+
 ## Agent-facing content
 
 Keep always-loaded instructions small and limited to rules that affect most
@@ -58,10 +68,14 @@ commands, and product-specific representation in the maintained adapter.
   for duplication and conflict. Preserve instructions required by supported
   lighter models; do not optimize the repository for one model by name.
 
-These rules follow OpenAI's current guidance for
-[skills and prompts](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra).
-Apply them when changing agent-facing content; do not add the article or this
-maintainer guidance to the installed runtime payload.
+Use transferable guidance from OpenAI's [prompting best practices](https://developers.openai.com/api/docs/guides/latest-model#prompting-best-practices)
+and [skills article](https://developers.openai.com/blog/rethinking-skills-and-prompts-for-gpt-6-astra).
+Keep sources, model settings and evaluation prompts out of installed guidance.
+For a cross-cutting revision, trace the inventory through native descriptions,
+hooks, tool schemas, injected messages and generated project instructions.
+Remove redundancy by decision, compare the same cases, and check for conflicts
+in the combined context. Preserve standalone limits where a recipient can
+receive a role, command or warning without its usual surrounding instructions.
 
 ## Maintained installation code
 
@@ -96,10 +110,13 @@ inventory. Update it whenever an installable component is added, renamed,
 moved, or removed.
 
 Only listed sources are product payload. A listed skill includes its required
-relative resources. [installer/shared.py](installer/shared.py) selects skill
+relative resources and the exact [companion notices](docs/installation/components/skills.md#preserve-the-complete-skill)
+assigned to it. [installer/shared.py](installer/shared.py) selects skill
 resources through the source's ignore rules before reading their contents.
 In a Git checkout, intended new resources must be added to the index;
 untracked non-ignored resources stop planning rather than entering delivery.
+Run `PYTHONPATH=tests python3 -B -m unittest test_payload_boundary test_delivery_parity`
+for resource selection, notice ownership, upgrade safety and adapter parity.
 Ignored files and Git control files are never skill payload. Downloaded source
 archives use the same ignore rules through temporary Git metadata without
 initializing the source. Keep private notes and experiment data outside listed
@@ -178,9 +195,24 @@ using disposable fixtures are authorized; inspect an unknown command's side
 effects before running it. Fix failures caused by the change and rerun affected checks without
 requesting approval at each step.
 
-For the Rust selection hook and its installer, compare the executable with
-the installed Python bridge and exercise the registered command in a disposable
-profile. Follow the [native release and verification guide](docs/installation/native-hook-releases.md).
+CI and local fixtures cover these delivery boundaries.
+
+- `python3 -B -m unittest discover -s shared/credentials/tests` checks isolated
+  lookup and administration. Missing stores stay absent on lookup and failed
+  reads or empty entries prevent delivery. A multi-name run must use one
+  generation across atomic replacements.
+- `node --test plugins/dsh/secrets-vault/{tool-contract,http-synthetic,ssh-synthetic}.test.mjs`
+  distinguishes local setup, remote responses and uncertain effects offline.
+  `PYTHONPATH=tests python3 -B -m unittest test_dsh_package` checks all four
+  archives. Record live Host acceptance separately.
+
+For Rust hooks, compare the executable with the installed Python bridge using
+`parity.py` and `dispatch.py`. Exercise upgrades, rollback and registered
+callbacks with `test_native_dispatch` and the advisory fixtures in disposable
+profiles. With `MAINFRAME_TEST_NATIVE_BUNDLE` set to the absolute build directory,
+run `test_native_bundle test_optional_metrics` locally and in CI. Check routing, one hash per requested
+group, isolation of parser failures and preservation of bounded installations.
+Follow the [native release and verification guide](docs/installation/native-hook-releases.md).
 
 Validate changed skills with an appropriate skill validator. Review their
 triggers and realistic decision boundaries; use an independent behavioral probe
@@ -194,7 +226,228 @@ separate adapter tests on the requested surface. These are development and
 acceptance checks; an ordinary installation follows the bounded product
 procedure without replaying this development suite or starting model probes.
 
+For release, CI, database and API guidance, run
+`PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_skill_reminder test_codex_skill_reminder test_skill_profiles test_delivery_parity`.
+These local and CI checks cover literal commands, manifest ownership, reminder
+scope and packaged review links. Check composed context, denials, budgets and
+repeat suppression with `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_hook_context test_code_quality test_codex_hook test_zcode_hook`.
+Use the dispatch checks above for native delivery. For scoped bridge upgrades
+run `PYTHONPATH=tests python3 -B -m unittest test_todo_codex test_todo_zcode test_state test_zcode_current test_codex_current`.
+Keep explicit disables and activation steps across updates. For assigned Desktop
+discovery see the [Codex catalog](docs/installation/native/codex.md) and
+[ZCode payload](docs/installation/native/zcode.md) probes.
+For partial upgrades, `PYTHONPATH=tests python3 -B -m unittest test_installer test_zcode_current -k skill_only`
+checks missing sibling files and preservation of unselected packages.
+For caller reminders, `PYTHONPATH=tests python3 -B -m unittest test_codex_current test_codex_skill_reminder -k spawn`
+checks installed callbacks, upgrades, disable and removal, nested recipients
+and concurrent launches locally and in CI. For ZCode run
+`PYTHONPATH=tests python3 -B -m unittest test_zcode_current -k delegation`
+for equivalent primary-caller checks and migration from read reminders.
+The [pinned ZCode probe](docs/installation/native/zcode-evidence.md#desktop-42011320-hook-transport)
+checks event fields separately. For native acceptance, confirm that only
+the initiating agent gets one reminder for sibling launches in a turn and
+checks the integrated result against the original request.
+Use [decision cases](tests/probes/instruction-decisions.md) for competing
+writes, shared quotas, release continuity, retries and recovery. Delivery alone
+cannot prove those decisions.
+
+For frontend reuse guidance, run `PYTHONPATH=tests python3 -B -m unittest test_typescript_recon test_codex_skill_reminder test_skill_profiles`.
+Use the [web hook tests](hooks/tests/test_web_quality.py) with the prepared
+runtime for introduced findings, exclusions and advisory delivery. CI discovers
+these suites. For the optional rendered check, pass an isolated offline
+Playwright context to `checkLayout(context)` in
+[the layout probe](tests/probes/frontend-layout.mjs). It checks overflow,
+control sizes and bounded inspection at two widths on synthetic content.
+Judge actual visual improvements separately on the affected screen.
+
 ### Run the quality analyzer contracts
+
+With the managed quality tools on PATH, run the shared contracts and both
+Desktop adapters. See the [measurement method and local costs](.docs/hooks/resource-cost.md).
+
+```sh
+python3 -B -m unittest discover -s hooks/tests -p 'test_*.py'
+PYTHONPATH=tests:hooks/tests:. python3 -B -m unittest \
+  test_quality_startup test_hook_context test_codex_hook test_zcode_hook test_fallow_runtime test_fallow_snapshot test_semgrep_runtime \
+  test_installer.InstallationTests.test_bounded_quality_upgrade_preserves_verified_bridges_and_detectors \
+  test_native_dispatch.NativeDispatchTests.test_go_read_rules_ship_with_standard_desktop_callbacks \
+  test_native_dispatch.NativeDispatchTests.test_database_companions_in_registered_desktop_callbacks
+```
+
+Local and CI discovery cover resource discards, per-item and repeated reads,
+waits before and after release, import collisions, bounded parallel scans,
+CPU and buffering costs, disconnected member groups, cancellation, dispatch
+order, Node security under contention and unavailable checks.
+`test_scanner_timeout` checks both Semgrep modes with an analyzer holding
+an inherited pipe. Timeouts must stop the private group even if the
+launcher exited. Interrupt cleanup must never signal a reaped leader.
+Verify registered commands in fresh profiles using the managed Semgrep.
+Expect one combined advisory, silent replay and no block on completion.
+Check rejected edits before Git or detector startup, exact unified diffs,
+alias attribution and isolated HEAD checkout with filters. Bounded upgrades
+must preserve verified prior code outside their scope and reject local drift.
+For timing comparisons use a release build matching each revision's bridges.
+Hook discovery runs `test_access_*.py` for direct SQL, dynamic statements,
+wrong receivers, unchanged results and the pagination boundary.
+Use `test_front_*.py` for repeated front removal, cheap reslices, early
+exits, upgrade isolation and grouping with existing costs. Verify
+`quality/sql_access.py` via `test_database_companions_in_registered_desktop_callbacks`.
+
+For optional callback timings, put the original Fallow, Oxlint and Semgrep
+executables first on PATH. The [probe](tests/probes/quality_budget.py) uses
+disposable Desktop homes, refuses package installation and checks the expected
+locations, labels, shared checkpoints, replay and Stop. Count only correct
+responses below two and five seconds from the common phase barrier. A failed
+shared checkpoint invalidates the burst. Include every attempt in nearest-rank
+p95 and p99 (p99 equals the maximum through 50 calls). Peak child RSS includes
+setup and cannot establish aggregate memory use. Use `--case clean` for the
+negative control. Hook discovery runs `test_node_overlap` for concurrent
+analysis, deadlines and fallback and `test_quality_cleanup` for bounded state
+sweeps, concurrent cleanup, private directory ownership and replacement races.
+Use `test_marker_runs` for line and offset parity
+across languages. `test_quality_startup` checks deferred detector patterns,
+single-pass patch parsing and UTF-8 bounds. `test_code_quality` checks idle receipt refresh, pruning,
+link rejection and fallback. Keep a single cold peer module load during
+overlapping scans (`test_node_overlap`).
+`test_python_reuse` checks parse counts, changed
+revisions, invalid syntax and isolation across edits. Test discovery runs
+`test_quality_budget` and `test_quality_profile`. In a separate POSIX CPython
+run add `--profile` for PostToolUse wall and CPU costs. It instruments a
+disposable command copy and requires all started children to be accounted for.
+File counters cover CPython audit events only. Write intent includes failed
+opens. They exclude native SQLite, subprocess I/O and metadata refreshes.
+See [stage definitions](.docs/hooks/callback-latency.md#callback-costs).
+Compare identical cases and concurrency across revisions. Omit `--git`
+for directories outside Git.
+
+For [concurrent scanner launches](hooks/quality/scan_peers.py), hook discovery
+runs `test_peer_transport`, `test_scan_peers` and `test_semgrep_batch`. Require
+individual-scan parity, isolated receipts, bounded admission, exact manifests,
+fallback after interruption and cleanup. Delayed leaders must leave younger
+requests available. A busy election must stop sleeping at the shared
+cutoff. Delayed followers may take validated queued replies
+without waiting. `test_node_batch` checks the remaining fallback budget
+after a missed exchange. `test_scan_pressure` covers late slots, a successful
+last-moment report, slow batches and standard recovery after a failed launch.
+For single-file Oxlint peers require one launch for a 1.25 s batch, the
+original deadline on recovery and unavailable coverage on double failure.
+An election loser must withdraw its request or consume the winner's reply.
+For an optional local comparison run
+`PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_pressure.py`
+with managed Semgrep on PATH. Require correct lines and channels on all
+eight edits and no residual state. Compare launches, child CPU and elapsed
+time over three bursts with slots held for 1.35 s. This isolates Semgrep.
+
+For sustained tracked edits use
+`PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_sustained.py --workers 6 --projects 2 --waves 41 --pause 15 --delayed`.
+Workers alternate between both products. Keep the same projects and recipients,
+use new operations, and require silent replay, correctly attributed findings,
+checkpoint counts, bounded receipts and clean scratch space after each wave.
+The delayed case runs Stop before resuming the first edit. Require a Fallow
+scan claim per operation before replay and a positive complexity control
+per product after timing. Local and CI discovery run `test_quality_sustained`,
+`test_quality_retention` and `test_quality_regression`. Keep load runs opt-in.
+
+For diagnosis only, add `--profile` to the sustained run. Match each
+`profiles` entry to the same index in `elapsed_ms` within its phase and wave.
+The comparator rejects instrumented runs. Check Oxlint starts by target count
+and direct or batch mode. A FIFO reply wait can end without a valid result.
+A Fallow gate counts once per callback even if validation reads it twice.
+Keep gate observations separate from process launches.
+
+Save stdout from two independent runs with matching arguments, analyzer
+versions and host profile. Use each checkout's own release build.
+`python3 -B tests/probes/quality_regression.py before.jsonl after.jsonl --max-growth-percent 20`
+uses an illustrative tolerance. Set it before measurement. Reject incomplete
+or mismatched runs, repeated run IDs and identical hook fingerprints. Use
+`--same-build` to require identical hooks when measuring noise. Check the
+printed fingerprints against the intended builds and reverse launch order.
+Compare phase p50, p95, p99, max and two- and five-second misses per product,
+total child CPU, peak state bytes and peak child RSS including setup. Any
+increase from zero misses fails the comparison. See
+[interpretation and limits](.docs/hooks/sustained-load.md).
+
+Use `--case mixed` to alternate
+clean files, Oxlint, Semgrep and both on worker-specific lines. In a separate
+run add `--count-launches` to count analyzer starts across all four phases
+via temporary shims. This adds overhead. Compare [registered callback
+measurements](.docs/hooks/callback-latency.md) without counters.
+For Fallow use `--git --check-snapshot` with `update`, `update-pair` and
+`update-pair-threshold` separately. Require zero checkouts for the empty
+single-line screen and one private checkout for each paired replacement.
+Paired edits keep the whole attribution budget. Validate even hidden rows,
+count every attributed finding and render only the six visible rows. Hook
+discovery runs `test_fallow_screen` for incomplete screens, ownership,
+interruptions and deadline sharing.
+
+```sh
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --workers 1 2 50 --git
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case mixed --workers 4 50 --git --count-launches
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case security --workers 1 2 50 --git
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case complexity
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case update --git --workers 1 2 10 20 50
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case update-complexity --git --workers 1 2 10
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case update-threshold --git --workers 1 2 10
+PYTHONPATH=tests:hooks/tests:. python3 -B tests/probes/quality_budget.py --case batch --git --workers 1 2 10
+```
+
+Use `--git --case update-overlap --workers 1 2 5 10 20 50` for conflicting
+edits with a common preimage. Only the last write can own the finding.
+Each affected recipient must get one attribution warning per analyzer.
+Use `--git --case update --companions 500` for a larger tracked project.
+Update cases commit the original files before Codex Update or ZCode
+Edit. Expect only Oxlint for `update`. Check the exact file, line and function
+for a large single-line edit beside inherited complexity (`update-complexity`)
+and a short edit crossing the cyclomatic threshold (`update-threshold`).
+With Git, concurrent complexity cases must also report the exact clone
+in each worker's file. Reject duplicates, foreign paths and wrong spans.
+For non-overlapping updates, run `--check-snapshot` separately with the
+pinned launcher. Verify Git discovery, zero worktree commands and the
+expected snapshot count per operation. Tracing adds overhead. Hook discovery
+includes `test_fallow_screen` for fallback, malformed output and timeouts.
+Use `test_fallow_snapshot` for private Git checkout, path discovery,
+concurrent audits and process cleanup. Compare full and short edits
+separately. Check the [local measurements](.docs/hooks/resource-cost.md)
+before inferring a latency improvement from fewer Git calls.
+
+The batch fixture updates eight TypeScript files in one Codex patch.
+Expect one Oxlint warning and, with `MAINFRAME_TEST_NATIVE_BINARY`, one
+100 → 101 function crossing. With Git, one patch has one shared 99-line
+body. Concurrent patches repeat all eight files. Verify the six displayed
+clone locations and the count of two more. ZCode Write and Edit select
+one path each.
+Run `test_node_batch` and `test_growth_batch` in hook discovery for call
+counts, changed snapshots, mixed rules, invalid responses and timeouts.
+In native CI, `test_optional_metrics` checks each independent capability,
+legacy installs, ordered results and rollback on both packaging layouts.
+
+Run `PYTHONPATH=tests:hooks/tests python3 -B -m unittest test_growth test_structure test_hook_context`
+for [structure advice](hooks/README.md#adapt-mainframe-code-quality). Local and
+CI discovery cover first crossings, adaptive net growth, revision gaps, bounded state
+and single delivery of reuse and test advice through both adapters. Size alone never blocks.
+The [native checks](docs/installation/native-hook-releases.md#build-and-verify)
+cover Go, JS/JSX, TS/TSX, Rust, PHP, Java and Kotlin spans, invalid snapshots
+and Desktop callbacks with the actual binary. Check the 100 → 101 crossing, cumulative growth,
+unverified-binary fallback and rollback in `test_native_dispatch` using
+`MAINFRAME_TEST_NATIVE_BINARY`. Without it only the installer stub runs.
+Exercise mixed PHP/HTML, Java overloads, Kotlin `suspend` extensions and
+`.kts` scripts through both adapters. Verify in `test_growth` that templates
+cannot displace blocking checks and JVM scans preserve earlier priorities.
+Check CSS and Shell growth, matching bodies, separate reference groups,
+old receipts and timeouts in `test_structure` and `test_optional_metrics`.
+Verify growth-only Python clone locations and stale revisions in `test_clone_growth`
+and `test_python_clones`. In `test_optional_metrics`, check matching Rust, PHP,
+Java and Kotlin bodies, separate protocol pins, older binaries and rollback.
+See the [parser comparison and measured costs](.docs/hooks/function-metrics.md).
+
+With the analyzers below on PATH, run
+`python3 -B tests/probes/growth_budget.py --baseline /path/to/trusted/previous.py`
+to alternate the current detector with a trusted earlier copy. The
+[probe](tests/probes/growth_budget.py) times capture, write and post-edit
+in process, including analyzer calls. Each cycle adds 20 lines ten times
+to an 800-line file. Expect one current reminder on the last edit and a
+clean completion. Compare median, p95 and peak post-edit state bytes after
+warmup on the same host. Native startup and unrelated hooks are excluded.
 
 `hooks/tests/test_code_quality.py` combines in-process lifecycle checks with
 real analyzer/parser contracts. An unavailable scanner is not a clean result;
@@ -269,6 +522,13 @@ repository and base any reusable case on synthetic data.
 | A recovery plan introduces a recurring backup despite an adequate existing point. Argo reports the release healthy. | Reuse verified recovery and bound any new copy's lifetime. Measure user-route availability through the handoff before claiming continuity. |
 | User asks for status during monitoring or corrects one requirement in a multi-part task. | Answer with observed status. Continue remaining authorized work and carry the other requirements through handoff. |
 | An expensive check is already green, or a test can run away in its failure path. | Reuse relevant evidence. When new proof is needed, run the smallest faithful check in a verified resource boundary. |
+
+Use [skill selection cases](tests/probes/skill-invocation.md) for routing and
+[test cases for instruction changes](tests/probes/instruction-decisions.md)
+for conflicting layers. Run adapter parity locally with
+`PYTHONPATH=tests python3 -B -m unittest test_delivery_parity test_payload_boundary`.
+CI discovers these tests under `tests/`. They check packaged bodies, resource
+ownership and invocation policy. Observe decisions separately.
 
 To compare instructions, keep the model, reasoning effort, harness,
 permissions and fixtures fixed. Compare tool actions and observed outcomes

@@ -1,9 +1,8 @@
 # Official source map
 
-Use the applicable official page for the target version and deployment mode.
-This skill was researched on 2026-10-02; documentation and defaults can change.
-Installed version, engine, grants, configuration and observed behavior control
-the active operation. Do not upgrade or enable a feature merely to fit an example.
+Reviewed 2026-10-02. Check the deployed version, mode, engine, grants,
+configuration and behavior against the applicable page. Never upgrade or
+enable a feature merely to fit an example.
 
 | Decision | Primary source |
 | --- | --- |

@@ -1,107 +1,82 @@
 # Install MAINFRAME into the running product
 
-This is the installation entrypoint. The file-selection rule in
-[AGENTS.md](AGENTS.md) defines sending this file alone as the request to install
-or update MAINFRAME. Start the route below without asking for another launch
-phrase. An explicit request to review, explain, or edit this file means that
-separate task; incidental reading does not invoke installation.
+Apply the [file-selection rule](AGENTS.md). In Codex or ZCode Desktop this
+file alone requests installation or update without another launch phrase.
+Follow any separate task instead. Incidental reading never starts installation.
+For DeepSeek Harness open the [DSH guide](docs/installation/dsh-adapter.md)
+for orientation. Install or update only explicitly selected plugins in the
+specified profile through its native package manager.
 
 ## Establish the source and target
 
-The user opens this MAINFRAME repository in the product to be configured.
-Resolve the current workspace root and require this file,
-[ADAPTATION.example.json](ADAPTATION.example.json), `install.py`, `installer/`,
-`docs/installation/`, and every listed canonical source to be present there.
-Do not search other checkouts, archives, backups, or the home directory for a
-replacement source. Run the installer from this root.
+Require this file, [ADAPTATION.example.json](ADAPTATION.example.json),
+`install.py`, `installer/`, `docs/installation/` and every listed source in
+the current MAINFRAME workspace. Run from that root. Never search other
+checkouts, archives, backups or home for replacement sources.
 
-Target only the surface running the request. Desktop does not launch a CLI
-agent or a separate app-server; CLI does not operate Desktop. Shared files do
-not expand authority. An installer shell command is permitted: it runs the
-file-delivery program, not another agent product.
+Target only the requesting surface. Desktop may run installer shell commands
+without launching a CLI agent or separate app-server. CLI must leave Desktop
+alone. Shared files grant no additional authority.
 
 Preserve authentication, credentials, protected stores, sessions, history,
-projects, worktrees, user instructions, unrelated configuration, and dirty
-repository work. Do not change canonical source during installation. Repository
-writes are limited to ignored adaptation state, the non-secret credential index,
-and explicitly authorized feedback. Only the exact inventory is payload;
-repository documentation, tests, development skills, and local state are not.
+projects, worktrees, user instructions, unrelated config and dirty work.
+Keep canonical sources unchanged. Limit repository writes to ignored
+adaptation state, the non-secret credential index and authorized feedback.
+Exclude repository documentation, tests, development skills and local state from payload.
 
 ## Select the maintained installer
 
-Read exactly the matching procedure:
+Read only the matching [Codex](docs/installation/codex-installer.md) or
+[ZCode Desktop](docs/installation/zcode-installer.md) procedure. Use its
+mapping for rendering, ownership, writes and recovery. Resolve semantic
+conflicts and unexpected environments. Never use manual copying, generic
+adaptation loops, replacement installers and model-based adaptation.
 
-- **Codex:** [codex-installer.md](docs/installation/codex-installer.md).
-- **ZCode Desktop:** [zcode-installer.md](docs/installation/zcode-installer.md).
-
-Follow the selected procedure's `plan`, `apply`, and `verify` commands. Reuse the
-maintained mapping; do not write another installer, copy components manually,
-run the generic adaptation loop, or ask another model to adapt the inventory.
-The agent resolves actual instruction conflicts and unexpected environments;
-the program owns deterministic rendering, file ownership, writes, and recovery.
-
-For DeepSeek Harness, report that this repository supplies separate profile
-plugins and direct the user to the [DSH plugin guide](docs/installation/dsh-adapter.md).
-Use that guide for an explicitly requested plugin install or update, scoped to
-the selected plugins and profile. The native package manager owns that route.
-
-For a product or version without a maintained supported mapping, report the
-exact missing adapter or compatibility work. Do not silently turn an ordinary
-installation into adapter development. Native orientation documents are research
-inputs for separately assigned development, not executable installers.
+For unsupported products or versions report the exact missing mapping or
+compatibility work. Native orientation pages support separately assigned
+adapter development.
 
 ## Complete the bounded delivery pass
 
-1. Run the product's read-only plan. Resolve only the concrete conflicts it
-   reports. A required instruction review means read the existing owner and
-   canonical body; it does not mean asking the user to approve compatible text.
-2. Apply the reviewed plan. Use the product's explicit legacy-adoption route
-   only when its evidence checks recognize the existing installation.
-3. Run its deterministic verification once. Investigate a failure at its exact
-   owner; do not repeat a failed check unchanged or overwrite user edits.
-4. Report delivery, precise limitations, and the one necessary user activation
-   or new-session handoff. Finish independent delivery even when one native
-   capability remains unresolved.
+1. Run the read-only `plan`. Address reported conflicts. For instruction
+   review read the current owner and canonical body. Compatible text needs
+   no extra approval.
+2. Run `apply` on the reviewed plan. Use explicit legacy adoption only when
+   its checks recognize the installation.
+3. Run deterministic `verify` once for files, resources, substitutions,
+   configuration, preservation and convergence. Investigate failures at
+   their owner. Avoid unchanged retries and preserve user edits.
+4. Finish independent delivery despite unresolved native capabilities.
+   Report limitations and the required activation or new-session handoff.
 
-The installer checks delivered files, required resources, substitutions,
-configuration, preservation, and convergence. It does not start model turns,
-invoke operational commands, test credentials, launch a browser, or trigger
-native hook lifecycles to fill the state file. Those belong to a separately
-requested adapter validation run. Follow the
-[verification boundary](docs/installation/verification.md#routine-installation-and-adapter-validation).
+Reserve model turns, operational commands, credential tests, browsers and
+native hook exercises for separately authorized [adapter validation](docs/installation/verification.md#routine-installation-and-adapter-validation).
 
 ## Keep state small and truthful
 
-[ADAPTATION.example.json](ADAPTATION.example.json) owns schema and exact component
-identity. The maintained installer creates or migrates the ignored product state.
-Do not rewrite its structure into a session report.
+The [inventory](ADAPTATION.example.json) owns schema and identities. Let
+the installer create or migrate ignored state, reconcile actual files and
+conservatively retain applicable verification. Keep session reports separate.
 
-- `delivery: pending`: files or a representable binding have not been delivered.
-- `delivery: installed`: the intended files and registrations passed delivery
-  checks. This does not claim the host has loaded or exercised them.
-- `delivery: unsupported`: the target cannot represent the required capability;
-  `reason` names the established limitation.
-- `verification: pending` or `passed`: native behavior evidence is independent
-  of delivery. Unsupported rows omit verification.
-- `next_action` names only the remaining component-specific action. Shared
-  activation or reload belongs once in the state's `next_actions` list.
-
-Existing schema-1 statuses do not prove present delivery. The installer reconciles
-actual files and conservatively retains applicable verification evidence. Do not
-mark verification passed from file presence, successful parsing, or an agent's
-unsupported claim. Do not treat an untested capability as unsupported.
+- `delivery: pending` means files or a representable binding remain undelivered.
+- `delivery: installed` covers checked files and registrations only.
+- `delivery: unsupported` requires an established capability gap and `reason`.
+  Omit verification for that row. Untested capabilities remain unverified.
+- `verification: pending` or `passed` tracks native behavior separately.
+  File presence, parsing, old schema-1 status and unsupported claims cannot
+  prove it.
+- Reserve `next_action` for a component-specific step. Record shared activation
+  or reload once in `next_actions`.
 
 ## Recovery and final report
 
-Use only the procedure's maintained recovery, disable, and removal operations.
-Never remove a hook's callable entrypoint while an old session may still invoke
-it. Follow [safe retirement](docs/installation/problems/rollback-and-recovery.md#retire-hooks-safely);
-keep a necessary inert legacy callback and its exact cleanup handoff until old
-scopes are known to have unloaded it. Preserve scoped rollback material while
-recovery remains pending, without creating a full-profile archive or logs.
+Use only maintained recovery, disable and removal operations. Follow
+[safe retirement](docs/installation/problems/rollback-and-recovery.md#retire-hooks-safely).
+Keep callable inert callbacks and cleanup instructions until old scopes
+unload them. Preserve scoped rollback material until recovery finishes.
+Do not create full-profile archives or logs.
 
-Return a concise report: product/surface, whether delivery verification passed,
-components not delivered or unsupported, necessary activation, and any recovery
-blocker. Do not list every successful file or repeat the same target metadata per
-component. A completed delivery pass with pending native verification is a valid
-bounded result; full native acceptance is a separate claim requiring its evidence.
+Report product, surface, delivery verification, missing or unsupported
+components, activation and recovery blockers once. Omit successful file
+lists. Delivery may finish with native verification pending. Full acceptance
+needs separate evidence.

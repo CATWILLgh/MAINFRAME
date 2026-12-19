@@ -1,96 +1,109 @@
 # Verify implemented project tickets
 
-This is a user-invocable command. Execute it only because the current invocation explicitly selected it. It takes no arguments: every invocation processes the complete current project queue awaiting independent verification.
+Run only on explicit invocation, without arguments. Process the entire current
+project verification queue under any existing goal. Never create a second goal.
+Verify individual corrections independently. Exclude unrelated discovery,
+repairs, deployment and product-wide or release acceptance.
 
-Independently verify each eligible implementation, record one evidence-backed verdict, and continue until no ticket remains that this command can reliably process. Do not discover unrelated problems, repair code or tests, deploy, or perform product-wide or release acceptance during this command.
+## Enforce ticket-only writes throughout
 
-When the user starts a native goal and then invokes this command separately, process the queue under that existing goal. The ticket-only write boundary applies to the entire verification campaign, including continuations and delegated work. Do not create a second goal or switch to implementation after finding a failed check.
+Check layout, format and lifecycle in `docs/tickets/AGENTS.md`. If absent or
+conflicting, pause without writes and report the need for explicit
+`mainframe-tickets-init`. Preserve directory states, string IDs, YAML,
+Markdown, links and tracked or ignored ownership. Exclude `.campaigns/`
+and `.migration/` from ticket scans and writes. Consult migration mappings
+only for historical links.
 
-## Read the initialized ticket contract
+This invocation permits project inspection, safe local checks and **only
+ticket records** as persistent project edits, including across continuations
+and delegates. Preserve the branch, unrelated work, processes and user config.
+No changes to code, tests, assertions, fixtures, snapshots, dependencies,
+lockfiles, config, instructions, skills, README or other docs, even to unblock
+a check. No remote or shared writes, destructive operations, material
+infrastructure changes, history edits, commits or pushes.
 
-Use only the current project's `docs/tickets/`. Before writing, read its
-`AGENTS.md` and check layout, record format, and lifecycle. If missing or
-conflicting, report the need for explicit `mainframe-tickets-init`.
-Directories own state. Use no YAML `status` field. Preserve string IDs,
-required YAML, evidence, and links. Exclude `.campaigns/` and `.migration/`
-from scans.
+## Establish independence per ticket
 
-Select only `docs/tickets/open/needs-verification/`, preserving the recorded execution route. Add `Verification` with the independence basis, current checks, verdict, adjacent risk evidence and limitations, plus a `Blocker` or `User decision` section when required. Move a proved correction to `archive/resolved/`, a failed implementation to `open/ready/`, missed investigation to `open/needs-scope-review/`, user-owned choices to `open/needs-decision/`, and disproved, superseded or duplicate claims to `archive/rejected/`. A blocked observation may remain in needs-verification with the exact resumption condition. Preserve IDs, required YAML and execution markers; returning a user-approved record to ready does not convert it into autonomous work. Update only ticket records and their paths/links; progress stays in them and native goal state. Do not edit `.campaigns/`, root rules, README, or recovery files during verification.
+Refresh `docs/tickets/open/needs-verification/` and process one ticket at a
+time through verdict and transition. Anyone who materially authored, directed
+or accepted its implementation or regression protection may neither verify
+nor edit that ticket here. Use a separate task or permitted independent
+verifier. Provide the ticket, current state, authority and observable boundary.
+Leave the verdict open. Require sources, observations, limits and assumptions.
+Delegates work only on this ticket under the same restrictions. If independence
+is unavailable, leave the ticket untouched, report the requirement and continue
+other independently eligible tickets.
 
-## Establish the queue and authority
+Save evidence and pending checks as work proceeds. Resume from the ticket and
+existing native goal state only. Recheck revision or diff before reusing
+evidence. If a write fails, retain the complete proposed update and missing
+action in available goal state, report it and continue. Retry blocked checks
+only after relevant conditions change.
 
-Preserve the queue's tracked or ignored ownership.
+## Test the claim
 
-The invocation authorizes project inspection, safe local verification, and ticket mutations required to preserve evidence and record verdicts. Only ticket records may receive persistent project edits: do not change source code, tests, fixtures, snapshots, dependencies, lockfiles, configuration, project instructions, skills, or other documentation, even to repair an obvious typo or unblock a check. It does not authorize deployment, writes to remote or shared environments, destructive operations, material infrastructure changes, repository-history changes, commits, or pushes. Preserve the starting branch, unrelated dirty work, existing processes, and user-owned configuration.
+Confirm current eligibility, identity and acceptance against the full ticket
+history, project requirements, implementation, changes, repository history,
+callers, consumers, regression checks and applicable delivered artifacts.
+Identify the original observable failure, claimed correction and contract.
+Test the strongest alternative explanation for apparent success. Treat prior
+commands and results as leads. Independently inspect applicable sources.
+Use current authoritative web and available MCP evidence for relevant external
+contracts and compatibility. Record sources, versions and conclusions. Respect
+access limits and keep private material and credentials out of queries.
 
-## Establish independent execution
+Inspect commands, scripts, setup, fixtures, services and dependencies before
+use. Choose the smallest faithful current reproduction, check, measurement or
+inspection, then nearby fast checks for affected rules, logic, journeys,
+errors, state and cleanup. Minimize authorized infrastructure. Broaden only
+for specific risk or an assigned full pass within authority. Inspect real
+output or deterministic behavior for generation, serialization, installation,
+migration, concurrency or consumer claims. Mocks, coverage and unrelated green
+checks cannot establish missing evidence.
 
-Verify a ticket only through an execution trajectory that did not materially author, direct, or accept its implementation or regression protection. Prior implementation notes, claims, commands, and green results are leads, never independent evidence.
+Disable autofix, snapshot updates, in-project generation and installation.
+Use authorized scratch space outside the project for disposable probes and
+output. Clean up only your resources. Compare relevant diffs before and after.
+If a check changes project files unexpectedly, stop it, report the change,
+discard the affected evidence and preserve existing or concurrent work.
+Record required repairs as blockers or failures.
 
-When the active trajectory participated in a queued ticket's implementation, do not verify or mutate that ticket from the same trajectory. Use a separate task or a genuinely independent delegated verifier when that capability is available and permitted. Give an independent verifier the ticket, current project state, authority, and required observable boundary, but do not prescribe the verdict or treat the implementer's conclusions as facts. If no independent trajectory is available, return the exact requirement and leave the ticket awaiting verification.
+## Record one verdict
 
-Independence is evaluated per ticket. Continue with other queued tickets only when their verifier is genuinely independent of their implementation.
+Before acceptance check for unintended effects on business and product
+behavior, data meaning, compatibility, public contracts, security, privacy,
+access and infrastructure. Require evidence for material adjacent risks.
+Repeat only for changed inputs or real gaps. State unobserved boundaries.
 
-## Process exactly one ticket at a time
+Consolidate new evidence in `Verification` with independence basis, actual
+checks, results, risks, limits and verdict. Preserve history, identity and
+execution route, including `user-approved`. Apply exactly one outcome.
 
-Read the verification queue afresh. Select one independently eligible ticket and keep it as the only active ticket until its verdict and lifecycle transition are complete. Do not verify separate tickets concurrently. Delegated work must remain bounded to the same active ticket and inherit the ticket-only write restriction. Return sources, observed results, limitations, and unverified assumptions. Delegation must never be used to perform a prohibited repair.
+- `archive/resolved/` requires the original problem gone for the intended
+  reason, demonstrated acceptance and adequate adjacent checks.
+- `open/ready/` for incomplete or incorrect implementation. Record precise
+  failure evidence without repairing it.
+- `open/needs-scope-review/` for materially missed or stale scope.
+- `open/needs-decision/` for unresolved product, business, data,
+  security, infrastructure, destructive-action or authority choices owned by
+  the user or another named authority. Record options, consequences and
+  missing authority under `User decision`. Ordinary reversible choices
+  within scope require no new approval.
+- `archive/rejected/` for disproved, superseded or confirmed duplicate claims.
+- Remain in `open/needs-verification/` only for an unavailable environment,
+  permission, dependency or observation. Give the exact resumption condition
+  in `Blocker`. The independence restriction above still applies.
 
-After routing the active ticket, refresh the queue and select the next independently eligible ticket. Do not retry a ticket again in the same run when its recorded evidence gap and available conditions have not changed. Continue with every other eligible ticket.
+Validate YAML, Markdown, identity, destination and writable ticket links.
+Report links in ineligible tickets by ID without editing them.
+Leave no stale copy. Never edit existing terminal records or repeat identical
+evidence or transitions. For a recurrence use a new linked observation.
+Route incidental proven issues through the project's authorized ticket-only
+route without investigating or fixing them here. Return evidence if that
+route would exceed authority.
 
-Persist material verification evidence and remaining checks in the active ticket as work proceeds. Use those ticket records and the existing native goal state to resume after context changes; do not create or edit a separate project progress file. Recheck the current implementation revision or diff before reusing saved evidence. A context change does not justify replaying unchanged blocked checks.
-
-If a ticket update cannot be written, retain the complete proposed update and missing action through the available native goal mechanism, report the limitation, and continue with other eligible tickets. Do not claim persistence or successful campaign completion while required ticket writes remain pending.
-
-## Reconstruct the claim
-
-Confirm that the ticket still awaits verification. Inspect its full recorded history, the actual current implementation, relevant changes and repository history, affected callers and consumers, regression protection, and generated or delivered artifacts when they are part of the contract.
-
-Restate the original observable problem, the claimed correction, and the business or technical contract that distinguishes success from a plausible false positive. Verify that the ticket identity and acceptance boundary still match the current project. Check the most plausible alternative explanation rather than assuming the implementation caused an observed success.
-
-Use current authoritative internet sources and available MCP resources when they can establish the expected contract, compatibility, or correctness of the implementation. Confirm applicable versions and save specific sources and their conclusions in the ticket. Inspect evidence from prior stages rather than accepting their interpretation as independent proof; reuse applicable sources without ceremonial repeated searches. Repository evidence remains authoritative for project-owned behavior. External access stays within existing authority and must not expose secrets or private project material.
-
-## Obtain independent evidence
-
-Use the smallest faithful current reproduction, regression check, measurement, structural inspection, or consumer-facing observation that can prove or disprove the ticket's acceptance boundary. Inspect every command, project script, fixture, setup step, service, and external dependency before using it.
-
-Run focused checks first, followed by the nearest relevant fast checks needed to expose regressions in affected business rules, logical behavior, functional behavior, meaningful error paths, state transitions, and cleanup. Use only the minimum local infrastructure permitted by the effective project instructions. Run broader or expensive checks only when the affected risk specifically requires them or the current caller assigned a full verification pass.
-
-When the result depends on generated output, serialization, installation, migration, concurrency, or another consumer boundary, inspect the real produced shape or deterministic behavior rather than only source code or a mock. Do not convert an unavailable environment, passing mock, coverage percentage, unrelated green suite, prior implementation result, or confidence into evidence for a claim it cannot establish.
-
-Do not modify implementation code, tests, assertions, fixtures, or expected output for any reason. Run checks without autofix, snapshot updates, code generation into project paths, dependency installation, or other persistent project changes. If a faithful check requires such a repair, record the blocker and route the ticket instead of making the repair.
-
-A disposable verification probe and transient check output may live outside the project in an authorized temporary location, without modifying the implementation under review or contacting unauthorized systems. Remove only resources created by that probe. Inspect the relevant diff before and after checks to detect accidental non-ticket edits; preserve pre-existing or concurrent work. If a check unexpectedly mutates project files, stop that check, report the exact change and do not treat the modified result as verification evidence or blindly reset user work.
-
-## Apply the final acceptance gate
-
-Before accepting the ticket as resolved, evaluate the collected implementation
-and verification evidence for unintended changes to product behavior, business
-rules, data meaning or compatibility, public contracts, security, privacy, access
-boundaries, or infrastructure beyond the ticket's requirements and decisions.
-Repeat inspection or checks only when changed state or an unresolved material gap
-makes the existing evidence insufficient.
-
-Require proportionate evidence for the material adjacent risks revealed by that inspection. Do not claim exhaustive absence of regression; state every relevant boundary that was not observable under the available authority and environment.
-
-If verification exposes an unresolved material choice owned by the user or another named authority, record the exact choice, viable known options, practical consequences, and missing authority, then route the ticket to the configured decision state. Do not invent a decision or accept the implementation. Ordinary reversible engineering choices already within the confirmed ticket boundary do not require renewed user approval.
-
-## Record exactly one verdict
-
-Preserve the ticket identity and accumulated evidence. Append only the new independent observations, commands or checks actually performed, their results, and material limitations. Do not duplicate unchanged history. Apply exactly one transition through the initialized lifecycle, updating the required fields and moving the ticket to the corresponding directory. Validate YAML/Markdown, writable ticket links, and record identity so the transition leaves no stale duplicate:
-
-- Move a proven correction to the configured resolved terminal state or archive only when the original problem is no longer reproducible for the intended reason, the acceptance boundary is demonstrated, and the final acceptance gate is satisfied.
-- Return an incomplete or incorrect implementation to ready work with precise failed-verification evidence and without repairing it inline.
-- Return work with a materially missed or stale affected boundary to scope review.
-- Route a newly exposed material product, business, data, security, infrastructure, destructive-action, or authority choice to the decision state.
-- Move a disproved, superseded, or confirmed duplicate claim to the configured rejected terminal state or archive.
-- Leave it awaiting verification only when a specific unavailable environment, permission, dependency, observation, or independent trajectory prevents a reliable verdict; record exactly what would unlock verification.
-
-Preserve terminal records and their accumulated evidence as immutable history; do not edit, reopen, rename, or move them in this command. A later occurrence is a new observation with its own identity through the configured project route. If verification reveals a separate concrete problem, record or reconcile it through the receiving project's problem-recording route when that capability and authority are available, then return to the active ticket without investigating or fixing it inline.
-
-Repeated verification against unchanged state must converge: do not append the same evidence, repeat an unchanged blocked check, duplicate a transition, or touch an already archived ticket.
-
-## Complete the command
-
-Continue until a refreshed queue leaves no further independently eligible ticket verifiable under current evidence, environment, and authority. Record or return each blocked or non-independent ticket's exact missing condition and continue other tickets. Complete the active goal only after required observations and transitions are persisted; unresolved tickets remain unresolved. Queue processing does not mean every implementation passed. User stop or native execution limits require accurate stopped or resumable state, never successful completion.
-
-Return the processed queue and each checked ticket's independence basis, verdict, resulting state, decisive observations, and material gaps. State whether further permitted independent verification remains. Omit empty categories and distinguish persisted transitions from proposals.
+Refresh after each ticket. Finish only when no further independent work can
+proceed and required observations and transitions are saved. Follow native
+status rules for stops, limits or blockers. Report queue, independence,
+verdicts, states, decisive evidence, gaps and remaining eligible work.
+Distinguish proposals from saved changes and queue completion from acceptance.

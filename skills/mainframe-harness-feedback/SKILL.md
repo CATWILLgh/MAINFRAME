@@ -1,58 +1,49 @@
 ---
 name: mainframe-harness-feedback
-description: Record a MAINFRAME or agent-harness fault in skills, hooks, commands, instructions, or adapters. Application bugs belong to the project.
+description: Report evidenced MAINFRAME instruction, discovery, hook or adapter faults. Excludes valid denials, project-only settings and app bugs.
 ---
 
 # Report a MAINFRAME harness fault
 
-Use this skill when available evidence indicates that MAINFRAME, an adapted MAINFRAME component, or the effective agent harness behaved incorrectly. Keep this feedback separate from the receiving project's issue queue.
+Use this route for faults in MAINFRAME semantics or adaptation, including
+precedence, registration, agents and differences between invocation paths.
+Use `mainframe-project-harness` for authorized local configuration repairs and
+`mainframe-record-project-problem` for application, data, infrastructure or
+project documentation defects.
 
-First distinguish the owner of the problem:
+## Preserve evidence
 
-- Use the receiving project's issue route for an application, data, infrastructure, or project-documentation defect.
-- Repair a local project-harness configuration defect when that repair belongs to the assigned work and is authorized.
-- Use this route when the evidence concerns MAINFRAME semantics, adaptation, discovery, precedence, registration, hooks, skills, agents, commands, permissions, or behavior across supported invocation trajectories.
+Give a factual title, affected component, product, known version and surface,
+execution path (such as delegated review), trigger, actual behavior, sourced
+expectation where available, and practical consequence. Include minimal
+redacted evidence. Distinguish observation, reproduction, inference and
+remaining uncertainty. Preserve useful findings even before diagnosis.
 
-Do not require a proven root cause before preserving a useful observation. State separately what was observed, what was reproduced, and what remains an inference.
+Exclude secrets, protected stores, telemetry payloads, transcripts, unrelated
+project data and speculative severity or cause. Never create a test ticket
+in a real queue.
 
-## Use the resolved MAINFRAME destination
-
-Use only the configured feedback destination:
+## Use the configured destination
 
 `{{MAINFRAME_ROOT}}/docs/tickets/open/observations/`
 
-Treat an unresolved placeholder as an installation defect. Do not scan the home directory, other repositories, mounted volumes, application data, archives, backups, recovery directories, or Trash to guess the root. If the resolved root or the narrow feedback permission is unavailable, return feedback-ready content and the exact missing path, capability, or authorization to your immediate caller; do not write the report into the receiving project's queue or claim it was filed.
+In an installed copy an unresolved placeholder is a defect. Never search other
+locations, projects, home or app data, archives, backups, mounts or Trash to
+guess the root. Read-only recipients return the record to the caller. With write authority
+list only open observations and create or update the matching record. Create this exact directory only for the first
+real report with authority.
 
-Use only the access needed to list open observations and create or update a matching record. Do not use the feedback permission to inspect or modify unrelated MAINFRAME content.
+Compare component, trigger, behavior and evidence in open observations. Add
+only material new evidence to a clear match, preserving identity and history.
+Otherwise create one observation and note uncertain relationships separately.
+Repeating a report with identical evidence changes nothing. Leave archives
+untouched.
 
-The destination may be absent before the first report. Create only the exact destination directory when writing the first real observation and the configured authority permits it.
+Confirm the record and return its path or ID and whether it was created,
+updated or unchanged. A hook message alone cannot prove filing. If the root,
+path, capability or authority is unavailable, return the complete redacted
+record and exact missing prerequisite to the caller. Keep it out of the
+receiving project's queue.
 
-## Preserve useful evidence
-
-Record:
-
-- a concise factual title;
-- the affected canonical or adapted component;
-- the receiving agent product, version, and interface when known;
-- the execution trajectory relevant to the fault, such as primary agent, subagent, reviewer, direct request, delegated task, Desktop, or CLI;
-- the triggering action or condition;
-- observed behavior and expected behavior when a source defines it;
-- the practical consequence for the active work;
-- minimal redacted evidence and reproduction status;
-- remaining uncertainty.
-
-Keep evidence collection proportional to the observed fault. Do not include secrets, protected stores, telemetry payloads, full transcripts, unrelated project data, or speculative severity and cause. A hook message is evidence, not proof that a ticket was written.
-
-## Reconcile repeated reports
-
-Search only MAINFRAME's open feedback observations for the same component, trigger, behavior, and evidence. Do not search archives by default.
-
-- Update a clear open match only with material evidence not already present.
-- Create one new observation when no clear open match exists.
-- Keep uncertain matches separate and record only the possible relationship.
-
-Preserve the existing record identity and history. Repeating the same report with the same evidence must converge on one effective open observation without duplicate text. Do not reopen or mutate archived records.
-
-After a successful write, return the record path or identity and whether it was created or reconciled. If you cannot write, return the complete feedback-ready record and the exact handoff required. Continue the assigned task when the fault does not make its result invalid or unsafe. Fix MAINFRAME only when that work is separately assigned and authorized; never disable a safety guard merely to avoid its refusal.
-
-Do not create a real MAINFRAME defect ticket merely to prove that the reporting route works.
+Continue work wherever safe and valid. Fix MAINFRAME only under an authorized
+assignment. Never disable a guard to avoid its refusal.

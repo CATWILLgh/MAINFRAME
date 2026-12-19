@@ -1,10 +1,8 @@
 # Self-hosted operations
 
-Research baseline: 2026-10-29. The upstream developer documentation and `master`
-examples move independently of installed releases. Resolve the target's checked-out
-tag, image versions, Compose profiles and local overrides before adapting any
-setting or command here. Treat the matching release's files as implementation
-evidence; do not transplant the current service inventory into an older install.
+Reviewed 2026-10-29. Match settings and services to deployed versions,
+images and overrides. Apply Compose and installer steps only to that stack.
+Upstream docs and `master` can diverge.
 Current developer-doc source is
 [`getsentry/sentry-docs/develop-docs`](https://github.com/getsentry/sentry-docs/tree/master/develop-docs);
 the older `getsentry/develop` repository is archived.
@@ -13,8 +11,8 @@ the older `getsentry/develop` repository is archived.
 
 - Terminate TLS at the existing dedicated proxy/load balancer. Align
   `system.url-prefix` with the public scheme/hostname and the release's SSL/proxy
-  settings in `sentry/sentry.conf.py`. Test an authenticated write for CSRF, beyond
-  loading the login page. Enumerate required browser origins in
+  settings in `sentry/sentry.conf.py`. Verify CSRF through an authorized
+  authenticated write. A login page alone cannot prove this. List origins in
   `CSRF_TRUSTED_ORIGINS`; keep CSRF enabled. Trust forwarded client identity and
   scheme only across the intended proxy boundary.
   [Reverse proxy](https://develop.sentry.dev/self-hosted/production-enhancements/reverse-proxy/),
@@ -59,16 +57,12 @@ diagnostic assignment does not authorize it.
 
 ## Diagnose before changing state
 
-Derive service names and enabled components from the actual Compose deployment.
-Use bounded, timestamped logs for the relevant services and incident window;
-avoid collecting every service's entire history. Correlate observations by event
-ID, timestamp, project and data category, with sensitive payloads excluded.
-Preserve the existing Compose and environment-file context while using
-`docker compose ps` and `docker compose config --services`. Prefer the
-configured structured log source. If collecting Compose logs, select the
-actual service, time window and line bound, and filter to authorized fields
-locally before tool output. Keep event payloads and credentials out of that
-output.
+Resolve enabled components with the deployment's own tooling. For Compose,
+use `docker compose ps` and `docker compose config --services` in the existing
+project and environment-file context. Prefer configured structured logs.
+Limit service, incident window, timestamps and line count. Filter to
+authorized fields before exposing output. Correlate by
+event ID, timestamp, project and data category without credentials or payloads.
 
 `/_health/` is documented to return 200 when up or 500 with problems. This proves
 neither searchable event storage nor alert delivery. Test the intended

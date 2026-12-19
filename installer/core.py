@@ -84,6 +84,12 @@ class Change:
         return {"action": action, "path": str(self.path), "component": self.component}
 
 
+def json_change(path, snapshot, value, component):
+    before, mode = snapshot
+    after = before if before is not None and json.loads(before) == value else encode_json(value)
+    return Change.from_snapshot(path, snapshot, after, mode or 0o600, component)
+
+
 @contextmanager
 def installation_lock(path: Path):
     regular_bytes(path)

@@ -24,7 +24,7 @@ class ZCodeInstallationTests(unittest.TestCase):
         base = Path(self.temp.name).resolve()
         self.source = base / "source"
         self.source.mkdir()
-        for name in ('instructions', 'skills', 'agents', 'commands', 'hooks', 'plugins', 'installer'):
+        for name in ('LICENSES', 'instructions', 'skills', 'agents', 'commands', 'hooks', 'plugins', 'installer'):
             shutil.copytree(ROOT / name, self.source / name, ignore=shutil.ignore_patterns('__pycache__'))
         for name in ('ADAPTATION.example.json', '.gitignore', 'install.py'):
             shutil.copyfile(ROOT / name, self.source / name)
@@ -226,18 +226,19 @@ class ZCodeInstallationTests(unittest.TestCase):
         source = (self.source / 'agents' / (name + '.md')).read_text()
         settings = {
             'color': 'yellow',
-            'model': 'account:zai-individual-coding-plan/GLM-5.3-Flash',
+            'model': 'account:fixture-provider/Example-Model',
             'thoughtLevel': 'low',
             'injectAgentsMd': False,
         }
-        role.write_bytes(role_body(source, name, settings))
+        skills = json.loads((self.source / 'ADAPTATION.example.json').read_text())['components']['skills']
+        role.write_bytes(role_body(source, name, skills, settings))
         (self.source / 'agents' / (name + '.md')).write_text(source + '\nUpdated canonical method boundary.\n')
         command = self.adapter.commands / 'mainframe-tickets-find.md'
         command.write_bytes(command.read_bytes().rstrip(b'\n'))
 
         self.apply()
         body = role.read_text()
-        self.assertIn('model: "account:zai-individual-coding-plan/GLM-5.3-Flash"', body)
+        self.assertIn('model: "account:fixture-provider/Example-Model"', body)
         self.assertIn('thoughtLevel: low', body)
         self.assertIn('Updated canonical method boundary.', body)
         self.assertIn('injectAgentsMd: false', body)
@@ -469,6 +470,7 @@ class ZCodeInstallationTests(unittest.TestCase):
 
     def test_legacy_hook_adoption_keeps_cached_entrypoint_inert(self):
         from installer import zcode
+        self.adapter.version = zcode.CURRENT_DESKTOP_RUNTIME
         legacy = self.adapter.legacy
         (legacy / 'detectors').mkdir(parents=True)
         bridge = legacy / 'zcode_hook.py'
@@ -476,7 +478,8 @@ class ZCodeInstallationTests(unittest.TestCase):
         for name in zcode.LEGACY_HOOKS:
             shutil.copyfile(self.source / 'hooks' / (name + '.py'), legacy / 'detectors' / (name + '.py'))
         callback = {'type': 'process', 'command': '/usr/local/bin/python3', 'args': [str(bridge), 'mainframe-secret-access'], 'enabled': True, 'timeoutMs': 10000}
-        cfg = {'plugins': {'unrelated': True}, 'hooks': {'enabled': True, 'events': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [callback]}]}}}
+        second = {**callback, 'args': [str(bridge), 'mainframe-rg-short-replace']}
+        cfg = {'plugins': {'unrelated': True}, 'hooks': {'enabled': True, 'events': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [callback, second]}]}}}
         self.adapter.config.parent.mkdir(parents=True)
         self.adapter.config.write_text(json.dumps(cfg))
         self.adapter.state_path.write_text(json.dumps({'target': {'product_id': 'zcode'}}))

@@ -8,9 +8,11 @@ active hook section.
 
 ## Reviewed Codex and ZCode events
 
-This table covers Codex Desktop `0.173.0-alpha.4.1` and ZCode Desktop
-`4.1.2.11125`. Evidence and activation details are version-specific.
-[Codex](../native/codex.md) · [ZCode](../native/zcode-evidence.md#desktop-41211125-public-contract)
+This table covers Codex Desktop `0.177.1` and ZCode Desktop
+`4.2.0.11320`. On Codex, skip target reads for explicitly remote operations.
+Recorded reviews can evaluate decisions but never start edit tracking.
+Evidence and activation details are version-specific.
+[Codex](../native/codex.md) · [ZCode](../native/zcode-evidence.md#desktop-42011320-hook-transport)
 
 | Canonical hook | Codex | ZCode |
 | --- | --- | --- |
@@ -22,7 +24,7 @@ This table covers Codex Desktop `0.173.0-alpha.4.1` and ZCode Desktop
 | `mainframe-code-quality` | Pre/post `apply_patch`, then `Stop` or `SubagentStop` | Pre/post `Write\|Edit` with failure cleanup, then `Stop` |
 | `mainframe-commit-checkpoint` | `PostToolUse apply_patch` | `PostToolUse Write\|Edit` |
 | `mainframe-fallow-quality` | `PreToolUse apply_patch` checks new-file existence. `PostToolUse` emits advice for exact edits. | `PostToolUse Write\|Edit` with exact reconstruction |
-| `mainframe-skill-reminder` | Pre/post `Bash` and `SubagentStart` for known roles | Unsupported because callback payloads lack effective skill policy |
+| `mainframe-skill-reminder` | Pre/post `Bash`, `SubagentStart` for known roles and caller advice after spawn on 0.177.1 and 0.177.4 | 4.2.0.11320 retains primary caller advice after Agent or Task. Skill suggestions lack effective policy. |
 | `mainframe-subagent-selection` | `PreToolUse collaborationspawn_agent` when both fields are exposed | Unsupported by the ordinary `Agent` tool's per-call input schema |
 | `mainframe-dev-servers` (opt-in) | `SessionStart` resume or compact | Primary `SessionStart` resume or compact |
 
@@ -38,6 +40,9 @@ Isolate detector exceptions so an unavailable advisory cannot suppress a
 recognized denial from another detector. Limit combined text to 1600 characters
 and serialized output to 8 KiB, allocating space across active channels. A clean
 event emits nothing. The post-edit callback has a 20-second native timeout.
+Reuse a successful Git root lookup only inside that callback at the worktree
+root with the same repository marker. Retry discovery for overrides, nested
+paths or failures. Checkpoint still verifies its own Git identity and HEAD.
 Existing Codex split layouts retain native group/handler positions and their
 independent controls. ZCode split callbacks with native disable choices retain
 that layout and those choices. Replacing Codex hook definitions requires native
@@ -144,10 +149,36 @@ If no candidate is compatible, it provisions the tested official release
 in shared MAINFRAME-owned user storage. Native archives are verified against
 pinned SHA256s for Linux and macOS on x86-64 and ARM64.
 
+For [Fallow 2.92.1](https://github.com/fallow-rs/fallow/releases/tag/v2.92.1),
+the [runtime launcher](../../../installer/fallow_runtime.py) can use the bundled
+CLI for audit and health. Verify the npm entry, runner and release CLI by SHA-256
+during preparation and on each direct launch. Keep the original launcher for
+version probes, explicit verification logging, changed or ambiguous packages
+and unavailable system OpenSSL. Preserve launcher ownership on upgrades.
+Only the verified launcher handles the detector's
+[private HEAD snapshot and single-line shortcut](../../../hooks/README.md#adapt-mainframe-fallow-quality).
+Both Desktop adapters use the shared launcher. It uses the system
+`/bin/dash` when executable and otherwise `/bin/sh`. Other launchers receive
+the usual `--gate new-only` and may still register Git worktrees. No extra
+binary is installed.
+
+For [Semgrep 1.164.0](https://github.com/semgrep/semgrep/blob/v1.164.0/cli/src/semgrep/console_scripts/entrypoint.py),
+the [managed launcher](../../../installer/analyzer_launch.py) can dispatch
+experimental OSS scans directly to the same virtual environment's core.
+Verify the pip or uv entry script and Python dispatcher together by SHA-256.
+Keep the standard CLI for unknown layouts, Python path overrides, legacy
+or Pro commands, missing system Bash or OpenSSL, and version probes.
+
 The native launchers use the shared runtime path. Plan reports missing support
 without mutation. Apply and verify check the actual executable and report its
 version. Preparation and verification check executable versions and required
 modules; newer stable candidates also pass bounded compatibility samples.
+Both Desktop installers ship [resource cost](../../../hooks/README.md#resource-cost-advice),
+[object structure](../../../hooks/README.md#object-structure-advice) and
+[database and lock rules](../../../hooks/README.md#database-and-lock-advice)
+under `detectors/quality/` with the code-quality hook. They reuse Python and
+managed Semgrep without project dependencies, SDKs or Rust acceleration.
+Probe the shipped Semgrep parsers and preserve standalone Node security review.
 Keep hook execution bounded with isolated scanner configuration and disabled
 telemetry. Check a new tool release against the full hook suite before raising
 the tested minimum or changing the provisioned release.
@@ -195,7 +226,10 @@ probes use temporary log/settings paths without the user's application token.
 The Go, Dart, and Rust syntax checks use existing SDK executables. Rust also
 discovers local rustup toolchains when `rustfmt` is absent from `PATH`. A
 missing SDK produces one advisory per execution scope when a file of that
-language is edited.
+language is edited. For Go, JS/TS, Rust, PHP, Java and Kotlin spans, install the shared
+[Desktop transport](../../../installer/function_metrics.py) beside the quality
+detector. Only a [verified local build](../native-hook-releases.md#local-desktop-acceleration)
+activates this optional pass. Keep SDK syntax evidence independent.
 
 Product uninstall retains this shared runtime because another MAINFRAME adapter
 may still use it.

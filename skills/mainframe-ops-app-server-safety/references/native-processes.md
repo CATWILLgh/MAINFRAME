@@ -1,8 +1,6 @@
 # Native processes and managed services
 
-Use the target platform's read-only process and listener tools. Exact commands
-are adapter and operating-system details; do not assume Unix utilities exist
-everywhere.
+Use native read-only process and listener tools for the target platform.
 
 ## Prove ownership
 
@@ -19,8 +17,7 @@ Correlate as many applicable signals as needed:
 
 On macOS or Linux, tools such as `lsof` and `ps` may provide these observations.
 On Linux, `/proc/<pid>` may add cwd and process-tree evidence. On Windows, use
-the documented native process and TCP-connection interfaces. Adapt commands to
-the installed platform rather than copying an unavailable example.
+the documented native process and TCP-connection interfaces.
 
 Do not identify ownership from a universal process-name regex. Common names
 such as `node`, `python`, `vite`, or `uvicorn` can belong to unrelated projects.

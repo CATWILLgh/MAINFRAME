@@ -1,6 +1,6 @@
 {
   "name": "@mainframe/secrets-vault",
-  "version": "2.0.9",
+  "version": "2.0.13",
   "engines": {"dsh": "0.2.2-rc.1 || 0.2.3-alpha.2"},
   "description": "Portable Node.js encrypted credential vault with secure entry and scoped agent operations",
   "private": true,

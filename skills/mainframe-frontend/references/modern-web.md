@@ -1,8 +1,7 @@
 # Modern web platform work
 
-Use this method when introducing a browser API, changing browser-dependent HTML/CSS behavior,
-diagnosing frontend performance, or modernizing an existing implementation.
-Reuse the current framework, component owner, and product contracts.
+Preserve product behavior and framework ownership when changing browser
+features, diagnosing web performance or modernizing legacy implementations.
 
 ## Establish support and choose the implementation
 
@@ -21,15 +20,18 @@ Reuse the current framework, component owner, and product contracts.
   a component library or adding a polyfill. A feature's age alone does not
   establish a defect or justify a rewrite.
 - Use feature detection and progressive enhancement where support differs.
-  Keep the base experience usable. Add a fallback for an identified supported
-  environment and give it one clear owner and an exit condition.
+  Let optional decoration drop away. For required behavior, prefer a usable
+  base plus `@supports` or a small capability check. Load a polyfill only
+  for a demonstrated target gap. Exercise both paths and define when
+  compatibility code can be removed.
 
 ## Load the relevant guidance
 
-Search the official Modern Web Guidance catalog for the specific capability,
-such as dialog dismissal, container layout, input validation, or input latency.
+Before building custom platform behavior or adding a dependency, search
+Modern Web Guidance for one capability at a time. Use a short English action
+such as `animate dialog exit`. Omit framework, project and file names.
 If results are empty or unrelated, rephrase once with the concrete UI or platform
-term; continue without unrelated guides if there is still no match.
+term. Continue without unrelated guides if there is still no match.
 Read the matching guide and its compatibility constraints. Preserve intentional
 fallbacks and project behavior while applying its relevant recommendations.
 
@@ -38,13 +40,15 @@ Set `mwg_cli` to the prepared executable at
 `modern-web-guidance` on `PATH` if the prepared executable is absent. Reuse that
 path for search, retrieve, and legacy scans without installing tools or skills,
 changing persistent `PATH`, or setting up the project. Disable telemetry and
-optional file logging on every call:
+optional file logging on every call as shown below.
 
 ```sh
 DISABLE_TELEMETRY=1 ENABLE_FILE_LOGGING=false "$mwg_cli" search "dialog light dismiss"
 ```
 
-Use `retrieve <guide-id>` for the matching result; if output points to a temporary
+Use `retrieve <guide-id>` for a relevant result, grouping related IDs with
+commas. Check the guidance against the component's actual behavior and the
+project's browser policy. If output points to a temporary
 file, read that guide before removing the lookup file. When the CLI is unavailable,
 use official documentation for decision evidence and report any missing scan.
 
@@ -63,6 +67,14 @@ use official documentation for decision evidence and report any missing scan.
   only where they preserve sizing, reachability, focus, reduced motion, and
   observable order. Measure before retaining repeated layout reads/writes or
   replacing established virtualization and animation mechanisms.
+- For reusable sections, test the actual container in a split pane and at
+  full width. Reserve space for late media and async results. Check layout
+  shifts during loading, font swaps and hydration.
+- For swipes, consider native scrolling and snap points. Check accidental
+  page navigation, nested scrolling, keyboard access and a non-gesture action.
+- For theme changes, align `color-scheme` and native controls with the active
+  theme from first paint. Test system changes, saved overrides and returning
+  to the system preference when supported.
 - For external resources, review immutable CDN asset integrity and CORS at the
   actual loading boundary. Keep secrets and internal URLs out of diagnostics.
   Use the existing [browser safety method](browser-safety.md) for trust changes.
@@ -80,20 +92,17 @@ The scanner's opportunity list is input to that review.
 Prioritize a demonstrated correctness, accessibility, compatibility, performance,
 or maintenance improvement. Preserve old behavior where it remains part of the
 contract. Apply a coherent change, then verify the affected interaction and
-neighboring existing path. A reduced finding count alone cannot prove success.
+neighboring existing path.
 
-The edit hook independently checks a curated subset of new IME, validation,
-and external-resource findings. Broader modernization and actual browser support
-need the checks selected by [frontend testing](testing.md).
-The hook's maintained parser-based rules check all supported static resources,
-local text-input handlers and validation-rule context. Imported callbacks,
-dynamic targets and cross-function behavior still need interaction checks.
-The broad CLI legacy scan remains an opportunity list requiring its contextual
-rubric. An empty static result cannot replace the affected browser checks.
+The edit hook checks selected static resource, IME, transition and validation
+patterns and flags potential control reuse in JSX. Verify that an imported
+control fits the actual task. Imported callbacks, dynamic targets and cross-function
+behavior need [browser checks](testing.md). Neither an empty static result
+nor a shorter scan establishes correct interaction or browser support.
 
 ## Primary references
 
-Adapted using GoogleChrome Modern Web Guidance; the externally installed CLI
+Adapted using GoogleChrome Modern Web Guidance. The externally installed CLI
 retains its [Apache-2.0 license](https://github.com/GoogleChrome/modern-web-guidance/blob/main/LICENSE)
 and bundled third-party notices.
 

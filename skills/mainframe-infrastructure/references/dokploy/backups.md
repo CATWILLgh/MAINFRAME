@@ -1,15 +1,10 @@
 # Dokploy backups, restore, and rollback
 
-Distinguish four different mechanisms:
-
-- managed-database backup;
-- Docker volume backup;
-- full Dokploy platform backup;
-- deployment rollback.
-
-They protect different state and cannot substitute for one another. Resolve the
-exact source, destination, schedule, retention, encryption, resource ownership,
-and target-version semantics.
+Match the recovery point to the state at risk. Managed-database, Docker volume
+and full platform backups cover different data. Deployment rollback cannot
+restore database or volume contents. Resolve source, destination, schedule,
+retention, encryption, ownership and version-specific effects. Apply the shared
+[backup lifecycle](../data-stores.md#own-the-backup-lifecycle).
 
 Before relying on a backup, verify that it completed, exists at the intended
 destination, contains the expected scope, and has a documented restore path.
@@ -25,5 +20,3 @@ state and may invalidate sessions or routing. Establish downtime, backups of
 the current state, target identity, and a recovery path before execution.
 Deleting a schedule may differ from deleting stored backup objects; verify the
 exact version's behavior.
-
-Deployment rollback does not restore database or volume contents.

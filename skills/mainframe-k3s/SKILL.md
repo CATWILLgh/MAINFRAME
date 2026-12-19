@@ -1,37 +1,32 @@
 ---
 name: mainframe-k3s
-description: K3s cluster design, install, troubleshooting, security, upgrade, or recovery. Covers networking, storage, and datastore backups.
+description: Kubernetes workloads, Helm or Kustomize rollouts and availability. K3s setup, networking, storage, security, upgrades, datastore backup and recovery.
 ---
 
-# Operate K3s with evidence
+# Kubernetes workloads and K3s operations
 
-Establish the requested result, exact cluster and environment, current K3s
-versions, datastore, node roles, and relevant workload before choosing an
-operation. Reuse verified project context and caller authority. A local
-kubeconfig, loopback address, SSH tunnel, or local CLI does not establish a local
-or disposable cluster. Verify the API endpoint and node/host identities without
-printing credentials. If a missing fact changes the safe decision, resolve it
-rather than assuming a default installation.
+Resolve the outcome, environment, cluster, namespace, versions and workload.
+Verify the API endpoint without printing credentials. Local CLI, kubeconfig,
+loopback and SSH tunnels can target shared clusters. For cluster work verify
+the distribution, datastore, node identities and roles before using K3s procedures.
 
-Use `mainframe-infrastructure` for broader infrastructure coordination and its
-project map; keep K3s-specific decisions here. Use `mainframe-secrets` when
-credentials are required. This skill does not grant cluster write authority.
+Use `mainframe-infrastructure` for release checks, project maps and cross-service work,
+`mainframe-secrets` for credentials. Reuse verified authority for the target.
 
 ## Load the relevant method
 
 | Decision | Read |
 | --- | --- |
+| Deploy or roll back an application, investigate lost traffic or stalled Pods | [Workloads](references/workloads.md) |
 | Choose topology, provision nodes, join servers or preserve configuration | [Topology and installation](references/topology-installation.md) |
 | CNI, DNS, ingress, ServiceLB, registry or connectivity failure | [Network and components](references/network-components.md) |
 | Access control, hardening, certificates or encryption | [Security](references/security.md) |
-| Persistent data, backup, disaster recovery or rollback | [Data and recovery](references/data-recovery.md) |
-| Upgrade, drain, capacity or incident investigation | [Operations](references/operations.md) |
+| Persistent data, backup, disaster recovery or cluster rollback | [Data and recovery](references/data-recovery.md) |
+| Node upgrade, drain, capacity or cluster incident | [Operations](references/operations.md) |
 | A flag, version gate, compatibility decision or missing detail | [Official source map](references/sources.md), then the applicable live documentation |
 
-Load only references needed by the current decision. Check version-sensitive
-syntax against the installed binary's help and official documentation for that
-release. Do not treat a documentation example, latest channel, or remembered
-component version as the target's actual configuration.
+Verify flags and compatibility against the installed binary and matching release
+docs. Inspect actual configuration before applying examples or channel defaults.
 
 ## Make the result reviewable
 
@@ -41,14 +36,11 @@ risk. For a change, identify its configuration owner, exact targets, expected
 impact, recovery path and bounded verification. Preserve unrelated settings and
 existing GitOps or configuration-management ownership.
 
-Do the authorized operation and relevant verification. Stop only the action
-whose target, authority, or necessary recovery boundary is missing; continue
-useful independent work. Do not use uninstall, killall, cluster reset, forced
-eviction, or data-directory deletion as generic troubleshooting.
+Withhold actions missing target identity, permission or necessary recovery.
+Continue authorized work. Never use uninstall, killall, cluster reset, forced
+eviction or data-directory deletion for routine troubleshooting.
 
-Prove the requested outcome at the right level: API readiness, node health,
-DNS/network reachability, ingress and application behavior, and persistent data
-are different observations. Choose only the checks relevant to the change.
-Report observed evidence, remaining uncertainty and the exact next action when
-blocked. A snapshot listing or Ready node alone does not prove recoverability or
-application availability.
+Verify the affected path across API, nodes, DNS, networking, ingress, application
+and persistent data as relevant. A snapshot listing cannot prove recovery, and
+node readiness cannot establish application availability. Report observations,
+gaps and the exact next action for any blocker.

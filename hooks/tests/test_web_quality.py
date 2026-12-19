@@ -52,6 +52,7 @@ class WebQualityTests(unittest.TestCase):
             ("page.html", CDN, "secure-external-subresources"),
             ("page.htm", CDN, "secure-external-subresources"),
             ("form.css", INVALID, "validate-input-after-interaction"),
+            ("panel.css", ".panel { transition: all 200ms ease; }", "explicit-transition-properties"),
             ("form.tsx", 'export const Form = () => <textarea onKeyDown={event => { if (event.key === "Enter") sendMessage(); }} />;\n', "ime-safe-enter-submit"),
             ("form.vue", '<template><textarea /></template>\n<style>' + INVALID + '</style>\n', "validate-input-after-interaction"),
             ("form.svelte", '<textarea />\n<style>' + INVALID + '</style>\n', "validate-input-after-interaction"),
@@ -69,6 +70,67 @@ class WebQualityTests(unittest.TestCase):
                 self.capture(name + "-unchanged", path)
                 self.assertEqual(self.after(name + "-unchanged"), QUALITY.QualityResult())
         self.assertEqual(QUALITY.check_completion("web", self.workspace, state_root=self.state), QUALITY.QualityResult())
+
+    def test_jsx_control_advice_needs_a_matching_value_import_and_styled_native_control(self):
+        rule = "review-control-reuse"
+        source = """import {Button as Action, Input} from './ui';
+const Example = () => <button className="private-marker">Save</button>;
+const Field = () => <input style={local} />;
+"""
+        self.assert_web_lines("form.tsx", source, rule, [2, 3])
+        self.assert_web_lines("form.jsx", source, rule, [2, 3])
+        self.assert_web_lines("form.test.tsx", source, rule, [])
+        self.assert_web_lines("icons.tsx", """import {Input as InputIcon} from '@mui/icons-material';
+import {Select as SelectIcon} from './art';
+const View = () => <><input className="x"/><select style={local}/></>;
+""", rule, [])
+        self.assert_web_lines("hidden.tsx", """import Input from './ui/input';
+const View = () => <><input type="hidden" className="x"/><input type={'hidden'} style={local}/></>;
+""", rule, [])
+        self.assert_web_lines("field.tsx", """import Input from './ui/input';
+const View = () => <><input className="x"/><button className="x"/></>;
+""", rule, [2])
+        self.assert_web_lines("other.tsx", """import type {Button} from './ui';
+import {type Input, Dialog} from './ui';
+// import {Select} from './controls';
+const html = '<button className="x" />';
+const View = () => <><button className="x"/><input className="x"/><select className="x"/></>;
+""", rule, [])
+        path = self.workspace / "screen.tsx"
+        path.write_text(source)
+        self.capture("extra-control", path)
+        path.write_text(source + 'const Cancel = () => <button className="private-marker">Cancel</button>;\n')
+        result = self.after("extra-control")
+        self.assertIsNone(result.block_reason)
+        self.assertIn("screen.tsx:4", result.advisory or "")
+        self.assertNotIn("private-marker", result.advisory)
+        self.assertNotIn("screen.tsx:2", result.advisory)
+        self.assertEqual(self.after("extra-control"), QUALITY.QualityResult())
+        self.assertEqual(QUALITY.check_completion("web", self.workspace, state_root=self.state), QUALITY.QualityResult())
+
+    def test_transition_duration_tokens_survive_the_prefilter(self):
+        with mock.patch.object(QUALITY.shutil, "which", return_value=None) as lookup:
+            self.assert_web_lines("panel.css", ".all { transition-property: opacity; }",
+                                  "explicit-transition-properties", [])
+            lookup.assert_not_called()
+        source = """.panel { transition: all /* fade */ 150ms ease; }
+.open { transition: all +100ms; }
+.closing { transition: all 1e-1s; }
+.reset { transition: all 0e2s; }
+.other { transition: opacity 1s; }"""
+        self.assert_web_lines("panel.css", source, "explicit-transition-properties", [1, 2, 3])
+
+    def test_transition_advice_uses_real_declarations_and_keeps_validation(self):
+        source = """/* .example { transition: all 5s } */
+.label::after { content: 'transition: all 1s'; }
+.small { transition: opacity 100ms, transform 200ms; }
+.reset { transition: all 0s; }
+.menu { transition: all 0.2s ease-out; }
+"""
+        self.assert_web_lines("menu.css", source, "explicit-transition-properties", [5])
+        rows = QUALITY._modern_web_findings(source + INVALID, self.workspace / "menu.css", self.workspace)
+        self.assertCountEqual([(r.line, r.label.split()[2][:-1]) for r in rows],
+                              [(5, "explicit-transition-properties"), (6, "validate-input-after-interaction")])
 
     def test_all_javascript_and_typescript_extensions_keep_ime_checks(self):
         for extension in (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"):
@@ -99,10 +161,11 @@ class WebQualityTests(unittest.TestCase):
         self.assertEqual((result.advisory or "").count("secure-external-subresources"), 1)
         self.assertIsNone(result.block_reason)
         self.assertEqual(self.after("append-resource"), QUALITY.QualityResult())
-        self.capture("repair-resource", path)
+        self.assertEqual(self.capture("repair-resource", path), QUALITY.QualityResult())
         repaired = added.replace('href="', 'integrity="sha384-Zml4dHVyZQ==" crossorigin="anonymous" href="')
         path.write_text(inherited + repaired)
-        self.assertEqual(self.after("repair-resource"), QUALITY.QualityResult())
+        result = self.after("repair-resource")
+        self.assertEqual(result, QUALITY.QualityResult(), result.advisory)
         self.assert_web_lines("resources.html", path.read_text(), "secure-external-subresources", [1])
         self.assertEqual(QUALITY.check_completion("web", self.workspace, state_root=self.state), QUALITY.QualityResult())
 
@@ -248,7 +311,7 @@ class WebQualityTests(unittest.TestCase):
         path.write_text(CDN + CDN.replace("jquery@3.7.1", "jquery@3.7.0"))
         modern = QUALITY._modern_web_findings
         with (
-            mock.patch.object(QUALITY, "_WEB_CHANNEL", "modern-web"),
+            mock.patch.object(QUALITY, "_WEB_CHANNEL", "modern-web-rules-v2"),
             mock.patch.object(QUALITY, "_modern_web_findings", side_effect=lambda *args: modern(*args)[:1]),
         ):
             self.capture("legacy-snapshot", path)
@@ -324,6 +387,28 @@ class WebQualityTests(unittest.TestCase):
             self.assertEqual(calls[0], "security")
             self.assertIn("Python security S307", result.advisory or "")
             self.assertIn("Python security S307", QUALITY.check_completion("web", self.workspace, state_root=self.state).block_reason or "")
+
+    def test_plain_ts_needs_no_web_reread_or_timeout_notice(self):
+        path = self.workspace / "store.ts"
+        for text, candidate in (("export const count = 1;", False), (ENTER, True)):
+            path.write_text(text)
+            clock = [0.0]
+
+            def use_budget(*args, **kwargs):
+                clock[0] = 5.0
+                return []
+
+            with self.subTest(candidate=candidate), \
+                 mock.patch.object(QUALITY.time, "monotonic", side_effect=lambda: clock[0]), \
+                 mock.patch.object(QUALITY, "_node_findings", side_effect=use_budget):
+                scan = QUALITY._read_edit_scans([path], self.workspace, 5)[path]
+                self.assertEqual(any(i.key == "scanner:modern-web" for i in scan.issues), candidate)
+                self.assertEqual(QUALITY._WEB_CHANNEL in scan.channels, not candidate)
+
+        path.write_text("export const count = 2;")
+        with mock.patch.object(QUALITY, "_read_source", wraps=QUALITY._read_source) as read:
+            QUALITY._read_edit_scans([path], self.workspace, time.monotonic() + 5)
+            self.assertEqual(read.call_count, 1)
 
     def test_web_enrichment_rejects_a_revision_changed_after_core_scanning(self):
         path = self.workspace / "form.css"

@@ -9,14 +9,15 @@ native output.
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
-import difflib
+from contextvars import ContextVar
+import fcntl
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import signal
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -29,8 +30,10 @@ PRE_SHELL_HOOKS = ("mainframe-secret-access", "mainframe-rg-short-replace", "mai
 PRE_SHELL_TRANSPORT = "mainframe-pre-shell"
 PRE_EVENT_TRANSPORT = "mainframe-before-shell"
 POST_EDIT_TRANSPORT = "mainframe-post-edit"
+SKILL_REMINDER = "mainframe-skill-reminder"
 POST_EDIT_HOOKS = ("mainframe-code-quality", "mainframe-fallow-quality", "mainframe-commit-checkpoint")
-SUPPORTED_HOOKS = frozenset({*PRE_SHELL_HOOKS, PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT, POST_EDIT_TRANSPORT, "mainframe-code-quality", "mainframe-commit-checkpoint", "mainframe-todo-limits", "mainframe-fallow-quality"})
+SUPPORTED_HOOKS = frozenset({*PRE_SHELL_HOOKS, PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT,
+                             POST_EDIT_TRANSPORT, *POST_EDIT_HOOKS, "mainframe-todo-limits", SKILL_REMINDER})
 MAX_INPUT_BYTES = 262_144
 MAX_POST_INPUT_BYTES = 4 * 1024 * 1024
 MAX_MESSAGE_CHARS = 1_600
@@ -46,7 +49,7 @@ EDIT_BLANK_CHARACTERS = (" \t\r\n\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\
                          "\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
 FALLOW_SUFFIXES = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"})
 FALLOW_MAX_BYTES = 2_000_000
-FALLOW_UNAVAILABLE = "Fallow structural review was unavailable: the native edit response could not be attributed exactly. Completion was not blocked; verify the addressed TS/JS edit manually."
+FALLOW_UNAVAILABLE = "Fallow unavailable (non-blocking). Native edit attribution failed. Review the TS/JS edit manually."
 
 
 def _native_value(data: dict, snake: str, camel: str):
@@ -58,17 +61,34 @@ def _native_value(data: dict, snake: str, camel: str):
     return second if first is _MISSING else first
 
 
+def _begin_write(connection):
+    import sqlite3
+
+    # SQLite's long busy backoff can starve the last writers in a synchronized burst.
+    # Retry only lock acquisition, before any effects, within one bounded window.
+    deadline = time.monotonic() + 0.75
+    connection.execute("PRAGMA busy_timeout=10")
+    while True:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            break
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+    connection.execute("PRAGMA busy_timeout=750")
+
+
+def _valid_id(value) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= MAX_ID_CHARS and value.isprintable() and bool(value.strip())
+
+
 def _event_identity(data: dict) -> tuple[str, str] | None:
     scope = _native_value(data, "session_id", "sessionId")
     operations = [data[key] for key in ("tool_use_id", "toolUseId", "toolCallId") if key in data]
     if not operations or any(value != operations[0] for value in operations):
         return None
     operation = operations[0]
-    values = (scope, operation)
-    if not all(
-        isinstance(value, str) and 0 < len(value) <= MAX_ID_CHARS
-        for value in values
-    ):
+    if not _valid_id(scope) or not _valid_id(operation):
         return None
     return scope, operation
 
@@ -87,45 +107,40 @@ def _private_database(state: Path) -> Path | None:
         return None
 
     database = state / "events.sqlite3"
-    if database.is_symlink():
-        return None
-    flags = os.O_CREAT | os.O_WRONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    if hasattr(os, "O_NONBLOCK"):
-        flags |= os.O_NONBLOCK
-    descriptor = os.open(database, flags, 0o600)
+    # Opening and closing an existing DB outside SQLite can drop another thread's POSIX locks.
     try:
-        database_metadata = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(database_metadata.st_mode)
-            or database_metadata.st_uid != os.getuid()
-            or database_metadata.st_mode & 0o077
-        ):
-            return None
-    finally:
-        os.close(descriptor)
-
+        os.close(os.open(database, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        pass
+    info = database.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_uid != os.getuid() or info.st_mode & 0o077):
+        return None
     return database
 
 
-def claim_event(data: dict, state: Path, kind: str) -> bool:
+def claim_event(data: dict, state: Path, kind: str, *, ttl: int = EVENT_TTL) -> bool:
     """Atomically claim one advisory delivery for a real native event."""
     identity = _event_identity(data)
     if identity is None or not isinstance(kind, str) or not kind:
         return False
+    return _claim(state, kind, *identity, ttl)
+
+
+def _claim(state: Path, kind: str, scope: str, operation: str, ttl: int) -> bool:
     database = _private_database(state)
     if not database:
         return False
-    scope, operation = identity
     key = hashlib.sha256(
         ("zcode\0" + kind + "\0" + scope + "\0" + operation).encode()
     ).hexdigest()
-    with closing(sqlite3.connect(database, timeout=0.1)) as connection, connection:
+    import sqlite3
+
+    with closing(sqlite3.connect(database, timeout=0.75)) as connection, connection:
+        _begin_write(connection)
         connection.execute(
             "CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, expires REAL)"
         )
-        connection.execute("BEGIN IMMEDIATE")
         now = time.time()
         connection.execute("DELETE FROM events WHERE expires <= ?", (now,))
         if connection.execute(
@@ -134,7 +149,7 @@ def claim_event(data: dict, state: Path, kind: str) -> bool:
             return False
         if connection.execute("SELECT count(*) FROM events").fetchone()[0] >= MAX_EVENTS:
             return False
-        connection.execute("INSERT INTO events VALUES (?, ?)", (key, now + EVENT_TTL))
+        connection.execute("INSERT INTO events VALUES (?, ?)", (key, now + ttl))
     return True
 
 
@@ -151,7 +166,7 @@ def _cwd(data: dict) -> str | None:
 def session_root(data: dict, state: Path, *, capture: bool = False) -> str | None:
     """Keep only a root delivered by a verified native session event."""
     scope = _native_value(data, "session_id", "sessionId")
-    if not isinstance(scope, str) or not 0 < len(scope) <= MAX_ID_CHARS:
+    if not isinstance(scope, str) or not 0 < len(scope) <= MAX_ID_CHARS or not scope.isprintable() or not scope.strip():
         return None
     root = _cwd(data) if capture else None
     if capture and (
@@ -166,11 +181,22 @@ def session_root(data: dict, state: Path, *, capture: bool = False) -> str | Non
     if not database:
         return None
     key = hashlib.sha256(("zcode\0session-root\0" + scope).encode()).hexdigest()
-    with closing(sqlite3.connect(database, timeout=0.1)) as connection, connection:
+    import sqlite3
+
+    with closing(sqlite3.connect(database, timeout=0.75)) as connection, connection:
+        if not capture:
+            # Frequent shell calls need no writer until the retained root ages.
+            if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roots'").fetchone():
+                return None
+            current = connection.execute("SELECT root, expires FROM roots WHERE id=?", (key,)).fetchone()
+            if not current:
+                return None
+            if current[1] > time.time() + EVENT_TTL / 2:
+                return current[0]
+        _begin_write(connection)
         connection.execute(
             "CREATE TABLE IF NOT EXISTS roots (id TEXT PRIMARY KEY, root TEXT, expires REAL)"
         )
-        connection.execute("BEGIN IMMEDIATE")
         now = time.time()
         connection.execute("DELETE FROM roots WHERE expires <= ?", (now,))
         existing = connection.execute("SELECT root FROM roots WHERE id = ?", (key,)).fetchone()
@@ -253,8 +279,19 @@ def _serialize(payload: dict) -> str:
     return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
 
 
+def _read_bounded(stream: BinaryIO, limit: int) -> bytes:
+    """Keep the overflow byte and allow short reads before EOF."""
+    data = BytesIO()
+    while data.tell() <= limit:
+        chunk = stream.read(min(8192, limit + 1 - data.tell()))
+        if chunk == b"":
+            break
+        data.write(chunk)
+    return data.getvalue()
+
+
 def _read_payload(stream: BinaryIO, limit: int = MAX_INPUT_BYTES) -> dict | None:
-    raw = stream.read(limit + 1)
+    raw = _read_bounded(stream, limit)
     if len(raw) > limit:
         return None
     try:
@@ -264,7 +301,29 @@ def _read_payload(stream: BinaryIO, limit: int = MAX_INPUT_BYTES) -> dict | None
     return data if isinstance(data, dict) else None
 
 
+# Only reuse a successful root lookup at the worktree root, in this callback.
+# Nested cwd discovery and the checkpoint's current HEAD probe stay independent.
+_EDIT_ROOT = ContextVar("post_edit_root", default=None)
+
+
+def _root_marker(cwd):
+    if _EDIT_ROOT.get() is None or "GIT_DIR" in os.environ or "GIT_WORK_TREE" in os.environ:
+        return None
+    try:
+        info = (Path(cwd) / ".git").lstat()
+    except OSError:
+        return None
+    if stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+        # Worktree creation changes the directory mtime. A gitfile edit
+        # can redirect discovery, so retain its timestamp.
+        return str(cwd), info.st_dev, info.st_ino, info.st_mtime_ns if stat.S_ISREG(info.st_mode) else None
+    return None
+
+
 def _project_root(cwd: str) -> str:
+    marker = _root_marker(cwd)
+    if marker and _EDIT_ROOT.get() == marker:
+        return str(cwd)
     try:
         result = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
@@ -274,7 +333,10 @@ def _project_root(cwd: str) -> str:
             check=False,
         )
         if result.returncode == 0 and result.stdout.strip():
-            return str(Path(result.stdout.strip()).resolve())
+            root = str(Path(result.stdout.strip()).resolve())
+            if marker and root == str(cwd):
+                _EDIT_ROOT.set(marker)
+            return root
     except (OSError, RuntimeError, subprocess.SubprocessError):
         pass
     return cwd
@@ -294,24 +356,91 @@ def _edit_paths(data: dict, cwd: str) -> list[str]:
     return [str(path if path.is_absolute() else Path(cwd) / path)]
 
 
+def _addressed_path(raw, root):
+    """Allow a workspace alias, never a link or traversal inside that workspace."""
+    path = Path(raw)
+    if ".." in path.parts:
+        raise ValueError("unsafe addressed path")
+    resolved = path.resolve()
+    if path.is_relative_to(root):
+        if resolved != path:
+            raise ValueError("unsafe addressed path")
+        return path
+    relative = resolved.relative_to(root)
+    depth = len(relative.parts)
+    if (not depth or depth >= len(path.parts) or path.parts[-depth:] != relative.parts
+            or path.parents[depth - 1].resolve() != root):
+        raise ValueError("unsafe addressed path")
+    return resolved
+
+
+def _edit_verifier(data, cwd, workspace, tool):
+    def matches(path, revision, source):
+        paths = _edit_paths(data, cwd)
+        if not source.exists or not paths:
+            return False
+        if tool == "Write":
+            root = Path(workspace)
+            if _addressed_path(paths[0], root) != path:
+                return False
+            inputs = _native_value(data, "tool_input", "toolInput")
+            response = _native_value(data, "tool_response", "toolResponse")
+            if isinstance(response, dict):
+                if "filePath" in response and _addressed_path(Path(cwd) / response["filePath"], root) != path:
+                    return False
+                if response.get("content", source.text) != source.text:
+                    return False
+                if "originalFile" in response:
+                    original = response["originalFile"]
+                    if original is not None and not isinstance(original, str):
+                        return False
+                    prior = "missing" if original is None else hashlib.sha256(original.encode()).hexdigest()
+                    if prior != revision:
+                        return False
+            return source.text == inputs.get("content")
+        target, before, after, _, _ = _edit_images(data, cwd, workspace, tool)
+        if target != path or source.text != after:
+            return False
+        if revision == "missing":
+            inputs = _native_value(data, "tool_input", "toolInput")
+            return before == "" and inputs.get("old_string") == "" and inputs.get("new_string") == after
+        return hashlib.sha256(before.encode()).hexdigest() == revision
+    return matches
+
+
+def _unattributed_edit(data):
+    response = _native_value(data, "tool_response", "toolResponse")
+    if response is _MISSING and "tool_response" in data and "toolResponse" in data:
+        return True
+    return isinstance(response, dict) and any(response.get(key) is True for key in
+                                              ("userModified", "isError", "is_error", "error"))
+
+
 def _quality_dispatch(data: dict, state: Path, event: str) -> dict | None:
     if event == "Stop" and _native_value(data, "stop_hook_active", "stopHookActive") is True:
         return None
     cwd = _cwd(data)
     scope = _native_value(data, "session_id", "sessionId")
     tool = _native_value(data, "tool_name", "toolName")
-    if cwd is None or not isinstance(scope, str) or not 0 < len(scope) <= MAX_ID_CHARS:
+    if cwd is None or not isinstance(scope, str) or not 0 < len(scope) <= MAX_ID_CHARS or not scope.isprintable() or not scope.strip():
+        return None
+    if event in {"PreToolUse", "PostToolUse", "PostToolUseFailure"}:
+        identity = _event_identity(data)
+        if tool not in {"Write", "Edit"} or identity is None:
+            return None
+        if event == "PreToolUse":
+            paths = _edit_paths(data, cwd)
+            if not paths:
+                return None
+    elif event != "Stop":
         return None
     detector = _load_detector("mainframe-code-quality")
     if detector is None:
         return None
+    detector.NATIVE_FUNCTIONS = lambda: _load_detector("function_metrics")
     workspace = _project_root(cwd)
 
     if event == "PreToolUse":
-        identity = _event_identity(data)
-        paths = _edit_paths(data, cwd)
-        if tool not in {"Write", "Edit"} or identity is None or not paths:
-            return None
         result = detector.capture_before(
             scope,
             workspace,
@@ -325,14 +454,13 @@ def _quality_dispatch(data: dict, state: Path, event: str) -> dict | None:
         return None
 
     if event in {"PostToolUse", "PostToolUseFailure"}:
-        identity = _event_identity(data)
-        if tool not in {"Write", "Edit"} or identity is None:
-            return None
         result = detector.record_after(
             scope,
             workspace,
             identity[1],
-            succeeded=event == "PostToolUse",
+            succeeded=event == "PostToolUse" and not _unattributed_edit(data),
+            **({"verify_edit": _edit_verifier(data, cwd, workspace, tool)} if "verify_edit" in
+               (getattr(detector.record_after, "__kwdefaults__", None) or {}) else {}),
             state_namespace="mainframe-zcode-v2",
             state_root=state,
         )
@@ -349,6 +477,11 @@ def _quality_dispatch(data: dict, state: Path, event: str) -> dict | None:
         # Stop advice is not visible to the responsible model unless it forces
         # another turn. Keep advisory-only results silent at this event.
     return None
+
+
+def _deletion_match(before: str, old: str) -> str:
+    # Native Edit removes the following line break with an empty replacement.
+    return old + "\n" if not old.endswith("\n") and old + "\n" in before else old
 
 
 def _todo_dispatch(data: dict, event: str) -> dict | None:
@@ -377,28 +510,26 @@ def _todo_dispatch(data: dict, event: str) -> dict | None:
         if not isinstance(old, str) or not isinstance(new, str) or not isinstance(replace_all, bool):
             return None
         if old:
-            reason = detector.check_edit(workspace, paths[0], old, new, replace_all=replace_all)
+            options = {"deletion_match": _deletion_match} if "deletion_match" in (
+                getattr(detector.check_edit, "__kwdefaults__", None) or {}) else {}
+            reason = detector.check_edit(workspace, paths[0], old, new, replace_all=replace_all, **options)
         else:
             reason = detector.check_edit(workspace, paths[0], old, new, blank_characters=EDIT_BLANK_CHARACTERS)
     return (_native_output(event, "permissionDecisionReason", reason)
             if isinstance(reason, str) and reason else None)
 
 
-def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
+def _edit_images(data: dict, cwd: str, workspace: str, tool: str):
     paths = _edit_paths(data, cwd)
-    root, path = Path(workspace), Path(paths[0])
-    path.relative_to(root)
-    if ".." in path.parts or any(part.is_symlink() for part in (path, *path.parents) if part.is_relative_to(root)):
-        raise ValueError("unsafe addressed path")
+    root = Path(workspace)
+    path = _addressed_path(paths[0], root)
     response = _native_value(data, "tool_response", "toolResponse")
     if not isinstance(response, dict) or response.get("userModified") is True:
         raise ValueError("unattributed native result")
     response_path = response.get("filePath")
     if not isinstance(response_path, str):
         raise ValueError("missing result path")
-    actual_path = Path(response_path)
-    actual_path = actual_path if actual_path.is_absolute() else Path(cwd) / actual_path
-    if actual_path != path:
+    if _addressed_path(Path(cwd) / response_path, root) != path:
         raise ValueError("conflicting result path")
     original = response.get("originalFile", _MISSING)
     wholly_owned = []
@@ -421,14 +552,15 @@ def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
         if old:
             if old not in before or (not replace_all and before.count(old) != 1):
                 raise ValueError("ambiguous Edit response")
-            # Native Edit deletes the following line break with an empty replacement.
-            matched = old + "\n" if not new and not old.endswith("\n") and old + "\n" in before else old
+            matched = _deletion_match(before, old) if not new else old
             count = before.count(matched) if replace_all else 1
             before_bytes = len(before.encode("utf-8"))
             after_bytes = before_bytes + count * (len(new.encode("utf-8")) - len(matched.encode("utf-8")))
             if before_bytes + after_bytes > FALLOW_MAX_BYTES:
                 raise ValueError("oversized native edit")
             after = before.replace(matched, new, -1 if replace_all else 1)
+            # The exact UTF-8 size was checked before expanding the replacement.
+            return path, before, after, created, wholly_owned
         else:
             if before.strip(EDIT_BLANK_CHARACTERS):
                 raise ValueError("empty-old Edit did not address a blank file")
@@ -436,26 +568,41 @@ def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str):
             wholly_owned = [str(path)]
     if len(before.encode("utf-8")) + len(after.encode("utf-8")) > FALLOW_MAX_BYTES:
         raise ValueError("oversized native edit")
+    return path, before, after, created, wholly_owned
+
+
+def _fallow_postimage(path: Path, limit: int):
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(descriptor, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise ValueError("postimage is not a regular file")
-        observed = stream.read(FALLOW_MAX_BYTES + 1)
-    if observed != after.encode("utf-8"):
+    with os.fdopen(descriptor, "rb", buffering=8192) as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("nonregular addressed postimage")
+        return _read_bounded(stream, limit), (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _fallow_diff(data: dict, cwd: str, workspace: str, tool: str, *, render=None):
+    if render is None:  # Older installed detectors.
+        from difflib import unified_diff as render
+
+    root = Path(workspace)
+    path, before, after, created, wholly_owned = _edit_images(data, cwd, workspace, tool)
+    observed = _fallow_postimage(path, FALLOW_MAX_BYTES)
+    if observed[0] != after.encode("utf-8"):
         raise ValueError("addressed postimage changed")
     relative = path.relative_to(root).as_posix()
-    diff = "".join(difflib.unified_diff([line + "\n" for line in before.splitlines()], [line + "\n" for line in after.splitlines()],
-                                        fromfile="/dev/null" if created else "a/" + relative,
-                                        tofile="b/" + relative))
+    diff = "".join(render([line + "\n" for line in before.splitlines()], [line + "\n" for line in after.splitlines()],
+                          fromfile="/dev/null" if created else "a/" + relative,
+                          tofile="b/" + relative))
     if len(diff.encode("utf-8")) > FALLOW_MAX_BYTES:
         raise ValueError("oversized edit diff")
-    return [str(path)], wholly_owned, diff
+    return [str(path)], wholly_owned, diff, {path: observed}
 
 
 def _fallow_dispatch(data: dict, state: Path, event: str) -> dict | None:
     tool = _native_value(data, "tool_name", "toolName")
     cwd = _cwd(data)
-    if event != "PostToolUse" or tool not in {"Write", "Edit"} or cwd is None or _event_identity(data) is None:
+    if (event != "PostToolUse" or tool not in {"Write", "Edit"} or cwd is None
+            or _event_identity(data) is None or _unattributed_edit(data)):
         return None
     paths = _edit_paths(data, cwd)
     if not paths or Path(paths[0]).suffix.lower() not in FALLOW_SUFFIXES:
@@ -465,22 +612,31 @@ def _fallow_dispatch(data: dict, state: Path, event: str) -> dict | None:
         return None
     workspace = _project_root(cwd)
     try:
-        affected, owned, diff = _fallow_diff(data, cwd, workspace, tool)
+        affected, owned, diff, images = _fallow_diff(
+            data, cwd, workspace, tool, render=getattr(detector, "edit_diff", None),
+        )
         if not diff:
             return None
+        if not claim_event(data, state, "mainframe-fallow-quality:scan", ttl=30):
+            return None
         result = detector.analyze(workspace, affected, diff, wholly_owned_paths=owned, timeout_seconds=7)
+        # The analyzer reads live files. Discard stale findings before claiming delivery.
+        if result.advisory:
+            for path, image in images.items():
+                if path.resolve() != path or _fallow_postimage(path, len(image[0])) != image:
+                    return None
         message = result.advisory or result.unavailable
-        unavailable = not result.advisory and bool(result.unavailable)
+        unavailable = "scanner" if not result.advisory and result.unavailable else None
     except (OSError, ValueError, RuntimeError, UnicodeError):
         message = FALLOW_UNAVAILABLE
-        unavailable = True
+        unavailable = "attribution"
     claim_data = data
     if unavailable:
         claim_data = {key: value for key, value in data.items()
                       if key not in {"tool_use_id", "toolUseId", "toolCallId"}}
-        identity = "fallow-unavailable:" + workspace
+        identity = f"fallow-unavailable:{unavailable}:{workspace}"
         claim_data["tool_use_id"] = (identity if len(identity) <= MAX_ID_CHARS else
-                                     "fallow-unavailable:" + hashlib.sha256(workspace.encode()).hexdigest())
+                                     "fallow-unavailable:" + hashlib.sha256(identity.encode()).hexdigest())
     return (_native_output(event, "additionalContext", message)
             if message and claim_event(claim_data, state, "mainframe-fallow-quality:post") else None)
 
@@ -500,9 +656,21 @@ def _combine_pre_shell(outputs: list[dict], event: str) -> dict | None:
         return None
     specific = {"hookEventName": event}
     output = {"hookSpecificOutput": specific}
+
     def join(messages, budget):
-        share = max(1, (budget - 2 * (len(messages) - 1)) // len(messages))
-        return "\n\n".join(message[:share] for message in messages)
+        # Short notices leave room for details in longer ones. Keep delivery order.
+        remaining = budget - 2 * (len(messages) - 1)
+        parts = messages.copy()
+        for count, index in enumerate(sorted(range(len(parts)), key=lambda i: len(parts[i]))):
+            limit = max(2, remaining // (len(parts) - count))
+            if len(parts[index]) > limit:
+                prefix = parts[index][:limit - 2].rstrip()
+                boundary = prefix.rfind("\n")
+                if event == "PostToolUse" and boundary >= limit // 2:
+                    prefix = prefix[:boundary]
+                parts[index] = prefix + " …"
+            remaining -= len(parts[index])
+        return "\n\n".join(parts)
 
     budget = MAX_MESSAGE_CHARS
     while True:
@@ -519,9 +687,18 @@ def _combine_pre_shell(outputs: list[dict], event: str) -> dict | None:
 
 def _dispatch_composite(names: tuple[str, ...], data: dict, state: Path) -> list[dict]:
     outputs = []
+    owner = None
     for name in names:
         try:
-            output = _dispatch_data(name, state, data)
+            if name in PRE_SHELL_HOOKS:
+                output = _dispatch_data(name, state, data, grouped=True)
+                if output and output["hookSpecificOutput"].get("additionalContext"):
+                    if owner is None:
+                        owner = claim_event(data, state, PRE_SHELL_TRANSPORT)
+                    if not owner:
+                        continue
+            else:
+                output = _dispatch_data(name, state, data)
             if output is not None:
                 outputs.append(output)
         except Exception:
@@ -530,32 +707,43 @@ def _dispatch_composite(names: tuple[str, ...], data: dict, state: Path) -> list
 
 
 def _combine_post_edit(outputs: list[dict]) -> dict | None:
-    messages = []
-    for output in outputs:
-        message = output.get("hookSpecificOutput", {}).get("additionalContext")
-        if isinstance(message, str) and message and message not in messages:
-            messages.append(message)
-    if not messages:
+    # Post-edit can advise only. Never propagate a decision from a detector.
+    advice = [{"hookSpecificOutput": {"additionalContext": item.get("hookSpecificOutput", {}).get("additionalContext")}}
+              for item in outputs]
+    return _combine_pre_shell(advice, "PostToolUse")
+
+
+def _post_edit(data: dict, state: Path) -> dict | None:
+    """One live owner for all channels. Never hold a shared writer during scans."""
+    identity = _event_identity(data)
+    key = hashlib.sha256("\0".join((POST_EDIT_TRANSPORT, *identity)).encode()).hexdigest() if identity else None
+    if not key or state.is_symlink():
         return None
-    def limited_message(message: str, limit: int) -> str:
-        if len(message) <= limit:
-            return message
-        prefix = message[:limit]
-        boundary = prefix.rfind("\n")
-        return prefix[:boundary] if boundary >= limit // 2 else prefix
-
-    def joined(limit: int) -> str:
-        share = max(1, (limit - 2 * (len(messages) - 1)) // len(messages))
-        return "\n\n".join(limited_message(message, share) for message in messages)
-
-    limit = MAX_MESSAGE_CHARS
-    message = joined(limit)
-    output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}
-    while len(_serialize(output).encode("utf-8")) + 1 > MAX_OUTPUT_BYTES:
-        limit = limit * 3 // 4
-        message = joined(limit)
-        output["hookSpecificOutput"]["additionalContext"] = message
-    return output
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = state.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        return None
+    lock = state / (key[:32] + ".json.lock")
+    try:
+        lock.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(lock, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), lock.lstat()):
+                return None
+        except (BlockingIOError, FileNotFoundError):
+            return None
+        token = _EDIT_ROOT.set(())
+        try:
+            return _combine_post_edit(_dispatch_composite(POST_EDIT_HOOKS, data, state))
+        finally:
+            _EDIT_ROOT.reset(token)
+            lock.rmdir()
+    finally:
+        os.close(fd)
 
 
 def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
@@ -563,28 +751,52 @@ def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
         return None
     cwd, identity = _cwd(data), _event_identity(data)
     inputs = _native_value(data, "tool_input", "toolInput")
-    response = _native_value(data, "tool_response", "toolResponse")
-    if isinstance(response, dict) and any(response.get(key) is True for key in ("isError", "is_error", "error")):
+    if _unattributed_edit(data):
         return None
     if cwd is None or identity is None or not isinstance(inputs, dict) or not _edit_paths(data, cwd):
         return None
     try:
-        for path in _edit_paths(data, cwd):
-            Path(path).resolve().relative_to(Path(_project_root(cwd)))
+        paths = _edit_paths(data, cwd)
+        root = Path(_project_root(cwd))
+        for path in paths:
+            Path(path).resolve().relative_to(root)
     except (OSError, RuntimeError, ValueError):
         return None
     detector = _load_detector("mainframe-commit-checkpoint")
     if detector is None:
         return None
     size = detector.text_lines(*(inputs.get(key, "") for key in ("content", "old_string", "new_string")))
-    message = detector.observe(identity[0], cwd, identity[1], size, state_root=state)
+    options = {"paths": paths} if "paths" in (getattr(detector.observe, "__kwdefaults__", None) or {}) else {}
+    message = detector.observe(identity[0], cwd, identity[1], size, state_root=state, **options)
     return _native_output(event, "additionalContext", message) if message else None
 
 
-def _dispatch_data(name: str, state: Path, data: dict) -> dict | None:
+def _delegation_advice(data: dict, state: Path, event: str) -> dict | None:
+    if event != "PostToolUse" or _native_value(data, "tool_name", "toolName") not in ("Agent", "Task"):
+        return None
+    result = _native_value(data, "tool_response", "toolResponse")
+    if not isinstance(result, dict) or result.get("status") not in ("async_launched", "completed"):
+        return None
+    if (not _valid_id(result.get("agentId")) or result.get("isError") or result.get("is_error")
+            or result.get("error") or not isinstance(_native_value(data, "tool_input", "toolInput"), dict)):
+        return None
+    identity = _event_identity(data)
+    turn = _native_value(data, "turn_id", "turnId")
+    if not identity or not _valid_id(turn):
+        return None
+    message = getattr(_load_detector(SKILL_REMINDER), "DELEGATION_ADVICE", None)
+    # Sibling calls have different tool IDs but share the initiating session and turn.
+    if not message or not _claim(state, "delegation", identity[0], turn, EVENT_TTL):
+        return None
+    return _native_output(event, "additionalContext", message)
+
+
+def _dispatch_data(name: str, state: Path, data: dict, *, grouped=False) -> dict | None:
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
     event = _native_value(data, "hook_event_name", "hookEventName")
+    if name == SKILL_REMINDER:
+        return _delegation_advice(data, state, event)
     if name == "mainframe-fallow-quality":
         return _fallow_dispatch(data, state, event)
     if name == "mainframe-todo-limits":
@@ -597,7 +809,7 @@ def _dispatch_data(name: str, state: Path, data: dict) -> dict | None:
     if name == POST_EDIT_TRANSPORT:
         if event != "PostToolUse" or _native_value(data, "tool_name", "toolName") not in {"Write", "Edit"}:
             return None
-        return _combine_post_edit(_dispatch_composite(POST_EDIT_HOOKS, data, state))
+        return _post_edit(data, state)
     if name == "mainframe-destructive-operations" and event == "SessionStart":
         session_root(data, state, capture=True)
         return None
@@ -647,7 +859,7 @@ def _dispatch_data(name: str, state: Path, data: dict) -> dict | None:
         message = detector.advisory_message(command)
     if not isinstance(message, str) or not message:
         return None
-    if not claim_event(data, state, name):
+    if not grouped and not claim_event(data, state, name):
         return None
     return _native_output(event, "additionalContext", message)
 
@@ -656,7 +868,9 @@ def dispatch(name: str, state: Path, stream: BinaryIO) -> dict | None:
     """Return one native decision/context object, or the neutral result."""
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
-    data = _read_payload(stream, MAX_POST_INPUT_BYTES if name == POST_EDIT_TRANSPORT else MAX_INPUT_BYTES)
+    # ZCode includes both aliases of the complete edit or foreground agent result.
+    large_payload = name in {POST_EDIT_TRANSPORT, *POST_EDIT_HOOKS, "mainframe-todo-limits", SKILL_REMINDER}
+    data = _read_payload(stream, MAX_POST_INPUT_BYTES if large_payload else MAX_INPUT_BYTES)
     if data is None:
         return None
     return _dispatch_data(name, state, data)

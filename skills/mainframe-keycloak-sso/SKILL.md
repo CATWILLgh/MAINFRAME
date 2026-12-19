@@ -5,27 +5,19 @@ description: Keycloak OIDC application login, admin settings, group-to-role mapp
 
 # Keycloak SSO integration
 
-Deliver working corporate login and its administration flow in the receiving
-application's conventions. A settings form alone is not a completed integration.
-Keep the application's established framework, session architecture, design system,
-roles and localization. This method does not authorize production IAM changes,
-account linking, deployment or access-policy changes outside the assigned task.
+Connect corporate login and its admin controls to the app's existing sessions,
+users, authorization, roles, settings, navigation, localization and design.
+Check public origin, proxies and tests. Reuse a maintained OIDC library for the
+actual architecture. Keep client secrets on a trusted backend, never in a public
+browser client. Avoid custom JWT cryptography.
 
-## Establish the integration boundary
-
-Inspect existing login/session, users, authorization middleware, settings storage,
-admin navigation, public origin/proxy configuration and relevant tests. Identify
-which part already exists before adding a second authentication system. Determine
-whether the app has a trusted backend/BFF or is a public browser-only client;
-a browser-only client cannot hold a client secret. Reuse a maintained OIDC library
-appropriate to that architecture, not hand-written JWT cryptography.
-
-Reuse established policy for JIT provisioning, linking, role precedence, local
-login and session revocation. Ask only for unresolved access decisions. For new
+Verify authority for production IAM changes, account linking, deployment and
+access changes. Reuse JIT provisioning, linking, role precedence, local login
+and session revocation policies. Ask only for unresolved access decisions. For new
 integrations default to disabled SSO, exact group matching and denial when no
 mapping grants access. Never silently grant a default role or merge accounts.
 
-Read only the references needed for the current part:
+## Choose by decision
 
 - [Protocol and identities](references/protocol.md): callbacks, tokens, account
   linking, authorization, multi-instance operation and lifecycle.
@@ -43,21 +35,18 @@ Use the relevant backend/frontend method for implementation and
 for an authorized deployment or proxy change and `mainframe-secrets` for actual
 credential delivery; public documentation work needs no credentials.
 
-## Produce a complete vertical slice
+## Verify the login flow
 
-Connect provider discovery, login start/callback, identity resolution and existing
-app sessions to the admin settings and role editor. Add migrations in the
-project's migration system, with uniqueness/race handling and a rollback plan
-that does not delete existing users. Keep local recovery login if it exists;
-SSO failure must not silently disable it or grant SSO users its privileges.
+For repairs check affected contracts. For full integration connect discovery,
+start, callback, identity resolution and app sessions to
+the admin settings and role editor. Use project migrations with uniqueness
+and race handling. Before migration plan rollback that preserves existing
+users. Keep recovery login separate from SSO privileges.
 
-Persist and apply validated configuration consistently across instances. Make
-save, test and enable distinct actions. A test of draft settings must not
-activate them. Keep an in-flight login bound to its starting configuration or
-reject it explicitly after a configuration revision; never mix realms/secrets.
+Draft tests never save or activate settings. Apply saved revisions, including
+enablement, consistently across instances. Finish login under its starting
+revision or reject it as stale. Never mix realms or secrets.
 
-Verify the security boundaries and render the actual admin/login states with
-synthetic values. Compare the resulting functionality and hierarchy to the
-interface contract, not only to a source-code checklist. On completion report
-what works, what was tested, any unresolved access decisions and exact remaining
-operator steps. A fake IdP or green connection test is not a live SSO acceptance.
+Exercise real controls and login states with synthetic data. Report observed
+security and UI behavior, unresolved policy and remaining operator actions.
+Separate mock and connection checks from live Keycloak acceptance.

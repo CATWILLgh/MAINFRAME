@@ -13,19 +13,22 @@ import subprocess
 import sys
 import tempfile
 
-from .dev_servers import (NAME as DEV_SERVERS, VERSIONS as DEV_SERVER_VERSIONS, controlled_hooks,
+from . import native_bundle, native_dispatch
+from .dev_servers import (NAME as DEV_SERVERS, supported as supports_dev_servers, controlled_hooks,
                           dev_servers_handoff, retain_dev_servers, retained_registration,
                           retirement_report, retire_marker, retire_registration)
-from .core import (Change, Conflict, digest, encode_json, migrate_disabled_markers,
+from .core import (Change, Conflict, digest, encode_json, json_change, migrate_disabled_markers,
                    observed, regular_bytes, reconcile_files, retire_recorded_legacy_file)
 from .runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS, runtime_bin
-from .shared import (inventory, _instruction, plan_skill_delivery, render_skill_artifacts,
-                     unsupported_dsh_plugins)
+from .shared import (QUALITY_RULES, inventory, _instruction, plan_skill_delivery, quality_support, render_skill_artifacts,
+                     MAPPED_ROLES, READ_ONLY_ROLES as READ_ONLY, required_method, unsupported_dsh_plugins)
 from .state import reconcile_state, set_component
 
 KNOWN_RUNTIME = "3.11.2.6792"
-CURRENT_DESKTOP_RUNTIME = "4.1.2.11125"
-EXTENDED_HOOK_RUNTIMES = {"3.17.1.9553", "3.18.0.10300", "3.18.2.10443", CURRENT_DESKTOP_RUNTIME}
+CURRENT_DESKTOP_RUNTIME = "4.2.0.11320"
+# Explicit acceleration and rollback on 4.2 retain their original hooks-only scope.
+SCOPED_DISPATCH_RUNTIME = "4.2.0.11320"
+EXTENDED_HOOK_RUNTIMES = {"3.17.1.9553", "3.18.0.10300", "3.18.2.10443", "4.1.2.11125", CURRENT_DESKTOP_RUNTIME}
 FULL_MAPPING_RUNTIMES = {KNOWN_RUNTIME, "3.14.4.7912"} | EXTENDED_HOOK_RUNTIMES
 CONTENT_UPDATE_RUNTIMES = {"3.14.3.7762"}
 SKILL_DELIVERY_RUNTIMES = {"3.14.5.7961"}
@@ -38,7 +41,9 @@ SHELL_HOOK_NAMES = ("mainframe-secret-access", "mainframe-rg-short-replace", "ma
 PRE_SHELL_TRANSPORT = "mainframe-pre-shell"
 PRE_EVENT_TRANSPORT = "mainframe-before-shell"
 POST_EDIT_TRANSPORT = "mainframe-post-edit"
-RETIRED_SKILL_REMINDER = "mainframe-skill-reminder"
+SKILL_REMINDER = "mainframe-skill-reminder"
+DELEGATION_MATCHER = "Agent|Task"
+DELEGATION_RUNTIME = "4.2.0.11320"
 HOOK_NAMES = (*SHELL_HOOK_NAMES, "mainframe-code-quality", "mainframe-commit-checkpoint", TODO_HOOK, "mainframe-fallow-quality")
 RUNTIME_TOOLS = CODE_QUALITY_TOOLS
 HOOK_RENAMES = {
@@ -48,7 +53,6 @@ HOOK_RENAMES = {
     "commit-secrets": "mainframe-commit-secrets",
     "code-quality": "mainframe-code-quality",
 }
-READ_ONLY = {"mainframe-researcher", "mainframe-test-auditor", "mainframe-consequential-reviewer"}
 LEGACY_HOOKS = (*SHELL_HOOK_NAMES, "mainframe-code-quality", "mainframe-commit-checkpoint")
 LEGACY_BRIDGE_SHA256 = "5761f656b9ead923dd48b91adb02935bcba3d922155464a19ae0205a520e75d8"
 COMPATIBLE_UPDATE_BRIDGE_SHA256 = {
@@ -60,7 +64,7 @@ COMPATIBLE_UPDATE_BRIDGE_SHA256 = {
 UNSUPPORTED = {
     "mainframe-code-quality": "The core edit lifecycle and revalidating completion guard are installed. The full contract remains unsupported because Stop drops advisory-only output unless it forces another model turn.",
     "mainframe-fallow-quality": "ZCode Stop delivers completion advice only by continuing the model; the canonical non-blocking completion advisory is unsupported in this build.",
-    RETIRED_SKILL_REMINDER: "ZCode hook callbacks do not expose the effective skill policy. Automatic reminders are unavailable.",
+    SKILL_REMINDER: "ZCode hook callbacks do not expose the effective skill policy. Automatic skill suggestions are unavailable.",
 }
 CURRENT_UNSUPPORTED = {
     **UNSUPPORTED,
@@ -69,6 +73,7 @@ CURRENT_UNSUPPORTED = {
     "mainframe-subagent-selection": "The native Agent input exposes neither per-call model nor reasoning effort; a strict guard requires both controls. User role model/thoughtLevel presets are preserved, but they are not explicit per-call selection. No safe preventive binding is installed.",
 }
 HOOK_SCOPE = "Primary runtime mapping. Ordinary Agent/Task subagents do not inherit the hook runner. Workflow-child delivery is unverified."
+DELEGATION_LIMIT = (UNSUPPORTED[SKILL_REMINDER] + " PostToolUse retains delegation advice for the primary caller only.")
 AUTOMATION_SKILL_COMMANDS = {"mainframe-tickets-find"}
 NATIVE_AGENT_SETTING_KEYS = ("color", "model", "thoughtLevel", "injectAgentsMd")
 OPEN_SESSION_ACTION = "Open a new ZCode Desktop session to load the delivered registrations."
@@ -76,7 +81,8 @@ REFRESH_SKILLS_ACTION = "In ZCode Settings, refresh Skills once, then open a new
 
 
 def runtime_tools(version: str | None, surface: str | None) -> tuple[str, ...]:
-    return CODE_QUALITY_TOOLS + FALLOW_TOOLS if version in EXTENDED_HOOK_RUNTIMES and surface == "desktop" else RUNTIME_TOOLS
+    extended = version in EXTENDED_HOOK_RUNTIMES
+    return CODE_QUALITY_TOOLS + FALLOW_TOOLS if extended and surface == "desktop" else RUNTIME_TOOLS
 
 
 def supports_single_skill(version: str | None, name: str) -> bool:
@@ -98,15 +104,75 @@ def desktop_version(app: Path) -> str:
 
 
 def hook_registration(base: Path, name: str, state: Path, timeout_ms: int = 5000,
-                      analyzer_bin: Path | None = None) -> dict:
+                      analyzer_bin: Path | None = None, *, dispatch_sha256=None) -> dict:
     # The system-shell guard is stored in native config, not in a removable file.
     script = ('[ -e "$1/.disabled-$4" ] && exit 0; '
               '[ -f "$1/bridge.py" ] || exit 0; [ -x "$2" ] || exit 0; '
-              'PATH="$3:$PATH" PYTHONDONTWRITEBYTECODE=1 '
+              + native_dispatch.prefix("zcode", dispatch_sha256)
+              + ('PATH="${3:+$3:}$PATH" ' if not analyzer_bin else 'PATH="$3:$PATH" ')
+              + 'PYTHONDONTWRITEBYTECODE=1 '
               '"$2" -B "$1/bridge.py" "$4" "$5" 2>/dev/null || :')
     return {"type": "process", "command": "/bin/sh", "args": ["-c", script, "mainframe-hook",
             str(base), str(Path(sys.executable).resolve()), str(analyzer_bin or ""), name, str(state)],
             "enabled": True, "timeoutMs": timeout_ms}
+
+
+def _has_delegation(receipt):
+    return any(group.get("matcher") == DELEGATION_MATCHER and hook.get("args", [])[-2:-1] == [SKILL_REMINDER]
+               for group in receipt.get("hook_groups", {}).get("PostToolUse", []) for hook in group["hooks"])
+
+
+def _refresh_owned_groups(events, prior_groups, desired_groups):
+    """Keep each validated transport in place across interpreter and wrapper changes."""
+    def transport(hook):
+        args = hook.get("args")
+        if isinstance(args, list) and len(args) == 2 and isinstance(args[1], str):
+            return args[1]  # Adopted Python bridge: [script, detector].
+        if not isinstance(args, list) or len(args) < 2 or not isinstance(args[-2], str):
+            raise Conflict("Unrecognized owned ZCode callback.")
+        return args[-2]
+
+    def transports(group):
+        return [transport(hook) for hook in group["hooks"]]
+
+    for event, groups in prior_groups.items():
+        if not groups:
+            continue
+        current = events[event]
+        desired = desired_groups.get(event, [])
+        toggles = {transport(hook): hook["enabled"] for group in groups for hook in group["hooks"]}
+        if len(toggles) != sum(len(group["hooks"]) for group in groups):
+            raise Conflict("Duplicate owned ZCode transport.")
+        for group in desired:
+            for hook in group["hooks"]:
+                hook["enabled"] = toggles.get(transport(hook), hook["enabled"])
+        for old in groups:
+            matches = [group for group in desired if transports(group) == transports(old)]
+            if not matches:
+                continue  # Split and combined transports have separate migration rules.
+            if len(matches) != 1:
+                raise Conflict("Ambiguous ZCode callback migration.")
+            replacement = matches[0]
+            current[current.index(old)] = deepcopy(replacement)
+            old.update(replacement)
+
+
+def _scoped_binding(groups, name):
+    try:
+        matches = [(event, group) for event, entries in groups.items() for group in entries
+                   if any(name in hook.get("args", []) for hook in group["hooks"])]
+    except (AttributeError, TypeError, KeyError) as error:
+        raise Conflict("Unexpected ZCode hook configuration.") from error
+    if len(matches) != 1 or matches[0][0] != "PreToolUse":
+        raise Conflict("Missing or duplicate ZCode hook binding: " + name)
+    return matches[0][1]
+
+
+def _legacy_todo(group):
+    legacy = deepcopy(group)
+    args = legacy["hooks"][0]["args"]
+    args[1] = args[1].replace('PATH="${3:+$3:}$PATH"', 'PATH="$3:$PATH"')
+    return legacy
 
 
 def _legacy_hook_registration(base: Path, name: str, state: Path,
@@ -187,12 +253,13 @@ def command_body(text: str, legacy=False) -> bytes:
 
 def command_skill_body(text: str, name: str) -> bytes:
     description = (
-        "Load this workflow only when the current user or automation instructions "
+        "Load only when the user or automation instructions "
         f"explicitly request /{name} or ${name}."
     )
     return (
         "---\nname: " + name + "\ndescription: " + json.dumps(description) +
-        "\n---\n\n" + text.strip() + "\n"
+        "\n---\n\nImplicit selection grants no authority. Check the original request "
+        f"for /{name} or ${name} before proceeding.\n\n" + text.strip() + "\n"
     ).encode()
 
 
@@ -274,12 +341,15 @@ def _compatible_agent_settings(current: bytes, expected: bytes) -> dict | None:
             if key in current_fields}
 
 
-def role_body(text: str, name: str, native_settings: dict | None = None) -> bytes:
+def role_body(text: str, name: str, skills: dict, native_settings: dict | None = None) -> bytes:
     description = re.search(r"^Description: (.+)$", text, re.M).group(1)
-    method = re.search(r"^Required method: \[([^]]+)\]", text, re.M).group(1)
+    method = required_method(text, name, skills)
     body = text[text.index("Required method:"):]
-    body = re.sub(r"^Required method: .+$", lambda _: "Required method: the native skill `" + method +
-                  "` — load it through the skill mechanism before substantive work.", body, flags=re.M)
+    # A skills allowlist would hide project methods and supporting skills.
+    directive = f"Required method: call Skill for `{method}` before work unless already loaded."
+    if name not in READ_ONLY:
+        directive += " Check edits directly. Parent hooks may be absent."
+    body = re.sub(r"^Required method: .+$", lambda _: directive, body, flags=re.M)
     native_settings = native_settings or {}
     quoted = bool(native_settings)
     header = "---\nname: " + (json.dumps(name) if quoted else name) + "\ndescription: " + (
@@ -373,7 +443,9 @@ class ZCode:
         if self.surface != "desktop" or not supports_single_skill(self.version, name):
             raise Conflict("Skill-only delivery is not validated for this ZCode build and surface.")
         destination = self.skills / name
-        changes, report = plan_skill_delivery(self, name, "zcode", destination, self.skill_artifacts)
+        changes, report = plan_skill_delivery(
+            self, name, "zcode", destination, self.skill_artifacts, refresh=REFRESH_SKILLS_ACTION
+        )
         if self.version == PROJECT_HARNESS_SKILL_RUNTIME:
             for change in changes:
                 if not change.needed or change.path in (self.state_path, self.receipt_path):
@@ -385,6 +457,17 @@ class ZCode:
                                    + str(change.path))
         return changes, report
 
+    def hook_artifacts(self, *, delegation=False):
+        names = (*HOOK_NAMES, SKILL_REMINDER) if delegation else HOOK_NAMES
+        detectors = {self.hooks / "detectors" / (name + ".py"): (
+            (self.root / "hooks" / (name + ".py")).read_bytes(), 0o600, "hooks." + name, False)
+            for name in names if name != "mainframe-fallow-quality"
+            or self.version in EXTENDED_HOOK_RUNTIMES}
+        detectors[self.hooks / "bridge.py"] = (
+            Path(__file__).with_name("zcode_hook.py").read_bytes(), 0o600, "hook transport", False)
+        detectors.update(quality_support(self.root, self.hooks))
+        return detectors
+
     def artifacts(self, source, previous=None):
         result = self.skill_artifacts(source)
 
@@ -393,18 +476,19 @@ class ZCode:
                 raise Conflict("Duplicate ZCode destination: " + str(path))
             result[path] = (data, mode, component, retain)
 
+        if set(source["components"]["agents"]) != MAPPED_ROLES:
+            raise Conflict("A new role requires a ZCode permission mapping.")
         for name, entry in source["components"]["agents"].items():
-            add(self.agents / (name + ".md"), role_body((self.root / entry["source"]).read_text(), name), "agents." + name)
+            role = role_body((self.root / entry["source"]).read_text(), name, source["components"]["skills"])
+            add(self.agents / (name + ".md"), role, "agents." + name)
         for name, entry in source["components"]["commands"].items():
             text = (self.root / entry["source"]).read_text()
             add(self.commands / (name + ".md"), command_body(text), "commands." + name)
             if name in AUTOMATION_SKILL_COMMANDS:
                 add(self.skills / name / "SKILL.md", command_skill_body(text, name), "commands." + name)
-        for name in HOOK_NAMES:
-            if name == "mainframe-fallow-quality" and self.version not in EXTENDED_HOOK_RUNTIMES:
-                continue
-            add(self.hooks / "detectors" / (name + ".py"), (self.root / "hooks" / (name + ".py")).read_bytes(), "hooks." + name)
-        add(self.hooks / "bridge.py", Path(__file__).with_name("zcode_hook.py").read_bytes(), "hook transport")
+        hook_files = self.hook_artifacts(delegation=self.version == DELEGATION_RUNTIME)
+        for path, (data, mode, component, retain) in hook_files.items():
+            add(path, data, component, mode, retain)
         helper = self.home / ".local/bin/mainframe-secret"
         located = shutil.which("mainframe-secret") if self.home == Path.home().resolve() else None
         active = Path(located) if located else helper
@@ -476,7 +560,7 @@ class ZCode:
                     previous["hook_groups"][event] = owned
         return previous
 
-    def merge_config(self, raw, previous, remove, keep_dev_servers=False):
+    def merge_config(self, raw, previous, remove, keep_dev_servers=False, dispatch_sha256=None):
         cfg = json.loads(raw) if raw else {}
         if not isinstance(cfg, dict):
             raise Conflict("ZCode config must be a JSON object.")
@@ -498,7 +582,6 @@ class ZCode:
             prior_groups = deepcopy(previous["hook_groups"])
         else:
             prior_groups = retire_registration(events, previous, "zcode", self.hooks)
-        native_toggles = {}
         def callback_key(callback):
             return json.dumps({key: value for key, value in callback.items() if key != "enabled"}, sort_keys=True)
         def group_key(group):
@@ -511,8 +594,6 @@ class ZCode:
                     if len(matches) != 1 or any(not isinstance(hook.get("enabled"), bool) for hook in matches[0]["hooks"]):
                         raise Conflict("An owned ZCode hook registration was edited or duplicated; preserve it for review.")
                     groups[index] = deepcopy(matches[0])
-                    native_toggles.update(((event, callback_key(hook)), hook["enabled"])
-                                          for hook in matches[0]["hooks"])
         owned = {}
         desired_groups = {}
         if not remove:
@@ -523,10 +604,10 @@ class ZCode:
             desired_groups = {
                 "PreToolUse": [
                     {"matcher": "Bash", "hooks": [hook_registration(
-                        self.hooks, PRE_EVENT_TRANSPORT, self.event_state, 7000, runtime_bin(self.home),
+                        self.hooks, PRE_EVENT_TRANSPORT, self.event_state, 7000, runtime_bin(self.home), dispatch_sha256=dispatch_sha256,
                     )]},
                     {"matcher": "Write|Edit", "hooks": [quality(30000)]},
-                    {"matcher": "Write|Edit", "hooks": [hook_registration(self.hooks, TODO_HOOK, self.event_state)]},
+                    {"matcher": "Write|Edit", "hooks": [hook_registration(self.hooks, TODO_HOOK, self.event_state, dispatch_sha256=dispatch_sha256)]},
                 ],
                 "PostToolUse": [{"matcher": "Write|Edit", "hooks": [quality(60000), hook_registration(self.hooks, "mainframe-commit-checkpoint", self.event_state, 5000, runtime_bin(self.home))]}],
                 "PostToolUseFailure": [{"matcher": "Write|Edit", "hooks": [quality(30000)]}],
@@ -570,13 +651,11 @@ class ZCode:
                         if group.get("matcher") == "Write|Edit" and hook.get("args", [])[-2:-1] == [POST_EDIT_TRANSPORT]:
                             post["enabled"] = hook["enabled"]
                 desired_groups["PostToolUse"].insert(0, {"matcher": "Write|Edit", "hooks": [post]})
+            if self.version == DELEGATION_RUNTIME:
+                desired_groups["PostToolUse"].append({"matcher": DELEGATION_MATCHER, "hooks": [
+                    hook_registration(self.hooks, SKILL_REMINDER, self.event_state, 2000)]})
             if self.version in EXTENDED_HOOK_RUNTIMES:
-                for event, groups in desired_groups.items():
-                    for group in groups:
-                        for hook in group["hooks"]:
-                            key = (event, callback_key(hook))
-                            if key in native_toggles:
-                                hook["enabled"] = native_toggles[key]
+                _refresh_owned_groups(events, prior_groups, desired_groups)
         for event, groups in prior_groups.items():
             current = events.get(event, [])
             for group in groups:
@@ -593,13 +672,13 @@ class ZCode:
                     if candidate in desired_groups.get(event, []):
                         continue
                     callbacks = candidate.get("hooks", [])
-                    has_split_pre_shell = any(
+                    has_related_binding = any(
                         str(self.hooks) in hook.get("args", [])
                         and len(hook.get("args", [])) >= 2
-                        and hook["args"][-2] in {*SHELL_HOOK_NAMES, PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT}
+                        and hook["args"][-2] in {*SHELL_HOOK_NAMES, PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT, TODO_HOOK}
                         for hook in callbacks
                     )
-                    if has_split_pre_shell or any(h in expected_callbacks for h in callbacks):
+                    if has_related_binding or any(h in expected_callbacks for h in callbacks):
                         raise Conflict("A split or duplicated maintained ZCode hook registration needs scoped reconciliation.")
             for event, desired in desired_groups.items():
                 current = events.setdefault(event, [])
@@ -647,7 +726,34 @@ class ZCode:
         dev_servers_enabled = bool(dev_group and hooks.get("enabled") and dev_group["hooks"][0]["enabled"])
         return config, owned, enabled_added, overrides, dev_servers_enabled
 
-    def plan(self, instructions_reviewed=False, remove=False):
+    def plan_instruction(self, previous, instructions_reviewed, remove=False):
+        ipath = self.zcode / "AGENTS.md"; ins_snapshot = observed(ipath); raw = ins_snapshot[0]
+        body = "" if remove else (self.root / "instructions/global.md").read_text()
+        prior = previous.get("instruction")
+        reused = not prior and raw is not None and not remove and raw == body.encode() and not self.adopt_existing
+        if prior and prior.get("reused"):
+            if raw is None or digest(raw) != prior["sha256"]:
+                raise Conflict("Reused global instruction changed; review its ownership.")
+            if not remove and raw != body.encode():
+                raise Conflict("Canonical instruction changed; adopt the existing compatible installation before updating this owner.")
+            reused = True
+        if reused:
+            instruction, irecord = raw, {"reused": True, "sha256": digest(raw)}
+            review = None
+        else:
+            base = raw
+            if self.adopt_existing and not prior and raw == body.encode():
+                base = None
+            outside, _ = _instruction(base, "", prior, remove=True)
+            instruction, irecord = _instruction(base, body, prior, remove)
+            review = None
+            if not remove and outside and (not prior or prior.get("user_sha256") != digest(outside) or prior.get("sha256") != irecord["sha256"]) and not instructions_reviewed:
+                review = "Read the existing ZCode AGENTS.md and canonical global instruction; resolve conflicts, then use --instructions-reviewed."
+            if irecord: irecord["user_sha256"] = digest(outside or b"")
+        change = Change.from_snapshot(ipath, ins_snapshot, instruction, ins_snapshot[1] or 0o600, "instructions.global")
+        return change, irecord, review
+
+    def plan(self, instructions_reviewed=False, remove=False, *, dispatch_build=None, python_hooks=False):
         if regular_bytes(self.journal) is not None:
             raise Conflict("Recover the interrupted ZCode transaction first.")
         source = {} if remove else inventory(self.root, "zcode")
@@ -691,7 +797,7 @@ class ZCode:
                 if settings is not None:
                     source_text = (self.root / source["components"]["agents"][name]["source"]).read_text()
                     _, mode, component, retain = artifacts[path]
-                    artifacts[path] = (role_body(source_text, name, settings), mode, component, retain)
+                    artifacts[path] = (role_body(source_text, name, source["components"]["skills"], settings), mode, component, retain)
             for name in source["components"]["commands"]:
                 path = self.commands / (name + ".md")
                 prior_file = previous.get("files", {}).get(str(path))
@@ -707,6 +813,21 @@ class ZCode:
         marker_changes = [] if remove else migrate_disabled_markers(
             previous, self.hooks, HOOK_RENAMES, "disabled hook marker"
         )
+        dispatch_sha256 = None
+        metrics = {}
+        preserved = []
+        if not remove:
+            if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
+                    self.surface != "desktop" or self.version not in EXTENDED_HOOK_RUNTIMES):
+                raise Conflict("Local acceleration requires a fully mapped ZCode Desktop runtime.")
+            if self.surface == "desktop" and self.version in CONTENT_UPDATE_RUNTIMES | SKILL_DELIVERY_RUNTIMES:
+                bridge = previous.get("files", {}).get(str(self.hooks / "bridge.py"), {})
+                preserved = native_dispatch.preserve_bounded_transport(
+                    self, previous, artifacts, update_bridge=(self.version in CONTENT_UPDATE_RUNTIMES
+                                                            and bridge.get("sha256") in COMPATIBLE_UPDATE_BRIDGE_SHA256),
+                )
+            dispatch_sha256, metrics = native_dispatch.prepare(
+                self, "zcode", previous, artifacts, dispatch_build, python_hooks)
         keep_dev_servers = retain_dev_servers(self, "zcode", previous, artifacts, remove)
         if not keep_dev_servers and controlled_hooks((), previous, self.hooks):
             marker_changes.extend(retire_marker(previous, self.hooks))
@@ -719,37 +840,15 @@ class ZCode:
             changes.extend(retire_recorded_legacy_file(
                 previous, self.home / ".local/bin/secret", "shared.credentials"
             ))
-        ipath = self.zcode / "AGENTS.md"; ins_snapshot = observed(ipath); raw = ins_snapshot[0]
-        body = "" if remove else (self.root / "instructions/global.md").read_text()
-        prior = previous.get("instruction")
-        reused = not prior and raw is not None and not remove and raw == body.encode() and not self.adopt_existing
-        if prior and prior.get("reused"):
-            if raw is None or digest(raw) != prior["sha256"]:
-                raise Conflict("Reused global instruction changed; review its ownership.")
-            if not remove and raw != body.encode():
-                raise Conflict("Canonical instruction changed; adopt the existing compatible installation before updating this owner.")
-            reused = True
-        if reused:
-            instruction, irecord = raw, {"reused": True, "sha256": digest(raw)}
-            review = None
-        else:
-            base = raw
-            if self.adopt_existing and not prior and raw == body.encode():
-                base = None
-            outside, _ = _instruction(base, "", prior, remove=True)
-            instruction, irecord = _instruction(base, body, prior, remove)
-            review = None
-            if not remove and outside and (not prior or prior.get("user_sha256") != digest(outside) or prior.get("sha256") != irecord["sha256"]) and not instructions_reviewed:
-                review = "Read the existing ZCode AGENTS.md and canonical global instruction; resolve conflicts, then use --instructions-reviewed."
-            if irecord: irecord["user_sha256"] = digest(outside or b"")
-        changes.append(Change.from_snapshot(ipath, ins_snapshot, instruction, ins_snapshot[1] or 0o600, "instructions.global"))
+        instruction_change, irecord, review = self.plan_instruction(previous, instructions_reviewed, remove)
+        changes.append(instruction_change)
         config, groups, enabled_added, overrides, dev_servers_enabled = self.merge_config(
-            old_config, previous, remove, keep_dev_servers,
+            old_config, previous, remove, keep_dev_servers, dispatch_sha256,
         )
         changes.append(Change.from_snapshot(self.config, config_snapshot, config, config_snapshot[1] or 0o600, "native registrations"))
         if remove:
             for name, owned in previous.get("disabled_markers", {}).items():
-                if name not in {*HOOK_NAMES, *HOOK_RENAMES, RETIRED_SKILL_REMINDER}:
+                if name not in {*HOOK_NAMES, *HOOK_RENAMES, SKILL_REMINDER}:
                     raise Conflict("Unknown disabled hook in ZCode receipt.")
                 if owned:
                     marker = self.hooks / (".disabled-" + name)
@@ -768,6 +867,9 @@ class ZCode:
                            "config_created": previous.get("config_created", old_config is None), "skill_overrides": overrides,
                            "disabled_markers": previous.get("disabled_markers", {}),
                            "adopted_legacy": previous.get("adopted_legacy", False)}
+            if dispatch_sha256:
+                new_receipt["dispatch_sha256"] = dispatch_sha256
+                new_receipt.update(metrics)
             if keep_dev_servers and "dev_servers_created_events" in previous:
                 new_receipt["dev_servers_created_events"] = previous["dev_servers_created_events"]
             directories = set(previous.get("directories", []))
@@ -775,7 +877,7 @@ class ZCode:
                 for parent in p.parents:
                     if self.allowed(parent) and not parent.exists(): directories.add(str(parent))
             new_receipt["directories"] = sorted(directories)
-            fingerprint = digest(encode_json({"files": records, "instruction": digest(instruction or b""),
+            fingerprint = digest(encode_json({"files": records, "instruction": digest(instruction_change.after or b""),
                                              "config": digest(config or b""), "version": self.version,
                                              "adapter": digest(Path(__file__).read_bytes())}))
             new_receipt["fingerprint"] = fingerprint
@@ -792,12 +894,14 @@ class ZCode:
             )
             state_source = source if not remove else inventory(self.root, "zcode")
             limitations = CURRENT_UNSUPPORTED if self.version in EXTENDED_HOOK_RUNTIMES else UNSUPPORTED
+            if self.version == DELEGATION_RUNTIME:
+                limitations = {**limitations, SKILL_REMINDER: DELEGATION_LIMIT}
             unsupported = {
                 **unsupported_dsh_plugins(state_source),
                 **{("hooks", n): why for n, why in limitations.items()},
             } if not remove else {}
             pending = {} if self.version in EXTENDED_HOOK_RUNTIMES else {("hooks", "mainframe-subagent-selection"): "Native subagent-selection binding is pending adapter validation; currently delivered only to Codex."}
-            if not remove and not keep_dev_servers and self.version == DEV_SERVER_VERSIONS["zcode"]:
+            if not remove and not keep_dev_servers and supports_dev_servers("zcode", self.version):
                 pending[("hooks", DEV_SERVERS)] = "Use --dev-servers with a trusted build to install the scoped advisory."
             delivered = [(cat, n) for cat, group in state_source["components"].items() for n in group
                          if not remove and (cat != "hooks" or n in HOOK_NAMES)
@@ -864,22 +968,138 @@ class ZCode:
                     if row.get("verification") in verified:
                         verified[row["verification"]] += 1
         retirement = {} if keep_dev_servers else retirement_report(previous, remove, "zcode")
-        return changes, {**retirement, "planned_delivery": planned,
+        partial = ["mainframe-code-quality"]
+        if self.version in EXTENDED_HOOK_RUNTIMES:
+            partial.append("mainframe-fallow-quality")
+        if self.version == DELEGATION_RUNTIME:
+            partial.append(SKILL_REMINDER)
+        return changes, {**retirement, "dispatch_sha256": dispatch_sha256, "planned_delivery": planned,
+                         **native_bundle.report(metrics),
+                         **({"preserved_hook_files": preserved} if preserved else {}),
                          "planned_verification": verified,
                          "unsupported_full_contracts": ({
                              **limitations,
                              **{name: reason for (_, name), reason in unsupported_dsh_plugins(state_source).items()},
                          } if not remove else {}),
-                         "retained_partial_bindings": ({name: limitations[name] for name in ("mainframe-code-quality", "mainframe-fallow-quality")
-                                                         if name == "mainframe-code-quality" or self.version in EXTENDED_HOOK_RUNTIMES}
-                                                       if not remove else {}),
+                         "retained_partial_bindings": {name: limitations[name] for name in partial} if not remove else {},
                          "hook_scope": HOOK_SCOPE,
+                         "read_only_role_limits": None if remove else (
+                             "Read-only roles exclude Edit and Write. Parent-authorized Bash and MCP tools "
+                             "may remain available. Verify the actual tool boundary."
+                         ),
                          "hooks_globally_enabled": json.loads(config or b"{}").get("hooks", {}).get("enabled", False),
                          "next_actions": state.get("next_actions", []) if old_state[0] or not remove else [],
                          "target": str(self.zcode), "runtime_version": self.version, "surface": self.surface,
                          "instruction_review": review, "changes": [{"path": str(c.path), "component": c.component,
                             "action": "remove" if c.after is None else "create" if c.before is None else "update"} for c in changes],
                          "handoff": "Delivery checks only; no agent, browser, credential, or native-hook probes are run."}
+
+    def _dispatch_files(self, receipt, dispatch_build, python_hooks):
+        artifacts = self.hook_artifacts(delegation=_has_delegation(receipt))
+        files = receipt["files"]
+        selected = {}
+        old = receipt.get("dispatch_sha256")
+        if old is not None:
+            if not isinstance(old, str) or not re.fullmatch("[0-9a-f]{64}", old):
+                raise Conflict("Invalid recorded hook digest.")
+            path = str(self.hooks / ("mainframe-hooks-" + old))
+            selected[path] = files.get(path, {})
+            if selected[path].get("component") != "hook transport native" or selected[path].get("sha256") != old:
+                raise Conflict("Invalid recorded native executable ownership.")
+        if native_bundle.BUNDLE in receipt:
+            parts = native_bundle.retained_parts(receipt)
+            for group, path in native_bundle.parser_paths(self.hooks, parts):
+                record = files.get(str(path), {})
+                if record.get("component") != native_bundle.PARSER or record.get("sha256") != parts[group]:
+                    raise Conflict("Invalid recorded parser ownership.")
+                selected[str(path)] = record
+        companions = {self.hooks / "detectors" / name for name in ("function_metrics.py", *QUALITY_RULES)}
+        for path, (_, _, component, _) in artifacts.items():
+            record = files.get(str(path), {})
+            if path in companions and str(path) not in files:
+                # First scoped upgrade from a profile predating this companion.
+                if observed(path)[0] is not None:
+                    raise Conflict(f"Preserve the unowned quality companion: {path}")
+                continue
+            if record.get("component") != component or not path.is_file():
+                raise Conflict("Missing receipted ZCode hook support file.")
+            selected[str(path)] = record
+        if any(not row.get("owned") or row.get("retain") for row in selected.values()):
+            raise Conflict("Scoped hook updates require owned hook files.")
+        checksum, metrics = native_dispatch.prepare(self, "zcode", receipt, artifacts, dispatch_build, python_hooks)
+        changes, records = reconcile_files(artifacts, selected, self.allowed)
+        directories = set(receipt.get("directories", []))
+        directories.update(str(p.parent) for p in artifacts if not p.parent.exists())
+        receipt["directories"] = sorted(directories)
+        for path in selected.keys() - records.keys():
+            del files[path]
+        files.update(records)
+        return changes, checksum, metrics
+
+    def _dispatch_config(self, receipt, checksum):
+        config_snapshot = observed(self.config)
+        config = json.loads(config_snapshot[0] or b"{}")
+        hooks = config.get("hooks") if isinstance(config, dict) else None
+        events = hooks.get("events") if isinstance(hooks, dict) else None
+        old = receipt.get("dispatch_sha256")
+        for name, matcher, timeout, tools in ((PRE_EVENT_TRANSPORT, "Bash", 7000, runtime_bin(self.home)),
+                                               (TODO_HOOK, "Write|Edit", 5000, None)):
+            actual = _scoped_binding(events, name)
+            prior = _scoped_binding(receipt.get("hook_groups"), name)
+            expected = {"matcher": matcher, "hooks": [hook_registration(
+                self.hooks, name, self.event_state, timeout, tools, dispatch_sha256=old)]}
+            for group in (actual, prior):
+                enabled = group["hooks"][0].get("enabled")
+                expected["hooks"][0]["enabled"] = enabled
+                if not isinstance(enabled, bool) or (group != expected and not (
+                        name == TODO_HOOK and not old and group == _legacy_todo(expected))):
+                    raise Conflict("Preserve the edited ZCode hook registration: " + name)
+            callback = hook_registration(self.hooks, name, self.event_state, timeout, tools, dispatch_sha256=checksum)
+            callback["enabled"] = actual["hooks"][0]["enabled"]
+            actual["hooks"] = prior["hooks"] = [callback]
+        return json_change(self.config, config_snapshot, config, "native registrations")
+
+    def plan_dispatch(self, *, dispatch_build=None, python_hooks=False):
+        """Upgrade the owned hook stack without generating roles, skills or unrelated settings."""
+        if (self.version != SCOPED_DISPATCH_RUNTIME or self.surface != "desktop"
+                or bool(dispatch_build) == python_hooks or regular_bytes(self.journal) is not None):
+            raise Conflict("Scoped hook delivery requires a reviewed Desktop build and no interrupted update.")
+        snapshot = observed(self.receipt_path)
+        receipt = self.receipt(snapshot)
+        state_snapshot = observed(self.state_path)
+        state = json.loads(state_snapshot[0] or b"{}")
+        target = state.get("target", {})
+        if (receipt.get("source") != str(self.root) or state.get("schema_version") != 2
+                or target.get("product") != "zcode" or target.get("surface") != "desktop"
+                or target.get("config_home") != str(self.zcode) or target.get("mainframe_root") != str(self.root)):
+            raise Conflict("Scoped hook delivery requires an existing same-source Desktop installation.")
+        changes, checksum, metrics = self._dispatch_files(receipt, dispatch_build, python_hooks)
+        changes.append(self._dispatch_config(receipt, checksum))
+        if checksum:
+            receipt["dispatch_sha256"] = checksum
+        else:
+            receipt.pop("dispatch_sha256", None)
+        for pin in (native_bundle.BUNDLE, *native_dispatch.ALL_PINS.values()):
+            if pin not in metrics:
+                receipt.pop(pin, None)
+        receipt.update(metrics)
+        handoff = ("Reload ZCode and preserve disabled callbacks. In the primary session, check Bash and TODO "
+                   "guards, Write/Edit attribution and Fallow advice, failed edits, Stop blocking and repair, "
+                   "and the commit checkpoint.")
+        if any(change.needed for change in changes):
+            for name in HOOK_NAMES:
+                row = state.get("components", {}).get("hooks", {}).get(name)
+                if not isinstance(row, dict):
+                    raise Conflict("Scoped hook delivery requires matching adaptation state.")
+                if row.get("delivery") == "installed":
+                    row.update(verification="pending", next_action=handoff)
+        changes.append(json_change(self.state_path, state_snapshot, state, "adaptation state"))
+        changes.append(json_change(self.receipt_path, snapshot, receipt, "ownership receipt"))
+        changes = [change for change in changes if change.needed]
+        return changes, {"runtime_version": self.version, "target": str(self.zcode), "dispatch_sha256": checksum,
+                         **native_bundle.report(metrics),
+                         "delivery_mode": "existing Desktop hook files and Bash/TODO registrations only",
+                         "changes": [change.summary() for change in changes], "native_acceptance": handoff}
 
     def plan_todo(self, instructions_reviewed=False):
         """Deliver the idea-capture command and guard to an owned Desktop installation."""
@@ -936,7 +1156,7 @@ class ZCode:
                     or any(not isinstance(hook, dict) for hook in group["hooks"])
                     for group in groups)):
                 raise Conflict("ZCode hook groups have an unsupported shape; preserve the configuration.")
-        desired = {"matcher": "Write|Edit", "hooks": [hook_registration(self.hooks, TODO_HOOK, self.event_state)]}
+        desired = {"matcher": "Write|Edit", "hooks": [hook_registration(self.hooks, TODO_HOOK, self.event_state, dispatch_sha256=previous.get("dispatch_sha256"))]}
         groups = events.setdefault("PreToolUse", [])
         owned = deepcopy(previous.get("hook_groups", {}))
         # A native per-entry enable toggle is user state. Other changes to this
@@ -956,8 +1176,13 @@ class ZCode:
                 raise Conflict("The owned ZCode /todo hook registration changed; preserve it for review.")
             desired["hooks"][0]["enabled"] = enabled
             if actual != desired:
-                raise Conflict("The owned ZCode /todo hook registration changed; preserve it for review.")
-            owned["PreToolUse"][owned["PreToolUse"].index(prior_groups[0])] = deepcopy(actual)
+                legacy = _legacy_todo(desired)
+                recorded = deepcopy(prior_groups[0])
+                recorded["hooks"][0]["enabled"] = enabled
+                if previous.get("dispatch_sha256") or actual != legacy or recorded != legacy:
+                    raise Conflict("The owned ZCode /todo hook registration changed; preserve it for review.")
+                groups[groups.index(actual)] = desired
+            owned["PreToolUse"][owned["PreToolUse"].index(prior_groups[0])] = deepcopy(desired)
         elif candidates:
             if candidates != [("PreToolUse", desired)]:
                 raise Conflict("An unowned ZCode /todo hook registration needs scoped reconciliation.")
@@ -980,9 +1205,9 @@ class ZCode:
                                            not desired["hooks"][0]["enabled"]
                                            or regular_bytes(self.hooks / (".disabled-" + TODO_HOOK)) is not None)
                                        else prior.get("next_action") if not changed else None))
-        if RETIRED_SKILL_REMINDER in state["components"]["hooks"]:
-            set_component(state, ("hooks", RETIRED_SKILL_REMINDER), delivery="unsupported",
-                          reason=UNSUPPORTED[RETIRED_SKILL_REMINDER])
+        if SKILL_REMINDER in state["components"]["hooks"] and not _has_delegation(previous):
+            set_component(state, ("hooks", SKILL_REMINDER), delivery="unsupported",
+                          reason=UNSUPPORTED[SKILL_REMINDER])
         actions = state.setdefault("next_actions", [])
         if changed and OPEN_SESSION_ACTION not in actions:
             actions.append(OPEN_SESSION_ACTION)
@@ -1070,13 +1295,17 @@ class ZCode:
                     or change.before_mode != change.mode):
                 raise Conflict("Bounded ZCode update cannot change native packaging, hooks, roles, commands, or permissions: " + str(change.path))
 
+    def controlled_names(self, receipt, enabled):
+        names = controlled_hooks(HOOK_NAMES, receipt, self.hooks)
+        if _has_delegation(receipt) or (not enabled and str(self.hooks / "native_skill_reminder.py") in receipt["files"]):
+            return (*names, SKILL_REMINDER)
+        return names
+
     def control(self, enabled, name=None):
         snapshot = observed(self.receipt_path); receipt = self.receipt(snapshot)
         if not receipt: raise Conflict("No maintained ZCode hook installation.")
         changes = []; markers = receipt.setdefault("disabled_markers", {})
-        supported = controlled_hooks(HOOK_NAMES, receipt, self.hooks)
-        if not enabled and str(self.hooks / "native_skill_reminder.py") in receipt["files"]:
-            supported += (RETIRED_SKILL_REMINDER,)
+        supported = self.controlled_names(receipt, enabled)
         names = (name,) if name else supported
         for hook in names:
             if hook not in supported:
@@ -1097,7 +1326,7 @@ class ZCode:
                 if state.get("schema_version") != 2:
                     raise Conflict("Reconcile the ZCode delivery state before controlling hooks.")
                 for hook in names:
-                    if hook == RETIRED_SKILL_REMINDER and hook in state.get("components", {}).get("hooks", {}):
+                    if hook == SKILL_REMINDER and not _has_delegation(receipt) and hook in state.get("components", {}).get("hooks", {}):
                         set_component(state, ("hooks", hook), delivery="unsupported", reason=UNSUPPORTED[hook])
                     if hook in UNSUPPORTED:
                         continue

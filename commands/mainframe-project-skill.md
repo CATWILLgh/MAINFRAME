@@ -1,39 +1,30 @@
 # Initialize or evolve the current project's skill
 
-This is a user-invocable command. Execute it only because the current invocation explicitly selected it. It takes no arguments and operates only on the current project.
+Run only on explicit invocation without arguments. Create or reconcile one
+evolving engineering skill for the current project. Identify it by recurring
+method and cross-task knowledge, regardless of name or layout.
 
-Converge the project's evolving engineering skill to one useful current state. Initialize it when absent, update stale or incomplete content when present, and add supporting structure only when durable evidence requires it. Do not create a second baseline merely because an existing one uses a different name or structure.
+## Locate the effective owners
 
-## Resolve the project and native harness
+Resolve project and worktree from the active workspace and version control.
+Trace applicable global (read-only), root and nested instructions, includes,
+generated sources, project skill roots and declarations. Never search home,
+other projects or products, archives, backups, caches or Trash. Reuse current
+native evidence. Check official documentation for uncertain or version-sensitive
+discovery, metadata, precedence, reload or validation.
 
-Resolve the exact current project root from the active workspace and
-version-control boundary. Use current official documentation when discovery,
-metadata, precedence, reload, or validation behavior is uncertain or
-version-sensitive; reuse adequate current native evidence. Inspect only the
-global sources that actually affect this project and preserve them as a
-read-only baseline.
+Preserve tracked, ignored and split ownership. Edit canonical sources. Keep
+focused skills distinct. Use instructions, tracked files, ignore rules and
+native roots to establish policy for new skills and instructions. If Git
+sharing remains undecided, ask before creating the skill or instruction or
+changing ignore rules. Continue independent work in scope. Never guess or change global config.
 
-Within the current project, reconstruct the effective root and relevant nested instruction chain, native project skill roots, declared project skills, includes, and generated ownership. Do not scan the home directory, other repositories, archives, backups, caches, Trash, or another product's configuration.
+Keep compatible IDs. For new skills use a stable native identifier based on
+project identity, normally `<project-id>-engineering`.
 
-Find an existing evolving baseline by responsibility rather than filename: it supplies the project's recurring engineering method and maintains verified project knowledge across substantive tasks. Distinguish it from focused skills that own one domain such as interface design, external evidence, infrastructure, or release operations.
+## Keep the entrypoint small
 
-## Preserve project ownership
-
-Preserve the existing Git and harness ownership of every discovered skill:
-
-- keep a tracked shared skill tracked;
-- keep a locally ignored skill ignored;
-- keep focused skills separate when their triggers and knowledge owners are distinct;
-- update the canonical project source rather than a generated or installed copy.
-
-When no evolving baseline exists, determine the policy for agent-owned project files from the current project's effective instructions, tracked files, ignore rules, and established native skill root. Follow a clear tracked or ignored policy. If the project has no policy and choosing would decide whether the skill is shared through Git or remains local to this checkout, stop on that one ownership decision instead of changing `.gitignore`, `.git/info/exclude`, project instructions, or global configuration by guesswork.
-
-Use a stable native-compatible identifier derived from the project's established identity, normally `<project-id>-engineering`. Do not rename an existing compatible skill merely to match this default.
-
-## Keep the entrypoint small and route supporting material
-
-Start a small baseline with this structure; extend it when the current project's
-verified knowledge already justifies supporting files:
+Start with two files and extend only for verified needs.
 
 ```text
 <native-mainframe-project-skill-root>/<mainframe-project-skill-id>/
@@ -79,37 +70,58 @@ After editing, validate structure, links, resources, discovery, and existing
 Git ownership.
 ```
 
-For a software project, initialize or reconcile a compact verification map using `mainframe-testing` and its `references/strategy.md` when available. Reuse and link the existing owner; otherwise place the minimal supported map in the project knowledge reference. Connect each established material guarantee to its test level and real boundary, owning tests/runnable command, local or CI job/event, and acceptance condition or evidence gap. Inspect current project evidence within this command’s scope; mark unknown or absent checks instead of inventing them or claiming full coverage. For established analyzers, link their purpose, scope, configuration/command and dependency owner using the testing skill’s small tool profiles; record missing capabilities without installing tools during skill initialization. Do not create tests, pipelines, services, empty level sections or a second map as part of skill initialization. Maintain changed entries during later authorized engineering work; read-only work proposes corrections. Keep the shared strategy in the testing skill rather than copying it into every project skill.
+## Route knowledge to the narrowest owner
 
-Create `references/project-knowledge.md` with the title `# Verified <project-name> project knowledge` and only directly supported entries. Each fact states its practical consequence and links to the evidence or source needed to judge it. When material has several distinct readers or tasks, split it into focused references now and route them from the short index; do not require every task to read every reference. Use headings only for real knowledge. If initialization finds no decision-changing fact beyond identity and source ownership, state that rather than inventing content.
+Title `references/project-knowledge.md` with `# Verified <project-name> project knowledge`.
+Give each supported fact its consequence and evidence link. Split distinct
+tasks or audiences into focused references with reading triggers. If only
+identity and source ownership are known, say so. Omit empty sections.
 
-## Update and extend deliberately
+Use current instructions, invocation, canonical files and reproducible
+observations. Decisions establish direction, source establishes implementation
+and observed checks support only their tested boundary. Record material gaps.
+Never import another project's skill, memory, transcript, archive or historic
+index as project truth. Surface conflicts with the harness or maintained
+knowledge. Resolve material decisions before correcting the responsible owner.
 
-Use the current invocation, effective project instructions, current canonical project files, and reproducible observations as evidence. Do not import another repository's skill, native memory, transcript, archive, or historical agent index as current project truth.
+Keep shared project method in the entrypoint, cross-task facts behind the
+map, domain method in focused skills and useful deterministic checks in
+scripts. Avoid duplicates and repository-shaped catalogs.
+Where relevant, link the verified owners of database invariants and outbound
+API dispatch so new paths reuse existing transaction and quota controls.
 
-Keep these states distinct in maintained knowledge:
+For software, use `mainframe-testing` and its `references/strategy.md` when
+available. Link and reconcile the existing verification map or start one
+in project knowledge. Connect established guarantees to levels, boundaries,
+owning tests and commands, local or CI jobs and events, acceptance or gaps.
+Using the testing skill's tool profiles, link existing analyzer purpose,
+scope, config, command and dependency owner. Record missing capabilities.
+Create no tests, pipelines, services, tool installations or duplicate strategy.
+Maintain relevant entries during authorized work. Propose read-only corrections.
 
-- a user decision defines accepted direction but does not prove implementation;
-- implemented behavior requires current source inspection;
-- verified behavior names the smallest observed check and its boundary;
-- an unknown records a consequential gap without guessing.
+## Bind, validate and report
 
-Put shared project method in the baseline `SKILL.md`; stable cross-task knowledge behind its short knowledge index; genuinely domain-specific method in an existing focused skill; and a useful deterministic orientation check in a script. Preserve and use existing supporting files before adding another owner. Do not copy component documentation into a growing catalog or build structure merely to mirror the repository tree.
+Reconcile one short reference in the effective project-root instructions.
+Adapt identity and path to the project.
 
-When several project skills already evolve, update the narrowest existing owner. Do not merge focused skills into the baseline or copy the same rule into several descriptions. When a durable fact conflicts with the effective harness or another maintained entry, surface the exact conflict and correct only the established owner after any material user decision.
+> For substantive work or discussion, use `<skill-id>` at
+> `<native-project-path>/SKILL.md` when available and relevant. Apply its
+> references and maintain durable knowledge during authorized work without
+> another invocation. Return proposed corrections for read-only tasks.
 
-## Bind, validate, and report
+Reuse a native shared root. Keep ignored skills optional in tracked guidance.
+Add only the current product's thin bridge if needed. If no root exists, create
+the smallest native project instruction after resolving ownership. Never bind
+globally or duplicate across layers.
 
-Locate the current product's effective project-root instruction owner inside the resolved project. Add or reconcile one short use-and-maintain reference so a fresh session knows both when to load the skill and when to evolve it. Adapt this binding to the verified identity and native path:
+Validate metadata, links, executable resources, project confinement, Git
+ownership and effective binding. Trace a representative question to the right
+source or check, and a durable correction to its owner without reinvocation.
+Check read-only proposals and no edits for unchanged knowledge. Reuse native
+catalog and load evidence. Use a fresh session only for unresolved discovery.
+Catalog presence alone proves no decision. Report unreliable discovery without
+substituting a global install.
 
-> For substantive project work or discussion, use `<skill-id>` at `<native-project-path>/SKILL.md` when available and project-specific knowledge can affect the decision. Apply its relevant references and maintain durable findings or corrections during authorized work; do not wait for another command invocation. Read-only assignments return proposed corrections.
-
-Reference the stable identity and path; keep detailed maintenance rules in the skill.
-
-Reuse an existing shared cross-agent root instruction when it is natively effective. If that instruction is tracked but the skill is intentionally local, make the binding conditional on local availability rather than making a clean checkout depend on an ignored file. Add a thin product-specific bridge only when the installed product cannot consume that owner directly. Do not create every product's conventional root file, add a global binding, or duplicate the reference across several instruction layers.
-
-If no effective root instruction exists, create the current product's smallest native project instruction only after resolving whether that project-owned file is tracked, ignored, or split. If the project's evidence does not decide that ownership and the choice would determine whether the instruction is shared through Git, stop on that one decision instead of guessing. Repeated invocation must update the same managed reference without adding duplicate lines or generated sections.
-
-Validate frontmatter or native metadata, links, executable resources, project confinement, Git ownership, and the actual root binding. Check that a representative project question reaches its relevant source owner or check, and that a durable correction reaches the existing knowledge owner without another command invocation. Also check that read-only work proposes a correction and work with no new durable knowledge leaves the skill unchanged. Reuse current native catalog and loading evidence when adequate; use a fresh session only for an unresolved discovery boundary. Catalog presence proves discovery, not useful decisions. If the product cannot expose a project skill reliably, return the exact limitation instead of installing a global copy as a substitute.
-
-Repeated invocation against unchanged project evidence must produce no semantic or structural churn. Return the skill path and ownership, whether it was initialized or reconciled, useful knowledge changes, binding/validation evidence, and material unresolved limitations. Omit empty categories.
+Require no structural or semantic churn on repeat. Report path, ownership,
+creation or reconciliation, knowledge changes, binding, validation and
+material limits.

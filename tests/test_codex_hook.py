@@ -14,6 +14,58 @@ from installer import codex_hook
 
 
 class HookStateTests(unittest.TestCase):
+    def test_compact_advice_uses_spare_space_without_reordering(self):
+        messages = ["a" * 1220 + " diagnostic", "short", "last"]
+        outputs = [{"hookSpecificOutput": {"additionalContext": m}} for m in messages]
+        result = codex_hook._combine_pre_shell(outputs, "PostToolUse")
+        self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "\n\n".join(messages))
+
+    def test_prior_advice_bounds_skill_reservation(self):
+        with patch.object(codex_hook, "_dispatch_data", side_effect=[
+            codex_hook._context("PreToolUse", "a" * 182), None
+        ]) as dispatch:
+            codex_hook._dispatch_combined(("mainframe-rg-short-replace", "mainframe-skill-reminder"),
+                                          self.state, dict(hook_event_name="PreToolUse", session_id="s", tool_use_id="op"))
+        self.assertEqual(dispatch.call_args.kwargs["budget"], codex_hook.MAX_MESSAGE_CHARS - 184)
+
+    def test_scoped_todo_bridge_keeps_older_reminder_callback(self):
+        # --todo replaces the bridge but preserves the previous reminder helper.
+        root = self.state.parent
+        (root / "skill_reminder.py").write_text(
+            'def advisory(data, state, hooks, detector, *, skill_roots=None, read_cwd=None):\n'
+            '    return "legacy method"\n')
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                   "tool_input": {"command": "rg -r name pattern . && pytest"}}
+        with patch.object(codex_hook, "ROOT", root), patch.object(
+            codex_hook, "_load_detector", return_value=SimpleNamespace(advisory_message=lambda _: "rg advice")
+        ), patch.object(codex_hook, "claim_event", return_value=True):
+            result = codex_hook._dispatch_data(codex_hook.PRE_EVENT_TRANSPORT, self.state, payload)
+        self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "rg advice\n\nlegacy method")
+
+    def test_replay_does_not_buy_extra_space_for_omitted_advice_or_bypass_a_guard(self):
+        (self.state.parent / "skill_reminder.py").write_text(
+            'def advisory(*args, budget=1600): return "testing" if budget >= 1590 else None\n')
+        payload = dict(hook_event_name="PreToolUse", tool_name="Bash", session_id="scope",
+                       tool_use_id="one", tool_input={"command": "rg -r value foo . && pytest"})
+        guards = {"mainframe-skill-reminder": object(), "mainframe-rg-short-replace": SimpleNamespace(advisory_message=lambda _: "rg correction"),
+                  "mainframe-secret-access": SimpleNamespace(decision_reason=lambda _: None)}
+        with patch.object(codex_hook, "ROOT", self.state.parent), patch.object(
+                codex_hook, "_load_detector", side_effect=guards.get):
+            def invoke():
+                return codex_hook._dispatch_data(codex_hook.PRE_EVENT_TRANSPORT, self.state, payload)
+            self.assertEqual(invoke()["hookSpecificOutput"]["additionalContext"], "rg correction")
+            self.assertIsNone(invoke())
+            guards["mainframe-secret-access"].decision_reason = lambda _: "stop"
+            self.assertEqual(invoke()["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_denial_preserves_skill_budget(self):
+        with patch.object(codex_hook, "_dispatch_data", return_value=codex_hook._deny("stop")) as dispatch:
+            output = codex_hook._dispatch_combined(
+                (*codex_hook.PRE_SHELL_HOOKS, "mainframe-skill-reminder"),
+                self.state, {"hook_event_name": "PreToolUse"})
+        self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(tuple(call.args[0] for call in dispatch.call_args_list), codex_hook.PRE_SHELL_HOOKS)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="mainframe-hook-state-test-")
         self.state = Path(self.temporary.name) / "state"
@@ -21,6 +73,42 @@ class HookStateTests(unittest.TestCase):
 
     def claim(self, scope="scope", operation="operation"):
         return codex_hook.claim_event({"session_id": scope, "tool_use_id": operation}, self.state)
+
+    def test_patch_review_and_remote_target_do_not_observe_local_edits(self):
+        data = {"session_id": "scope", "tool_use_id": "child", "parent_tool_use_id": "outer",
+                "tool_name": "apply_patch", "cwd": str(self.state.parent),
+                "tool_input": "*** Begin Patch\n*** Add File: .docs/todos/a.ts\n+hello\n*** End Patch"}
+        def invoke(name, event="PreToolUse", **fields):
+            payload = dict(data, hook_event_name=event, **fields)
+            return codex_hook.dispatch(name, self.state, io.BytesIO(json.dumps(payload).encode()))
+
+        with patch.object(codex_hook, "_cwd", return_value=None) as cwd, patch.object(codex_hook, "_load_detector") as load:
+            for name in ("mainframe-code-quality", "mainframe-fallow-quality"):
+                self.assertIsNone(invoke(name, review_only=True))
+            for name in ("mainframe-code-quality", "mainframe-fallow-quality", "mainframe-todo-limits",
+                         "mainframe-commit-checkpoint", codex_hook.POST_EDIT_TRANSPORT):
+                for event in ("PreToolUse", "PostToolUse"):
+                    self.assertIsNone(invoke(name, event, tool_target_is_remote=True))
+            cwd.assert_not_called()
+            load.assert_not_called()
+        with patch.object(codex_hook, "_load_detector") as load:
+            load.return_value.check_patch.return_value = "TODO guard"
+            self.assertIn("deny", str(invoke("mainframe-todo-limits", review_only=True)))
+        self.assertFalse(self.state.exists())
+
+    def test_intercepted_patch_uses_child_identity_and_workspace_owner(self):
+        owner = self.state.parent.resolve()
+        nested = owner / "nested"
+        nested.mkdir()
+        data = {"session_id": "scope", "tool_use_id": "child", "parent_tool_use_id": "outer",
+                "tool_name": "apply_patch", "cwd": str(nested), "workspace_cwd": str(owner),
+                "tool_target_is_remote": False, "hook_event_name": "PreToolUse",
+                "tool_input": "*** Begin Patch\n*** Add File: a.py\n+hello\n*** End Patch"}
+        with patch.object(codex_hook, "_load_detector") as load:
+            load.return_value.capture_before.return_value = SimpleNamespace(advisory=None)
+            codex_hook.dispatch("mainframe-code-quality", self.state, io.BytesIO(json.dumps(data).encode()))
+            self.assertEqual(load.return_value.capture_before.call_args.args,
+                             ("scope", str(owner), "child", [str(nested / "a.py")]))
 
     def test_concurrent_duplicate_delivery_has_one_claim(self):
         self.assertTrue(self.claim(operation="initialize"))
@@ -84,7 +172,7 @@ class HookStateTests(unittest.TestCase):
         self.assertLessEqual(len(output["hookSpecificOutput"]["additionalContext"]), 1600)
 
     def test_post_edit_combines_channels_and_isolates_scanner_failure(self):
-        data = {"hook_event_name": "PostToolUse", "tool_name": "apply_patch"}
+        data = dict(hook_event_name="PostToolUse", tool_name="apply_patch", session_id="s", tool_use_id="op")
         messages = ("Quality finding\n" + "q" * 1200,
                     "Fallow finding\n" + "f" * 1200,
                     "Commit checkpoint\n" + "c" * 1200)
@@ -111,7 +199,7 @@ class HookStateTests(unittest.TestCase):
             self.assertIn("Commit checkpoint", result)
 
     def test_post_edit_keeps_unicode_and_multiline_channel_prefixes_within_wire_budget(self):
-        data = {"hook_event_name": "PostToolUse", "tool_name": "apply_patch"}
+        data = dict(hook_event_name="PostToolUse", tool_name="apply_patch", session_id="s", tool_use_id="op")
         messages = [label + "\n" + "😀" * 1500 for label in ("QUALITY", "FALLOW", "CHECKPOINT")]
         with (patch.object(codex_hook, "_dispatch_quality", return_value=codex_hook._context("PostToolUse", messages[0])),
               patch.object(codex_hook, "_dispatch_fallow", return_value=codex_hook._context("PostToolUse", messages[1])),

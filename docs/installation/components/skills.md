@@ -8,6 +8,18 @@ Copy the approved resource tree of the listed skill, including directly referenc
 scripts, references, examples, and assets. Preserve stable identity, proactive
 trigger semantics, exclusions, relative links, and progressive disclosure.
 Nested resources belong to the skill; they are not separate components.
+Copy only the assigned notices from the repository's `LICENSES/` into each
+installed skill's `LICENSES/`, byte for byte. Include
+[Unslop](../../../THIRD_PARTY_NOTICES.md#frontend-design-references)
+for `mainframe-frontend`,
+[go-anything](../../../THIRD_PARTY_NOTICES.md#go-backend-migration)
+for `mainframe-go-backend`,
+[LeanREA and REA](../../../THIRD_PARTY_NOTICES.md#shipped-software-analysis)
+for `mainframe-leanrea` and [fast-anything](../../../THIRD_PARTY_NOTICES.md#rust-port-evaluation)
+for `mainframe-rust`. Adding or moving notices requires a supported package
+update. Markdown-only updates cannot do this. The ordinary receipt rules
+retire an older owned `LICENSE` only if unmodified.
+
 For `mainframe-openspec`, also prepare its
 [shared CLI](integrations.md#shared-openspec-cli) through the maintained installer.
 

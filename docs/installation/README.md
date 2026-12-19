@@ -1,17 +1,10 @@
 # Canonical installation guide
 
-This guide is the single maintained documentation route for adapting MAINFRAME
-from this repository into one agent product's global environment. It supports
-the executable bootstrap in [ADAPT-MAINFRAME.md](../../ADAPT-MAINFRAME.md); it is
-not itself global product payload.
-
-Use a maintained product installer when one exists. It translates canonical
-sources through maintained native mappings; the agent handles semantic conflicts,
-unexpected environments, current-surface discovery, and user activation handoffs.
-Keep adapter acceptance separate from routine installation under
-[verification.md](verification.md#routine-installation-and-adapter-validation). Keep
-generated content out of the source tree and never make a canonical component
-imitate one product.
+Use the [bootstrap](../../ADAPT-MAINFRAME.md) for installation. This
+repository-only guide routes product procedures and adapter development.
+The installer translates canonical sources. Resolve conflicts, unexpected
+environments, current-surface discovery and activation at the receiving
+product. Keep generated content outside the source tree.
 
 ## Authority map
 
@@ -31,8 +24,8 @@ table, use current evidence, and correct or escalate the actual owner.
 ## Progressive reading route
 
 For Codex Desktop or CLI, use the [Codex procedure](codex-installer.md). For
-ZCode Desktop, use the [ZCode procedure](zcode-installer.md). The selected
-executable route owns the complete installation pass.
+ZCode Desktop, use the [ZCode procedure](zcode-installer.md). For an ordinary
+installation follow only that procedure and the [verification boundary](verification.md#routine-installation-and-adapter-validation).
 
 For DeepSeek Harness, use the separate [plugin package guide](dsh-adapter.md).
 It covers source checks, independent `.tgz` archives, and profile installation
@@ -42,7 +35,9 @@ Products without a maintained installer require separately assigned adapter
 development. Use native pages to orient that work and to verify adapter
 behavior against the current product.
 
-Do not load the whole documentation tree for every component. Use this route:
+## Adapter development and acceptance
+
+For separately assigned adaptation, load only what the current decision needs.
 
 1. Read [process.md](process.md) once to establish how delivery and state work.
 2. Read [verification.md](verification.md) before assigning any final status.

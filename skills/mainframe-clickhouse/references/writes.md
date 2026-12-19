@@ -17,8 +17,8 @@ behind its back. Parameterize values and safely validate/quote identifiers.
 For a migration fixture, verify preservation and interpretation of existing
 synthetic rows, post-migration writes, and the relevant reader contract. Check
 reruns only when the migration promises idempotence; verify teardown touches
-only the owned fixture. These are acceptance criteria, not a requirement for
-production probes or transactional rollback.
+only the owned fixture. This fixture requires neither production probes nor
+transactional rollback.
 
 ## Ingestion and uncertain outcomes
 
@@ -32,9 +32,8 @@ not establish every replica's durability or downstream reader visibility.
 A network timeout, cancellation, or unknown insert status does not establish
 that nothing was written. Before retrying, check the engine, server version,
 deduplication settings/window, stable payload or token, and dependent-view
-behavior. ClickHouse insert deduplication is conditional and finite; it is not
-a universal exactly-once guarantee. `query_id` tracks a request; it is not an
-insert deduplication token. Reuse the established ingestion idempotency mechanism.
+behavior. Insert deduplication is conditional and finite. `query_id` tracks
+requests and cannot deduplicate inserts. Reuse ingestion idempotency controls.
 If the outcome cannot be distinguished safely, record it as uncertain and stop
 automatic retries rather than creating guessed duplicates.
 

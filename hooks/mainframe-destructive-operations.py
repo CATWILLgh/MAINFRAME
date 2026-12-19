@@ -39,14 +39,25 @@ import re
 import shlex
 
 
+# Literal redirects are not command arguments. Keep heredocs and expansions visible.
+_OUTPUT_PATH = r"""(?:[A-Za-z0-9_./-]+|'[^'\n]+'|"[A-Za-z0-9_./ -]+")"""
+_REDIRECT = re.compile(r"(?:2>&1|(?:[12]?>>?|0?(?<!<)<(?!<))[ \t]*" + _OUTPUT_PATH + r")(?=[ \t\n;&|<>]|$)")
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
-_SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|([;&|()]+)""")
+_SHELL_CONTROL = re.compile(r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|(&&|\|\||\|&|[;&|()])""")
+# Only plain cat data, optionally counted by wc. Unquoted bodies may expand.
+_CAT_OUTPUT = r"(?:>>?[ \t]*" + _OUTPUT_PATH + r"[ \t]*)?"
+_LITERAL_CAT = re.compile(
+    r"[ \t]*cat[ \t]*" + _CAT_OUTPUT
+    + r"""<<(?P<tabs>-)?[ \t]*(?P<quote>['"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=quote)[ \t]*"""
+    + _CAT_OUTPUT + r"(?:\|[ \t]*wc(?:[ \t]+-[lwc]+)?[ \t]*)?\n(?P<body>.*?)^(?(tabs)\t*)(?P=tag)(?:\n|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
 SHELL_COMMANDS = {"sh", "bash", "zsh", "dash", "ksh"}
 SIMPLE_WRAPPERS = {"command", "builtin", "exec", "nohup", "time"}
 RUNTIME_WRAPPERS = {"sudo", "doas", "env", "timeout", "nice", "stdbuf"}
 DIRECTORY_BUILTINS = {"cd", "pushd", "popd"}
-RM_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[^\s;&|()]*/)?rm(?=\s|$)")
-GIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[^\s;&|()]*/)?git(?=\s|$)")
+RM_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])rm(?=[\s<>]|$)")
+GIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])git(?=[\s<>]|$)")
 GIT_GLOBAL_OPTIONS_WITH_VALUE = {
     "-C",
     "-c",
@@ -57,29 +68,71 @@ GIT_GLOBAL_OPTIONS_WITH_VALUE = {
     "--super-prefix",
     "--work-tree",
 }
-PUSH_OPTIONS_WITH_VALUE = {
-    "-o",
-    "--exec",
-    "--push-option",
-    "--receive-pack",
-    "--repo",
+GIT_VALUE_OPTIONS = {
+    "commit": {
+        "-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message",
+        "-t", "--template", "--author", "--date", "--fixup", "--squash", "--cleanup",
+        "--trailer", "--pathspec-from-file",
+    },
+    "commit-tree": {"-m", "-F", "-p"},
+    "push": {"-o", "--exec", "--push-option", "--receive-pack", "--repo"},
+    "clean": {"-e", "--exclude"},
+    "merge": {"-m", "-F", "--file", "-s", "--strategy", "-X", "--strategy-option"},
+    "rebase": {"-x", "--exec", "-s", "--strategy", "-X", "--strategy-option", "--onto"},
+    "symbolic-ref": {"-m"},
+    "replace": {"--format"},
 }
 MANUAL_GIT_SUFFIX = (
-    "Run it manually outside the agent if this operation is genuinely intended."
+    "If intended, only a human should run it manually outside the agent."
 )
 
 
-def _newline_boundaries(command: str) -> str:
-    """Expose unquoted shell newlines without splitting line continuations."""
+def _active_tokens(tokens):
+    """Drop a simple skipped branch. Newlines after && or || continue the list."""
+    part = []
+    for index in range(len(tokens) + 1):
+        if index < len(tokens) and tokens[index] != (";", True):
+            part.append(tokens[index])
+            continue
+        if not part or part[-1] in (("&&", True), ("||", True)):
+            continue
+        if index == len(part) and part[0] == ("exit", False) and (
+            len(part) == 1 or len(part) == 2 and part[1][0].isdigit()
+        ):
+            return
+        skipped = part[:2] in ([("false", False), ("&&", True)], [("true", False), ("||", True)])
+        if not skipped or any(control for _, control in part[2:]):
+            yield from part
+            if index < len(tokens):
+                yield tokens[index]
+        part.clear()
+
+
+def _shell_lines(command: str, *, top_level: bool) -> str:
+    """Preserve quoted text and continuations. Only a new word can start a comment."""
     result: list[str] = []
     quote: str | None = None
+    boundary = True
     index = 0
     while index < len(command):
         character = command[index]
+        if top_level and boundary and (index == 0 or command[index - 1] in ";\n"):
+            doc = _LITERAL_CAT.match(command, index)
+            if doc and (doc["quote"] or not re.search(r"[$`\\]", doc["body"])):
+                index = doc.end()
+                continue
+        if quote is None and (character in "(`" or command.startswith("<<", index)):
+            top_level = False
+        if character == "#" and boundary:
+            index = command.find("\n", index)
+            if index < 0:
+                break
+            continue
         if character == "\\" and quote != "'" and index + 1 < len(command):
             following = command[index + 1]
             if following != "\n":
                 result.extend((character, following))
+                boundary = False
             index += 2
             continue
         if character in {"'", '"'}:
@@ -87,42 +140,77 @@ def _newline_boundaries(command: str) -> str:
                 quote = character
             elif quote == character:
                 quote = None
+        if quote is None and (character in "<>" or (boundary and character in "012")):
+            target = _REDIRECT.match(command, index)
+            if target:
+                index = target.end()
+                result.append(" ")
+                boundary = True
+                continue
+        boundary = quote is None and character in " \t\n;&|()"
         result.append(" ; " if character == "\n" and quote is None else character)
         index += 1
     return "".join(result)
 
 
-def tokenize(command: str) -> list[tuple[str, bool]] | None:
+def _words(segment: str) -> list[str]:
+    """Distinguish literal home operands from expansions before quotes disappear."""
+    if "~" not in segment and "$" not in segment:
+        return shlex.split(segment)
+    lexer = shlex.shlex(segment, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words = []
+    start = 0
+    for word in lexer:
+        end = lexer.instream.tell()
+        raw = segment[start:end].strip()
+        if re.fullmatch(r"""(?:'\$HOME'|'\$\{HOME\}'|\\\$HOME|'~/?'|"~/?"|\\~/?)""", raw):
+            word = "./" + word
+        words.append(word)
+        start = end
+    return words
+
+
+def tokenize(command: str, *, depth: int = 0) -> list[tuple[str, bool]] | None:
     """Tokenize shell operators while preserving operators inside quotes."""
     try:
-        text = _newline_boundaries(command)
+        text = _shell_lines(command, top_level=depth == 0)
         tokens: list[tuple[str, bool]] = []
         start = 0
         for match in _SHELL_CONTROL.finditer(text):
             if match.group(1) is not None:
-                tokens.extend((word, False) for word in shlex.split(text[start:match.start()]))
+                tokens.extend((word, False) for word in _words(text[start:match.start()]))
                 tokens.append((match.group(1), True))
                 start = match.end()
-        tokens.extend((word, False) for word in shlex.split(text[start:]))
-        return tokens
+        tokens.extend((word, False) for word in _words(text[start:]))
+        return list(_active_tokens(tokens))
     except ValueError:
         return None
 
 
-def split_subcommands(tokens: list[tuple[str, bool]]) -> list[list[str]]:
-    """Return command segments in source order without executing them."""
-    result: list[list[str]] = []
-    current: list[str] = []
+def _scoped_commands(tokens, changed):
+    stack = []
+    current = []
     for token, control in tokens:
-        if control and token in OPERATORS:
-            if current:
-                result.append(current)
-                current = []
-        else:
+        if not control or token not in OPERATORS:
             current.append(token)
+            continue
+        if current:
+            yield current, changed
+            if token not in {"|", "|&", "&"} and _changes_directory(current):
+                changed = True
+            current = []
+        if token == "(":
+            stack.append(changed)
+        elif token == ")" and stack:
+            changed = stack.pop()
     if current:
-        result.append(current)
-    return result
+        yield current, changed
+
+
+def split_subcommands(tokens: list[tuple[str, bool]]) -> list[list[str]]:
+    return [segment for segment, _ in _scoped_commands(tokens, False)]
 
 
 def _basename(token: str) -> str:
@@ -145,15 +233,16 @@ def _direct_command_index(tokens: list[str]) -> int | None:
 def _recursive_rm_at(tokens: list[str], index: int) -> bool:
     if index >= len(tokens) or _basename(tokens[index]) != "rm":
         return False
+    recursive = False
     for token in tokens[index + 1 :]:
         if token == "--":
+            break
+        if token in {"--help", "--version"}:
             return False
-        if token == "--recursive":
-            return True
-        if token.startswith("-") and not token.startswith("--"):
-            if "r" in token[1:] or "R" in token[1:]:
-                return True
-    return False
+        if token == "--recursive" or (token.startswith("-") and not token.startswith("--")
+                                      and ("r" in token or "R" in token)):
+            recursive = True
+    return recursive
 
 
 def _wrapped_command_index(tokens: list[str], index: int) -> int | None:
@@ -229,100 +318,38 @@ def _git_invocation(tokens: list[str]) -> tuple[str, list[str]] | None:
     return _basename(tokens[cursor]), tokens[cursor + 1 :]
 
 
-def _has_long_option(arguments: list[str], option: str) -> bool:
-    return any(token == option or token.startswith(option + "=") for token in arguments)
-
-
-def _has_short_option(arguments: list[str], option: str) -> bool:
-    return any(
-        token.startswith("-") and not token.startswith("--") and option in token[1:]
-        for token in arguments
-    )
-
-
-def _positionals(
-    arguments: list[str],
-    *,
-    options_with_value: set[str] | None = None,
-) -> list[str]:
-    values = options_with_value or set()
-    result: list[str] = []
-    after_separator = False
-    skip_value = False
-    for token in arguments:
-        if skip_value:
-            skip_value = False
-            continue
-        if after_separator:
-            result.append(token)
-            continue
+def _git_options(subcommand: str, arguments: list[str]) -> tuple[set[str], list[str]]:
+    """Separate guard flags from values and positional operands in one pass."""
+    values = GIT_VALUE_OPTIONS.get(subcommand, ())
+    flags: set[str] = set()
+    operands: list[str] = []
+    remaining = iter(arguments)
+    for token in remaining:
         if token == "--":
-            after_separator = True
-            continue
-        if token.startswith("-"):
-            option = token.split("=", 1)[0]
-            if option in values and "=" not in token:
-                skip_value = True
-            continue
-        result.append(token)
-    return result
-
-
-def _dry_run(arguments: list[str]) -> bool:
-    return _has_long_option(arguments, "--dry-run") or _has_short_option(arguments, "n")
-
-
-def _help_only(arguments: list[str]) -> bool:
-    return any(token in {"-h", "--help"} for token in arguments)
-
-
-def _push_bypasses_safety(arguments: list[str]) -> bool:
-    if _dry_run(arguments):
-        return False
-    if any(
-        _has_long_option(arguments, option)
-        for option in (
-            "--force",
-            "--force-if-includes",
-            "--force-with-lease",
-            "--mirror",
-        )
-    ):
-        return True
-    if _has_short_option(arguments, "f"):
-        return True
-    return any(
-        token.startswith("+")
-        for token in _positionals(
-            arguments,
-            options_with_value=PUSH_OPTIONS_WITH_VALUE,
-        )
-    )
-
-
-def _symbolic_ref_mutates(arguments: list[str]) -> bool:
-    if _has_long_option(arguments, "--delete") or _has_short_option(arguments, "d"):
-        return True
-    return len(_positionals(arguments, options_with_value={"-m"})) > 1
-
-
-def _replace_mutates(arguments: list[str]) -> bool:
-    if not arguments:
-        return False
-    if any(
-        _has_long_option(arguments, option)
-        for option in (
-            "--convert-graft-file",
-            "--delete",
-            "--edit",
-            "--force",
-            "--graft",
-        )
-    ):
-        return True
-    if any(_has_short_option(arguments, option) for option in ("d", "e", "f", "g")):
-        return True
-    return len(_positionals(arguments, options_with_value={"--format"})) > 1
+            operands.extend(remaining)
+            break
+        if token.startswith("--"):
+            name, equal, _ = token.partition("=")
+            if name in values:
+                if not equal:
+                    next(remaining, None)
+            else:
+                flags.add(token if name in {"--prune", "--help"} else name)
+        elif token.startswith("-") and token != "-":
+            for index, letter in enumerate(token[1:], 2):
+                option = "-" + letter
+                if option in values:
+                    if index == len(token):
+                        next(remaining, None)
+                    break
+                # A signing key or untracked-files mode is optional and attached.
+                if subcommand == "commit" and option in {"-S", "-u"}:
+                    break
+                if option != "-h" or token == "-h":
+                    flags.add(option)
+        else:
+            operands.append(token)
+    return flags, operands
 
 
 def _git_destruction_reason(tokens: list[str]) -> str | None:
@@ -330,13 +357,17 @@ def _git_destruction_reason(tokens: list[str]) -> str | None:
     if invocation is None:
         return None
     subcommand, arguments = invocation
-    if _help_only(arguments):
+    flags, operands = _git_options(subcommand, arguments)
+    if flags & {"-h", "--help"}:
         return None
+    dry_run = flags & {"--dry-run", "-n"}
+    force = flags & {"--force", "-f"}
+    delete = flags & {"--delete", "-d"}
 
     if (
         subcommand in {"am", "commit", "merge", "push", "rebase"}
-        and _has_long_option(arguments, "--no-verify")
-    ) or (subcommand == "commit" and _has_short_option(arguments, "n")):
+        and "--no-verify" in flags
+    ) or (subcommand == "commit" and "-n" in flags):
         return "Git verification bypass is blocked. " + MANUAL_GIT_SUFFIX
 
     if subcommand in {"commit-tree", "send-pack"}:
@@ -345,30 +376,25 @@ def _git_destruction_reason(tokens: list[str]) -> str | None:
             + MANUAL_GIT_SUFFIX
         )
 
-    if subcommand == "push" and _push_bypasses_safety(arguments):
+    if subcommand == "push" and not dry_run and (
+        force or flags & {"--force-if-includes", "--force-with-lease", "--mirror"}
+        or any(token.startswith("+") for token in operands)
+    ):
         return "Force or mirror push is blocked. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "reset" and _has_long_option(arguments, "--hard"):
+    if subcommand == "reset" and "--hard" in flags:
         return "Git hard reset can discard uncommitted work. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "clean" and not _dry_run(arguments):
+    if subcommand == "clean" and not dry_run:
         return "Git clean can permanently delete untracked work. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "reflog":
-        operation = _positionals(arguments)[:1]
-        if (
-            operation
-            and operation[0] in {"delete", "expire"}
-            and not _dry_run(arguments)
-        ):
-            return "Deleting Git reflog recovery data is blocked. " + MANUAL_GIT_SUFFIX
+    if subcommand == "reflog" and operands and operands[0] in {"delete", "expire"} and not dry_run:
+        return "Deleting Git reflog recovery data is blocked. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "prune" and not _dry_run(arguments):
+    if subcommand == "prune" and not dry_run:
         return "Pruning unreachable Git objects is blocked. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "gc" and any(
-        token in {"--prune=all", "--prune=now"} for token in arguments
-    ):
+    if subcommand == "gc" and flags & {"--prune=all", "--prune=now"}:
         return (
             "Immediate pruning of Git recovery objects is blocked. " + MANUAL_GIT_SUFFIX
         )
@@ -376,44 +402,28 @@ def _git_destruction_reason(tokens: list[str]) -> str | None:
     if subcommand == "filter-branch":
         return "Mass Git history rewriting is blocked. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "filter-repo" and not (
-        _dry_run(arguments)
-        or _has_long_option(arguments, "--analyze")
-        or _has_long_option(arguments, "--version")
-    ):
+    if subcommand == "filter-repo" and not (dry_run or flags & {"--analyze", "--version"}):
         return "Mass Git history rewriting is blocked. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "branch":
-        forced_delete = _has_short_option(arguments, "D") or (
-            (
-                _has_long_option(arguments, "--delete")
-                or _has_short_option(arguments, "d")
-            )
-            and (
-                _has_long_option(arguments, "--force")
-                or _has_short_option(arguments, "f")
-            )
-        )
-        if forced_delete:
-            return "Forced Git branch deletion is blocked. " + MANUAL_GIT_SUFFIX
+    if subcommand == "branch" and ("-D" in flags or (delete and force)):
+        return "Forced Git branch deletion is blocked. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "worktree":
-        operation = _positionals(arguments)[:1]
-        if operation == ["remove"] and (
-            _has_long_option(arguments, "--force") or _has_short_option(arguments, "f")
-        ):
-            return "Forced Git worktree removal is blocked. " + MANUAL_GIT_SUFFIX
+    if subcommand == "worktree" and operands[:1] == ["remove"] and force:
+        return "Forced Git worktree removal is blocked. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "stash" and _positionals(arguments)[:1] == ["clear"]:
+    if subcommand == "stash" and operands[:1] == ["clear"]:
         return "Clearing every Git stash is blocked. " + MANUAL_GIT_SUFFIX
 
     if subcommand == "update-ref":
         return "Direct Git ref mutation is blocked. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "symbolic-ref" and _symbolic_ref_mutates(arguments):
+    if subcommand == "symbolic-ref" and (delete or len(operands) > 1):
         return "Direct Git symbolic-ref mutation is blocked. " + MANUAL_GIT_SUFFIX
 
-    if subcommand == "replace" and _replace_mutates(arguments):
+    if subcommand == "replace" and (
+        delete or force or len(operands) > 1
+        or flags & {"--convert-graft-file", "--edit", "-e", "--graft", "-g"}
+    ):
         return "Direct Git replacement-ref mutation is blocked. " + MANUAL_GIT_SUFFIX
 
     return None
@@ -443,9 +453,19 @@ def _nested_shell_command(tokens: list[str]) -> str | None:
         return None
     if _basename(tokens[index]) == "eval":
         return " ".join(tokens[index + 1 :]) if len(tokens) > index + 1 else None
-    for cursor, token in enumerate(tokens[index + 1 :], index + 1):
-        if token == "-c" or (token.startswith("-") and "c" in token[1:]):
-            return tokens[cursor + 1] if cursor + 1 < len(tokens) else None
+    cursor = index + 1
+    while cursor < len(tokens):
+        token = tokens[cursor]
+        if token in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
+            cursor += 2
+            continue
+        if not token.startswith(("-", "+")) or token in {"-", "--", "+"}:
+            break  # Remaining arguments belong to the script.
+        if token.startswith("-") and not token.startswith("--") and "c" in token:
+            if cursor + 1 >= len(tokens):
+                return None
+            return tokens[cursor + 1]
+        cursor += 1
     return None
 
 
@@ -542,11 +562,10 @@ def context_free_decision_reason(
     if RM_HINT_RE.search(command) is None and GIT_HINT_RE.search(command) is None:
         return None
     home = os.path.realpath(home_root or os.path.expanduser("~"))
-    tokens = tokenize(command)
+    tokens = tokenize(command, depth=depth)
     if tokens is None:
         return None
-    directory_may_have_changed = _cwd_may_have_changed
-    for segment in split_subcommands(tokens):
+    for segment, directory_may_have_changed in _scoped_commands(tokens, _cwd_may_have_changed):
         nested = _nested_shell_command(segment)
         if nested is not None and (
             RM_HINT_RE.search(nested) or GIT_HINT_RE.search(nested)
@@ -574,8 +593,6 @@ def context_free_decision_reason(
                 reason = _context_free_target_reason(path, home)
                 if reason:
                     return reason
-        if _changes_directory(segment):
-            directory_may_have_changed = True
     return None
 
 
@@ -601,12 +618,11 @@ def decision_reason(
         return None
 
     home = os.path.realpath(home_root or os.path.expanduser("~"))
-    tokens = tokenize(command)
+    tokens = tokenize(command, depth=depth)
     if tokens is None:
         return None
 
-    directory_may_have_changed = _cwd_may_have_changed
-    for segment in split_subcommands(tokens):
+    for segment, directory_may_have_changed in _scoped_commands(tokens, _cwd_may_have_changed):
         nested = _nested_shell_command(segment)
         if nested is not None and (
             RM_HINT_RE.search(nested) or GIT_HINT_RE.search(nested)
@@ -642,7 +658,5 @@ def decision_reason(
                 if reason:
                     return reason
 
-        if _changes_directory(segment):
-            directory_may_have_changed = True
 
     return None

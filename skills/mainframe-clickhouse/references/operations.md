@@ -4,9 +4,8 @@
 
 Observe bounded metadata for the affected tables and nodes: active parts and
 bytes, relevant merges/mutations, replication or distribution queues, disk
-headroom, query concurrency and selected resource counters. Pick only evidence
-that distinguishes the suspected failure. Do not fan out across every replica
-merely because a system-table example uses `clusterAllReplicas`.
+headroom, query concurrency and selected resource counters. Test the suspected
+cause. Avoid copying `clusterAllReplicas` fan-out from examples.
 
 Use typed parameters through the existing client and its permitted finite
 resource profile. For an identified table, these local metadata projections

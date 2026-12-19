@@ -1,6 +1,14 @@
 # Install MAINFRAME into ZCode Desktop
 
-Full updates on **4.1.2.11125** preserve an installed dev-server advisory,
+For changes limited to the installed global rules, use the
+[instruction-only route](components/instructions.md#update-only-an-existing-managed-instruction).
+
+On [4.2.0.11320](native/zcode-evidence.md#desktop-42011320-hook-transport),
+run the full installation below without acceleration flags. Existing acceleration
+is preserved. For [local acceleration or rollback](native-hook-releases.md#local-desktop-acceleration)
+use a separate scoped plan, apply and verify.
+
+Full updates on **4.1.2.11125** and **4.2.0.11320** preserve an installed dev-server advisory,
 including its native callback toggle and disable marker. To add it to an
 existing installation, follow the [native hook delivery procedure](native-hook-releases.md#dev-server-advisory).
 
@@ -8,14 +16,18 @@ Use this maintained route when the installation request is running in ZCode
 Desktop from this MAINFRAME checkout. The original inspected mapping targets macOS
 ZCode build **3.11.2.6792**. Full Desktop delivery is also supported on
 **3.14.4.7912**, **3.17.1.9553**, **3.18.0.10300**, **3.18.2.10443** and
-**4.1.2.11125**. The [4.1.2 evidence](native/zcode-evidence.md#desktop-41211125-public-contract)
+**4.1.2.11125** and **4.2.0.11320**. The [4.1.2 evidence](native/zcode-evidence.md#desktop-41211125-public-contract)
 covers the shipped hook, discovery and subagent contracts. The reviewed 3.17.1,
-3.18 and 4.1.2 mappings include immediate Fallow advice from exact native
+3.18, 4.1.2 and 4.2 mappings include immediate Fallow advice from exact native
 Write/Edit responses. New conversation acceptance remains separate. The older **3.14.3.7762** route permits bounded
 skill updates and the exact validated pre-shell transport consolidation in an
 existing same-source installation; other native-hook changes, roles, commands,
 and permissions remain blocked. Version detection reads the selected application's plist;
 it never starts the ZCode CLI, another model, or an app-server.
+
+On bounded routes, `preserved_hook_files` lists older quality or bridge files
+kept outside the update scope. The installer checks ownership, digest and mode.
+Use a full supported update for the current hook code.
 
 The agent does not develop the adapter during installation. Native mappings and
 known gaps belong to [zcode.md](native/zcode.md); mechanical behavior belongs to
@@ -51,7 +63,11 @@ python3 -B install.py zcode verify --surface desktop --skill mainframe-project-h
 
 The route reconciles the selected package under `~/.zcode/skills/` and its
 receipt and adaptation records. It preserves hooks, commands, roles and
-configuration. `scoped_update_matches` proves selected-file convergence. For
+configuration. `scoped_update_matches` proves selected-file convergence.
+Verify also fails on missing sibling files linked inline from Markdown.
+It checks file presence only, excluding anchors and content.
+Plan and apply report `missing_skill_references` without updating those
+packages. Update them within authority and verify again. For
 `mainframe-openspec`, apply also prepares the
 [shared CLI](components/integrations.md#shared-openspec-cli), and verify requires
 `runtime_support.ready`. Other selected skills do not provision unrelated hook
@@ -192,7 +208,7 @@ continuation. The useful mainframe-code-quality core is installed and reported a
 retained partial binding, but it is not the full canonical contract. Do not
 silently change timing or force advice through a completion block.
 
-On **3.17.1.9553**, **3.18.0.10300**, **3.18.2.10443** and **4.1.2.11125**, `mainframe-fallow-quality` has a retained partial
+On the reviewed 3.17.1, 3.18, 4.1.2 and 4.2 builds, `mainframe-fallow-quality` has a retained partial
 binding: an immediate `PostToolUse` advisory for attributed TS/JS `Write|Edit`
 results. Native responses supply the original content and actual replacement;
 the bridge compares the addressed postimage and builds its diff in memory.
@@ -257,10 +273,13 @@ No lifecycle command runs a native acceptance campaign.
 
 ## Skill reminders
 
-ZCode reports the automatic reminder as unsupported because callbacks lack
-the effective skill policy. Skills are still delivered for native discovery.
-Full delivery removes owned reminder registrations and files. The updated
-bridge keeps cached reminder callbacks silent and retains the Bash guards.
+Desktop **4.2.0.11320** retains [delegation advice](../../hooks/README.md#adapt-mainframe-skill-reminder)
+for the primary caller through `PostToolUse` on Agent or Task. The existing
+`mainframe-skill-reminder` disable marker and native callback toggle apply.
+The full contract remains unsupported because callbacks lack the effective
+skill policy. Full delivery retires old read advice and its helpers.
+Cached Bash and Read callbacks stay silent. Skills remain discoverable
+through the native catalog.
 
 Bounded delivery on `3.14.3.7762` and `3.14.5.7961` cannot retire registrations
 and support files. If those artifacts are still installed, full reconciliation

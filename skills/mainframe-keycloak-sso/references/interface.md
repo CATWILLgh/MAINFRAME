@@ -1,9 +1,8 @@
 # Admin and login interface contract
 
-Aim for a complete native settings page, usable in light or dark themes. Reuse
-the app's form components, navigation, spacing, typography and translations.
-Do not impose a framework or copy another application's names, presets or CSS.
-The outcome is a working screen and login flow, not a mock screenshot.
+Build a working settings page and login flow in supported themes. Reuse native
+forms, navigation, spacing, typography and translations. Avoid importing another
+app's framework, names, presets or CSS.
 
 ## Screen hierarchy
 
@@ -49,8 +48,8 @@ both page and endpoints; hiding navigation alone is insufficient.
 
 Show a full-browser-navigation button such as “Sign in with {displayName}” when
 the saved provider is enabled. Render the display name as text, not HTML. Preserve
-existing local login and its intended post-login destination. Do not copy a PIN
-mode exclusion from an unrelated product. Handle cancelled login, unavailable
+existing local login and its intended post-login destination. Apply only existing
+login restrictions. Handle cancelled login, unavailable
 provider, expired transaction and denied access with localized actionable errors
 and a safe retry; keep detailed protocol failures out of the page and URL.
 

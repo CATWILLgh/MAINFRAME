@@ -1,6 +1,6 @@
 # Codex orientation
 
-Last reviewed 2026-12-07 for Desktop engine `0.173.0-alpha.4.1`.
+Last reviewed 2026-12-14 for Desktop engine `0.177.4`.
 
 Use the [maintained Codex installer](../codex-installer.md) for its inspected
 runtime mapping. This page owns native evidence and revalidation decisions;
@@ -8,6 +8,65 @@ the installer owns repeatable packaging and lifecycle operations. Recheck the
 version, effective home/configuration layers, and requested Desktop/CLI surface.
 Revisit the relevant official contract when a mapping or observed behavior
 changes instead of repeating full adaptation research for an unchanged runtime.
+
+## Desktop 0.177.4 delegation advice
+
+The [0.177.1](https://github.com/openai/codex/tree/rust-v0.177.1/codex-rs)
+and [0.177.4](https://github.com/openai/codex/tree/rust-v0.177.4/codex-rs)
+tags have identical hook, tool dispatch, skill and role loading sources.
+On these two Desktop engines, review the new `PostToolUse` registration for
+`^collaborationspawn_agent$` after a full update. Preserve intentional disables.
+The existing pre-launch model selection check stays separate.
+
+The [V2 spawn result](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs#L189-L200)
+includes the canonical child path even when nickname metadata is hidden.
+The [tool dispatcher](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/tools/registry.rs#L1293-L1340)
+uses the successful response body as JSON text. The
+[post event](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/hooks/src/events/post_tool_use.rs#L155-L174)
+identifies the caller. See the [reminder contract](../../../hooks/README.md#adapt-mainframe-skill-reminder)
+for delivery limits.
+
+The bundled 0.177.4 engine (SHA-256
+`f991064ea7a2557d663c68eacc5767a18cf5022217b7e2e0f3d30babcef99b9a`)
+discovered 27 skills, ten commands and ten hook identities with no diagnostics
+in the [disposable catalog probe](../../../tests/probes/codex_desktop_contract.py).
+With local acceleration and the optional dev-server hook, the same probe
+found eleven hook identities and no diagnostics. The new registration
+shares the reminder identity. The probe leaves hooks
+untrusted. [Callback tests](../../../tests/test_codex_current.py) use synthetic
+events. Live caller receipt and actual review of delegated work remain unverified.
+
+## Desktop 0.177.1 hook transport
+
+ChatGPT Desktop `26.1209.22210` build `38863` ships engine `0.177.1` with
+SHA-256 `8dfbdacd12c84dcb0e709eafd7372f160c1b07d25c444ef60ca5854a01edf301`.
+Compared with the preceding mapping, the reviewed instruction, skill and
+role loaders, hook output schemas and SessionStart advisory contract remain
+compatible. Command trust still depends on the declaration at a given
+[event and handler position](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/hooks/src/lib.rs#L119-L130).
+Review [changed declarations](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/hooks/src/engine/discovery.rs#L1046-L1094)
+after upgrading, retaining user disables.
+
+The [tool event schema](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/hooks/schema/generated/pre-tool-use.command.input.schema.json)
+distinguishes recorded reviews from execution and flags remote targets.
+The bridge keeps local review decisions without creating pending quality
+or Fallow state. Explicitly remote patches skip local file checks. Remote
+Bash retains context-free guards. For [intercepted shell patches](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/core/tests/suite/hooks_intercepted_patch_tests.rs#L741-L770)
+the matched pre/post pair uses the inner tool ID. Paths resolve from the
+effective tool directory and attribution uses the outer workspace.
+The stateless TODO guard checks both the outer workspace and a distinct
+Git root at the tool directory.
+
+The [catalog probe](../../../tests/probes/codex_desktop_contract.py) ran
+with the bundled engine in two disposable homes, once with Python and once
+with the [local build options](../native-hook-releases.md#local-desktop-acceleration).
+The probe compares all delivered descriptions with native metadata and checks
+errors and warnings separately from hook trust. Both runs discovered
+27 skills, ten command projections and ten hooks with zero diagnostics.
+A third disposable run with `--dev-servers`, `--native-hooks-binary` and
+`--native-hooks-sha256` also matched the optional eleventh binding on
+compact and resume. New hooks were untrusted. Catalog discovery leaves live
+activation, event execution and role permission enforcement unverified.
 
 ## Desktop 0.173.0-alpha.4.1 full upgrade
 
@@ -138,10 +197,12 @@ reported `0.153.4` and retains its own mapping.
   callback. [Exec handler](https://github.com/openai/codex/blob/rust-v0.167.0-alpha.4.1/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs#L319-L394)
 - The native `apply_patch` route delivers the addressed patch before execution
   and on success. A rejected or failed patch lacks that post event, as does a
-  shell-intercepted patch. Native `Add File` can overwrite. Fallow's pre hook
-  records a short-lived hash only when the addressed TS/JS targets were absent.
-  Post advice verifies the exact postimage. For overwrites it reports unavailable
-  attribution. Remote edit delivery and path attribution remain unverified.
+  shell-intercepted patch. Native `Add File` can overwrite. Quality and Fallow
+  share a 15-minute claim on each absent path. Store only path and operation
+  hashes. Competing claims invalidate creation evidence. The first matching
+  post releases the path and preserves the result for the other detector.
+  This cannot detect an intervening writer outside these callbacks.
+  Remote edit delivery and path attribution remain unverified.
   [Patch handler](https://github.com/openai/codex/blob/rust-v0.167.0-alpha.4.1/codex-rs/core/src/tools/handlers/apply_patch.rs)
 - Role-start advice uses `SubagentStart`. Worker completion uses
   `SubagentStop` and a separate agent identity. An active quality retry emits
@@ -170,8 +231,14 @@ require their own evidence.
 Fresh extended Desktop mappings group successful-edit quality, Fallow, and
 checkpoint advice in the private `mainframe-post-edit` transport.
 `mainframe-before-shell` also groups shell guards and skill advice. Both isolate
-detector failures and emit one bounded context. Existing split layouts keep
-their group/handler cardinality and positions, preserving independent native
+detector failures and emit one bounded context. Concurrent post-edit copies
+yield to one live handler per recipient and operation. Shell replays still
+check denials without gaining extra reminder space. For patch attribution,
+honor named context, the first matching block and end-of-file placement.
+For a single deletion without surviving context, quality checks a bounded
+set of possible originals against the pre-edit digest. Unproven locations
+stay unattributed. Existing split layouts keep their group/handler positions
+and counts, preserving independent native
 disable choices. Older mappings retain their supported detector set.
 These source changes require delivery and native trust review before a live
 activation claim. Preserve owned-group positions and unrelated callbacks when
@@ -780,10 +847,10 @@ corroborates child attribution. The exact local schema/probe is stronger evidenc
 for the current build than assuming nearby source is identical.
 
 The maintained reminder reads at most 256 KiB of the current native transcript
-in memory to find unambiguous explicit literal command/workdir hints. Code Mode
-nested call IDs are random and transient exec-begin events are not persisted;
-this is advisory context, not exact call attribution. Omitted workdir, dynamic
-arguments, conflicts and unknown formats do not authorize a cwd guess. No raw
+in memory to find explicit literal command/workdir hints. Prefer a matching
+native call or parent ID. For random nested IDs without a parent, require
+agreement among matching calls. An opaque outer call rules out this fallback.
+Omitted workdir, dynamic arguments and conflicts leave the cwd unknown. No raw
 source is retained. Installed readable skill paths are distinguished from native
 catalog exposure, which is budgeted. See the
 [canonical contract](../../../hooks/README.md#adapt-mainframe-skill-reminder).
@@ -821,12 +888,17 @@ Explicit supported operations use `PreToolUse` Bash; bounded source/package
 profiles use `PostToolUse` Bash. A pre-tool advisory is not a guard and does not
 prove the model reconsidered its already-submitted command. Both share the same
 three-suggestion budget and once-per-method state with role-start advice.
+One allowed Bash request may combine several literal operations in a single
+notice. Each suggestion counts separately. In the combined handler a shell
+denial skips the reminder without spending its budget. Preserved split
+handlers cannot observe sibling denials. Native context limits still apply.
 Explicit attempts to read an available skill suppress redundant advice as
 awareness evidence, without claiming successful reading or application.
 
-The backup and rollout notes use the same Bash callback and shared budget.
-An attributed Argo Application manifest read also uses the existing read
-callback. Neither route adds a registration or completion event. Check
+Backup, rollout, possible deployment trigger and CI retry notes use the
+same Bash callback and shared budget. Attributed Argo and Kubernetes
+manifest reads use the existing read callback. Neither route adds a
+registration or completion event. Check
 the notes and their silent controls through the existing disposable-home
 reminder tests before claiming delivery.
 

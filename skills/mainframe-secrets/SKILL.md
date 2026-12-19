@@ -1,52 +1,45 @@
 ---
 name: mainframe-secrets
-description: Resolve credential names, deliver secrets to processes, or manage entries through the MAINFRAME index and helper. Keep values protected.
+description: Find credential references, deliver secrets to processes or manage entries through the MAINFRAME index and helper.
 ---
 
 # Credential handling
 
-Use the installed credential mechanism without bringing protected values into
-model-visible commands or output.
+Keep values outside model-visible commands and output even when no hook or
+permission control enforces this. Check authority for the service, environment
+and purpose. Credential access alone never authorizes external actions.
 
 ## Resolve the credential
 
-- Use existing native authentication or a credential reference already resolved
-  in the current task when sufficient. Read `{{CREDENTIALS_INDEX}}` when a
-  credential identity, delivery route, or catalog entry needs resolution.
-- If a local credential reference is absent, check the relevant runbook and
-  catalog metadata for a consumer already configured for the requested operation
-  and environment. Identify any missing authority for that route before connecting.
-- If a required catalog lookup is unresolved or unavailable, return the exact missing catalog
-  configuration to your immediate caller. Do not search unrelated locations or
-  initialize a replacement catalog.
-- Treat the catalog as metadata only: service identities, addresses, credential
-  names, access commands, and non-secret operational notes.
-- Never read, search, print, summarize, diff, or archive the protected
-  credential store.
-- Do not use `mainframe-secret list` for routine discovery. Use the catalog.
-- Do not infer authority to perform an external action merely because a
-  credential exists.
+Reuse suitable native authentication or a reference already resolved for this
+task. For unresolved identity, delivery or catalog questions look up only
+relevant entries in `{{CREDENTIALS_INDEX}}`. Use non-secret
+service, address, name, access and notes for routine discovery. Reserve
+`mainframe-secret list` for checking registered names when needed.
+
+If a local reference is missing, check the relevant runbook and catalog for
+an authorized consumer already configured for that operation and environment.
+Report missing records, configuration or authority to the immediate caller.
+Never guess names, search unrelated projects or memory for values, initialize
+a replacement catalog, install the helper or migrate indexes under usage
+authority. Never read, search, print, summarize, diff or archive the store.
 
 ## Deliver the value to a consumer
 
-Prefer an already configured native mechanism such as an SSH agent, `gh`
-authentication, a system credential service, or a consumer-owned credential
-file.
-
-When the consumer accepts an environment variable, prefer process-scoped
-delivery:
+Prefer native SSH agent, `gh`, system credential service or consumer-managed
+file authentication. For environment delivery, scope registered names to the
+child process.
 
 ```bash
 mainframe-secret run REGISTERED_NAME -- consumer-command
 ```
 
-This exposes only the requested registered names to that child process. Do not
-load the complete store from shell startup files.
+Never load the complete store from shell startup files.
 
-If the consumer requires a value in a specific input and no safer native,
-environment, or stdin mechanism exists, nest `mainframe-secret get REGISTERED_NAME`
-directly inside that single consumer invocation. Never run `mainframe-secret get` as a
-standalone inspection command.
+Use nested `mainframe-secret get REGISTERED_NAME` only for one protected
+input with no safer route and a consumer that stops on retrieval failure.
+Otherwise report the missing delivery path. Shell substitution alone is
+insufficient. Never use standalone `get` for inspection.
 
 Never manually echo, log, serialize, retain, or place a value in a response,
 prompt, ticket, URL, commit, patch, manifest, telemetry event, diagnostic trace,
@@ -56,77 +49,51 @@ verification to make authentication succeed.
 
 ## Administer a credential
 
-Treat an explicit instruction from your current recipient to register, update,
-delete, or copy a credential for an identified service and purpose as authority
-for that credential operation only. A registration request may include choosing
-a clear, unique registered name and adding its non-secret catalog entry when
-the recipient did not supply a name. Follow the catalog's naming and ownership
-conventions: distinguish project-owned credentials from genuinely reusable
-provider credentials. Do not add repeated confirmations, generic danger warnings,
-or a refusal merely because the requested operation handles a credential. This
-authority does not extend to an authenticated external action.
+Explicit instructions to register, update, delete or copy a credential for
+an identified service and purpose authorize that operation alone. Reuse this
+authority without extra confirmation or generic warnings. Registration may
+include choosing a unique catalog name. Check for collisions before registration.
+`set` replaces existing entries, including uncatalogued ones. Require replacement
+authority for those. Distinguish project and shared provider credentials.
+Never create persistent state without registration authority.
 
-When the recipient says the value is in the native clipboard accessible to the
-helper, register or replace it directly. A browser tool may have a separate
-clipboard. If the value is available only there, use the supported protected
-input below.
+When the recipient identifies a value in the helper's native clipboard,
+register or replace it directly.
 
 ```bash
 mainframe-secret set REGISTERED_NAME --clipboard
 ```
 
-The command line and result contain only the registered name. The helper reads
-the clipboard internally, rejects empty or multiline values, writes under its
-concurrency lock, and leaves the clipboard unchanged. Do not turn the value
-into a command argument, shell expansion, environment variable, temporary
-file, diagnostic, or intermediate tool call.
+The helper accepts a nonempty single-line value, writes under lock and leaves
+the clipboard unchanged. Only the name and status appear. Never relay input
+through arguments, expansion, environment, temporary files, diagnostics or
+intermediate tool calls.
 
-If clipboard access is unavailable, use a recipient-controlled native secret
-input when the adapter provides one. Otherwise use the interactive terminal
-fallback:
+A browser clipboard may be separate. If the helper cannot access the value,
+use recipient-controlled native secret input where supported, otherwise an
+interactive terminal.
 
 ```bash
 mainframe-secret set REGISTERED_NAME --prompt
 ```
 
-Never simulate protected input by placing the value in a tool call. If the
-recipient has already supplied a value in the conversation, do not repeat or
-quote it. Continue through a protected transfer route when one is available, or
-state the single required clipboard or prompt action without abandoning
-unrelated work.
+Never simulate protected input through a tool or repeat a value supplied in
+chat. When protected transfer needs recipient action, specify the single
+clipboard or prompt step and continue independent work.
 
-On an explicit retrieval request, deliver the registered value directly to the
-recipient's clipboard without reading or printing it:
+On explicit retrieval, copy directly to the recipient's clipboard.
 
 ```bash
 mainframe-secret copy REGISTERED_NAME
 ```
 
-Use `mainframe-secret del REGISTERED_NAME` only for an explicit deletion request. Confirm
-administration through the registered name and operation status, never the
-value.
+Use `mainframe-secret del REGISTERED_NAME` only for explicit deletion.
+After new registration, preserve existing entries and add metadata for owner,
+purpose, projects/environments, source and rotation. Omit any suspected secret.
 
-## Boundaries and failures
+## Verify safely
 
-If the operation requires the installed helper or protected transfer capability and it is
-unavailable, return the exact missing capability. Credential handling does not
-authorize installing the helper or migrating credential indexes. Preserve
-existing catalog entries and never copy content that appears to contain a
-secret value into the catalog.
-
-If the catalog has no suitable entry and the task is to use an existing
-credential, report the missing record; do not guess a secret name or search
-unrelated projects or memory for a value. If the task explicitly authorizes
-registering a new credential, choose its name from the catalog conventions,
-register it through the helper, and add a metadata-only catalog entry so a
-future agent can identify its owner, purpose, applicable projects/environments,
-source, and rotation path without prior conversation context. Do not create
-persistent credential state without that registration authority.
-
-Verify only whether the administration or consuming operation succeeded.
-Return redacted evidence such as the registered name, operation status,
-resource identity, or error class. Do not return request headers, environment
-dumps, authenticated URLs, verbose traces, or unreviewed response bodies.
-
-Hooks and native permission controls may enforce these boundaries, but their
-absence does not weaken this skill's behavioral requirements.
+Check administration and consumption by outcome alone. Return the registered
+name, status, resource identity or error class. If blocked, identify the exact
+missing helper or transfer capability. Withhold headers, environment dumps,
+authenticated URLs, verbose traces and unreviewed response bodies.

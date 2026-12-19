@@ -14,7 +14,27 @@ One Host owns the store for its lifetime, including when locked. A canonical-pat
 
 The core is portable Node.js code, but POSIX permissions and directory fsync are currently tested on macOS. Windows filesystem durability/ACL behavior is not certified. Agent SSH operations still require local OpenSSH/Unix sockets; clipboard import still uses macOS `pbpaste`. Portable storage does not imply cross-platform support for every adapter operation.
 
-## Upgrade to 2.0.9
+## Upgrade to 2.0.13
+
+Save notices give the ID and profile-wide agent access status. Use
+`secrets_vault` with `action: list` and the ID as `query` to check current
+metadata. Match the exact ID. Verify authority for each remote action
+separately. Check ownership and permission before stopping or restarting
+a Host. Never bypass ownership markers.
+
+### Remote outcomes since 2.0.12
+
+With `ok: true`, check HTTP `status` or SSH `exitCode` and verify the effect.
+`VAULT_REMOTE_NOT_STARTED` means local setup failed. On cancellation or
+`VAULT_REMOTE_UNCONFIRMED` (including SSH exit 255 or no exit status),
+reconcile the target before repeating a write. HTTP body read errors retain
+the received status. Caller cancellation rejects the call. Uncertain SSH
+results keep the exit and truncation fields and omit output. Omit bodies on
+GET and HEAD. Other request bodies must be valid JSON. Returned HTTP bodies
+and SSH output are capped at 65536 bytes after redaction. On raw truncation,
+the final portion is withheld to reduce exposure of partial values.
+
+### Host evidence for 2.0.9
 
 The package targets DSH `0.2.2-rc.1` and `0.2.3-alpha.2`. On the alpha
 Host the private UI requires Electron Desktop authentication. Both the UI

@@ -57,16 +57,23 @@ SECRET_PATTERNS = (
 )
 
 PLACEHOLDER_KEYWORDS = (b"example", b"placeholder")
+# Literal redirects are not command arguments. Keep heredocs and expansions visible.
+_OUTPUT_PATH = r"""(?:[A-Za-z0-9_./-]+|'[^'\n]+'|"[A-Za-z0-9_./ -]+")"""
+_REDIRECT = re.compile(r"(?:2>&1|(?:[12]?>>?|0?(?<!<)<(?!<))[ \t]*" + _OUTPUT_PATH + r")(?=[ \t\n;&|<>]|$)")
 OPERATORS = {"&&", "||", ";", "|", "|&", "&", "(", ")"}
 _QUOTED_OR_ESCAPED = r"""'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]"""
 _SHELL_CONTROL = re.compile(_QUOTED_OR_ESCAPED + r"|([;&|()]+)")
 _SHELL_REDIRECT = re.compile(_QUOTED_OR_ESCAPED + r"|([;&|()<>]+)")
+_LITERAL_SCRIPT = re.compile(
+    r"""(?:(?:ba|da|z|k)?sh\s*<<-?\s*(['"])[A-Za-z_]\w*\1"""
+    r"""|cat\s*<<-?\s*(['"])[A-Za-z_]\w*\2\s*\|\s*(?:ba|da|z|k)?sh)"""
+)
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "eval"}
 SIMPLE_WRAPPERS = {"command", "builtin", "exec"}
 DYNAMIC_TEXT_RE = re.compile(r"\$|`|<\(|>\(")
 DYNAMIC_PATH_RE = re.compile(r"\$|`|[?*\[{}]|<\(|>\(")
-GIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[^\s;&|()]*/)?git(?=\s|$)")
-COMMIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])commit(?=\s|$)")
+GIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])git(?=[\s<>]|$)")
+COMMIT_HINT_RE = re.compile(r"(?<![A-Za-z0-9_])commit(?=[\s<>&;|)'\"]|$)")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -166,6 +173,27 @@ def _introduced(old: bytes, new: bytes) -> list[SecretOccurrence]:
     return introduced
 
 
+def _active_tokens(tokens):
+    """Drop a simple skipped branch. Newlines after && or || continue the list."""
+    part = []
+    for index in range(len(tokens) + 1):
+        if index < len(tokens) and tokens[index] != (";", True):
+            part.append(tokens[index])
+            continue
+        if not part or part[-1] in (("&&", True), ("||", True)):
+            continue
+        if index == len(part) and part[0] == ("exit", False) and (
+            len(part) == 1 or len(part) == 2 and part[1][0].isdigit()
+        ):
+            return
+        skipped = part[:2] in ([("false", False), ("&&", True)], [("true", False), ("||", True)])
+        if not skipped or any(control for _, control in part[2:]):
+            yield from part
+            if index < len(tokens):
+                yield tokens[index]
+        part.clear()
+
+
 def _shell_tokens(text: str, controls: re.Pattern[str]) -> list[tuple[str, bool]]:
     tokens: list[tuple[str, bool]] = []
     start = 0
@@ -208,40 +236,75 @@ def _line_heredocs(line: str) -> list[tuple[str, bool]]:
 def _strip_heredoc_bodies(command: str) -> str:
     output: list[str] = []
     pending: list[tuple[str, bool]] = []
-    lexical_buffer = ""
+    script = None
+    redirected = False
+    quote = ""
+    header = []
+    boundary = True
     for line in command.splitlines(keepends=True):
         if pending:
             delimiter, strip_tabs = pending[0]
             candidate = line.rstrip("\r\n")
-            if strip_tabs:
-                candidate = candidate.lstrip("\t")
-            if candidate == delimiter:
+            if (candidate.lstrip("\t") if strip_tabs else candidate) == delimiter:
                 pending.pop(0)
-                if not pending:
-                    output.append(";\n")
+                if script is not None:
+                    output.append("sh -c " + shlex.quote("".join(script)) + " ; ")
+                    script = None
+            elif script is not None:
+                script.append(line.lstrip("\t") if strip_tabs else line)
             continue
-        output.append(line)
-        lexical_buffer += line
-        try:
-            declarations = _line_heredocs(lexical_buffer)
-        except InspectionUnavailable:
-            # Shell quotes and escaped newlines may legitimately span physical
-            # lines, notably in a multi-line `git commit -m` message. Keep the
-            # fragment until shlex can decide it as a whole. A truly malformed
-            # command is still rejected by the final parse below.
+        i = 0
+        while i < len(line):
+            char = line[i]
+            if not quote and boundary and char == "#":
+                break
+            if char == "\\" and quote != "'" and i + 1 < len(line):
+                if line[i + 1] == "\n":
+                    break
+                header.append(line[i:i + 2])
+                boundary = False
+                i += 2
+                continue
+            if not quote and (char in "<>" or (boundary and char in "012")):
+                target = _REDIRECT.match(line, i)
+                if target:
+                    redirected = True
+                    header.append(" ")
+                    boundary = True
+                    i = target.end()
+                    continue
+            if char in "'\"":
+                if not quote:
+                    quote = char
+                elif quote == char:
+                    quote = ""
+            boundary = not quote and char in " \t\n;&|()<>"
+            header.append(char)
+            i += 1
+        if quote or (i < len(line) and line[i] == "\\"):
             continue
-        lexical_buffer = ""
-        pending.extend(declarations)
-    if pending:
+        logical = "".join(header).strip()
+        header_end = next((token for token in reversed(header) if token.strip()), "")
+        header.clear()
+        boundary = True
+        if logical:
+            if "<<" in logical:
+                pending.extend(_line_heredocs(logical))
+                if not redirected and len(pending) == 1 and _LITERAL_SCRIPT.fullmatch(logical):
+                    script = []
+                    continue
+            output.append(logical)
+            continued = logical.endswith((";", "&", "|", "(")) and header_end == logical[-1]
+            output.append(" " if continued else " ; ")
+        redirected = False
+    if pending or quote or header:
         raise InspectionUnavailable("shell_parse")
-    if lexical_buffer:
-        _line_heredocs(lexical_buffer)
     return "".join(output)
 
 
 def _tokenize(command: str) -> list[tuple[str, bool]]:
     try:
-        return _shell_tokens(_strip_heredoc_bodies(command), _SHELL_CONTROL)
+        return list(_active_tokens(_shell_tokens(_strip_heredoc_bodies(command), _SHELL_CONTROL)))
     except ValueError as exc:
         raise InspectionUnavailable("shell_parse") from exc
 
@@ -291,11 +354,19 @@ def _nested_command(tokens: list[str]) -> str | None:
         return None
     if os.path.basename(tokens[index]) == "eval":
         return " ".join(tokens[index + 1 :]) if index + 1 < len(tokens) else None
-    for offset, token in enumerate(tokens[index + 1 :], index + 1):
-        if token == "-c" or (token.startswith("-") and "c" in token[1:]):
-            if offset + 1 >= len(tokens):
+    cursor = index + 1
+    while cursor < len(tokens):
+        token = tokens[cursor]
+        if token in {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}:
+            cursor += 2
+            continue
+        if not token.startswith(("-", "+")) or token in {"-", "--", "+"}:
+            break  # Remaining arguments belong to the script.
+        if token.startswith("-") and not token.startswith("--") and "c" in token:
+            if cursor + 1 >= len(tokens):
                 raise InspectionUnavailable("nested_shell_missing_command")
-            return tokens[offset + 1]
+            return tokens[cursor + 1]
+        cursor += 1
     return None
 
 
@@ -357,7 +428,7 @@ def _parse_commit_args(args: list[str], cwd: str) -> CommitInvocation:
             include = True
         if token in {"-o", "--only"}:
             only = True
-        if token == "--dry-run":
+        if token in {"--dry-run", "-h", "--help"}:
             dry_run = True
         if option in value_options:
             if "=" in token:
@@ -511,6 +582,10 @@ def parse_commit_invocations(command: str, cwd: str, *, depth: int = 0) -> list[
         nested = _nested_command(segment)
         if nested is not None:
             invocations.extend(parse_commit_invocations(nested, effective_cwd, depth=depth + 1))
+            continue
+        if command_name in SHELLS:
+            continue  # Script arguments are data.
+        if command_name == "env" and not any("git" in word for word in segment):
             continue
         candidate = _unwrap_env(segment)
         parsed = _parse_git_segment(candidate if candidate is not None else segment, effective_cwd)
@@ -797,24 +872,23 @@ def _block_reason(findings: list[tuple[str, str, int | None]]) -> str:
     )
     return (
         "Commit blocked: high-confidence secret material would be newly recorded: "
-        f"{listed}. Remove it or replace it with an explicit placeholder. The matched "
-        "value is intentionally not shown."
+        f"{listed}. Remove it or use an explicit placeholder. Value withheld."
     )
 
 
 def _advisory(code: str) -> str:
     if code == "stdin_commit_metadata":
         return (
-            "MAINFRAME could not inspect the commit message from standard input for secrets "
-            "(stdin_commit_metadata). The commit was not blocked by this check. Verify the "
-            "commit message before continuing."
+            "MAINFRAME could not scan the stdin commit message for secrets "
+            "(stdin_commit_metadata). This commit was not blocked by this check. "
+            "Verify the message before proceeding."
         )
     if code == "metadata_file_read_failed":
         return (
-            "MAINFRAME could not read the commit message file (metadata_file_read_failed). "
+            "MAINFRAME secret scan incomplete (metadata_file_read_failed). "
             "The commit was not blocked by this check. Make the commit message file readable "
             "and finish any staging the chosen commit requires in an earlier tool call. "
-            "Then invoke the commit separately so this check can inspect the prepared content."
+            "Then invoke the commit separately for inspection."
         )
     return (
         "MAINFRAME could not inspect the prospective commit for secrets "
@@ -827,6 +901,8 @@ def check_command(command: str, cwd: str, *, budget_seconds: float | None = None
     """Return a block, an unavailable-check advisory, or a silent result."""
     if not isinstance(command, str) or not isinstance(cwd, str) or not command or not cwd:
         return CheckResult(advisory=_advisory("missing_hook_input"))
+    if "git" not in command or "commit" not in command:
+        return CheckResult()
     if len(command) > MAX_COMMAND_CHARS:
         return CheckResult(advisory=_advisory("command_too_large"))
     if GIT_HINT_RE.search(command) is None or COMMIT_HINT_RE.search(command) is None:
@@ -877,10 +953,9 @@ def _recorded_reason(findings: list[tuple[str, str, int | None]]) -> str:
         for kind, location, line in unique
     )
     return (
-        "Post-commit review found high-confidence secret material newly recorded in "
-        f"the current HEAD: {listed}. Stop before sharing it, remove the material from "
-        "the commit safely, and rotate any credential that may have been exposed. The "
-        "matched value is intentionally not shown."
+        f"Post-commit review found high-confidence secret material newly recorded in HEAD: {listed}. "
+        "Do not share. Arrange safe removal from the commit and rotation of any "
+        "potentially exposed credential within authority. Value withheld."
     )
 
 
@@ -932,6 +1007,8 @@ def check_recorded_command(
     """
     if not isinstance(command, str) or not isinstance(cwd, str) or not command or not cwd:
         return CheckResult(advisory=_advisory("missing_hook_input"))
+    if "git" not in command or "commit" not in command:
+        return CheckResult()
     if len(command) > MAX_COMMAND_CHARS:
         return CheckResult(advisory=_advisory("command_too_large"))
     if GIT_HINT_RE.search(command) is None or COMMIT_HINT_RE.search(command) is None:

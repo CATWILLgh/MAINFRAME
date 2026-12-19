@@ -1,23 +1,19 @@
 ---
 name: mainframe-notifications
-description: Application notification routing, settings, templates, and delivery via Bitrix24, Telegram, webhooks, email, or Web Push. Excludes one-off sends and UI toasts.
+description: Application notifications via Bitrix24, Telegram, outbound webhooks, email or Web Push. Routing, templates, settings and retries. Excludes one-off sends and UI toasts.
 ---
 
 # Application notifications
 
-Deliver the working event-to-recipient flow and its administrative controls in
-the receiving application's stack and design system. Use only the channels the
-project needs; do not introduce a broker, new framework, chatbot agent or all
-five channels just because this method describes them. A settings screenshot
-or successful HTTP call is not end-to-end acceptance.
+Connect committed events to authorized recipients and administrative controls
+using the project's stack, design and job system. Select only required channels.
+Do not add brokers, frameworks or bot agents by default.
 
-Inspect existing events, transactions, jobs, identities/tenants, settings,
-authorization, session/CSRF controls, secrets, UI and tests. Establish which events
-reach which recipients, content sensitivity, acceptable loss/duplication/delay,
-and actual provider capability. Reuse established decisions; ask for unresolved
-policy that changes access, external disclosure or delivery guarantees.
-Development authority does not itself authorize messages to real recipients,
-registration of external bots or production credential rotation.
+Trace existing events, transactions, jobs, recipients, tenants, settings,
+authorization, CSRF, secrets, UI and tests. Verify provider capabilities.
+Resolve only outstanding policy affecting access, disclosure, loss, duplication
+or delay. Verify separate authority for real sends, external registration or
+production credential rotation.
 
 ## Load by current decision
 
@@ -39,21 +35,17 @@ Use the appropriate engineering method for code and `mainframe-testing` for test
 boundaries. Use `mainframe-secrets` for actual credential delivery. Infrastructure
 changes belong to `mainframe-infrastructure`, within the existing task authority.
 
-## Complete the slice
+## Verify delivery
 
-Wire committed application events to the selected channels, persistence and
-recipient authorization. Separate pure formatting from provider transport and
-from administrative external actions. Keep important enqueue failures visible;
-network delivery must not hold a business transaction open. Add the settings and
-login-independent subscription UI only where appropriate to those roles.
+Separate formatting, transport and administration. Persist important events
+and expose enqueue failures. Call providers outside business transactions.
+Bind personal subscriptions to authenticated users. Preserve event identity
+and retry only eligible failed destinations or parts. Keep minimal evidence
+without credentials. Propagate settings revisions across replicas without
+wiping secrets or redirecting queued messages.
 
-Preserve source event identity across retries. Store bounded delivery evidence,
-not unnecessary message bodies or credentials. Provide retry/recovery controls
-that reflect the duplicate risk and prevent re-sending successful destinations.
-Apply and invalidate versioned settings across replicas without wiping secrets
-or silently moving queued messages to a newly configured recipient.
-
-Exercise real controls, stored settings, worker failures and each enabled
-channel's contract. Report mock, CI, provider acceptance and observed recipient
-receipt separately. Leave exact operator steps for unperformed external actions;
-do not label an untested channel ready or silently route it through another one.
+Exercise affected controls, persistence, worker failures and channels. Cover
+all enabled channels for shared delivery changes or full integration.
+Distinguish mocks, CI, provider acceptance and observed receipt. Report any
+untested channel and remaining operator steps. Never substitute channels
+silently. SMTP deployment belongs to infrastructure.

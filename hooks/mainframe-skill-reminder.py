@@ -31,6 +31,15 @@ import posixpath
 import re
 
 
+DELEGATION_ADVICE = (
+    "You delegated part of the work. Before accepting it, inspect the actual result "
+    "against the user's original goal and agreed constraints, including any omitted "
+    "from your brief. Treat the delegate's report as a lead. Verify the integrated "
+    "result and required checks. Look for conflicts, duplicate work, cumulative "
+    "cost and side effects. Resolve issues within your authority."
+)
+
+
 MAX_COMMAND_BYTES = 32768
 MAX_TOKENS = 512
 MAX_SEGMENTS = 64
@@ -113,7 +122,7 @@ def _tokens(command: str, *, backup_output: bool = False) -> list[tuple[str, str
 
 
 def _absolute(path: str, cwd: str | None) -> str | None:
-    if not path or path == "-":
+    if not path or path == "-" or ".." in path.split("/"):
         return None
     if len(path.encode("utf-8")) > MAX_PATH_BYTES:
         raise ValueError("path limit")
@@ -288,6 +297,10 @@ def _commands(tokens: list[tuple[str, str]]) -> list[tuple[list[str], str | None
         raise ValueError("command count limit")
     if any(argv[0] in _SHELL_CONTROL for argv, _ in commands):
         raise ValueError("shell control flow")
+    if any(argv[0] in {"exit", "return", "exec"} or
+           (separator == "&&" and posixpath.basename(argv[0]) == "false")
+           for argv, separator in commands):
+        raise ValueError("unreliable continuation")
     return commands
 
 
@@ -346,26 +359,48 @@ def read_targets(command: str, cwd: str | None) -> list[str]:
 MAX_OPERATION_DEPTH = 6
 _HELP_VERSION = {"--help", "-h", "--version", "-V"}
 _BACKUP_NOTE = (
-    "Reuse an adequate recovery point. For a needed, authorized backup, set a protected "
+    "Reuse adequate recovery points. For necessary authorized backups specify protected "
     "destination, restore check, retention and cleanup owner."
+)
+_BACKEND_NOTE = (
+    "For DB work check ACID, lock duration and query cost. For APIs share quotas across replicas "
+    "and confirm results before dependent calls."
+)
+SKILL_ADVISORIES = {
+    "mainframe-go-backend": _BACKEND_NOTE,
+    "mainframe-python-backend": _BACKEND_NOTE,
+    "mainframe-typescript-backend": _BACKEND_NOTE,
+    "mainframe-frontend": (
+        "Before new variants, trace sibling controls and tokens. "
+        "If unclear use scripts/recon.mjs here. Verify rendered UI."
+    ),
+}
+
+_ROLLOUT_NOTE = (
+    "For authorized rollouts check version compatibility and serving overlap. Probe a user route before, during and after. "
+    "For downtime confirm approval and recovery that survives disconnect."
 )
 OPERATION_ADVISORIES = {
     "postgres-backup": ("backup", "mainframe-infrastructure", _BACKUP_NOTE),
     "k3s-backup": ("backup", "mainframe-k3s", _BACKUP_NOTE),
-    "argo-release": (
-        "rollout", "mainframe-argocd",
-        "Check old/new compatibility and serving endpoint overlap. Probe a real user route "
-        "before, during and after the rollout. Account for any necessary maintenance window.",
-    ),
+    "argo-release": ("rollout", "mainframe-argocd", _ROLLOUT_NOTE),
+    "workload-release": ("rollout", "mainframe-k3s", _ROLLOUT_NOTE),
     "scale-to-zero": (
         "rollout", "mainframe-infrastructure",
-        "Scaling to zero can remove all serving endpoints. Confirm the maintenance impact "
-        "and recovery path. Probe a real user route across the change.",
+        "Zero replicas can remove all endpoints. " + _ROLLOUT_NOTE,
+    ),
+    "release-ref": (
+        "release-ref", "mainframe-infrastructure",
+        "Check whether this push can auto-deploy. Verify target, authority and release plan before pushing.",
+    ),
+    "ci-retry": (
+        "ci-retry", "mainframe-testing",
+        "Check revision, failed job and any partial deployment. Retry only the affected work if still current and safe.",
     ),
     "openspec-apply": (
         "openspec-apply", "mainframe-openspec",
         "Check evidence for the agreed outcome. Raise material risks before implementation. "
-        "Confirm scope for new live accounts or external effects.",
+        "Check authority for new live accounts or external effects.",
     ),
 }
 _BACKUP_ROUTES = {"postgres-backup", "k3s-backup"}
@@ -454,7 +489,63 @@ def _argo_release(args: list[str]) -> bool:
     return len(operands) == 1 or (args[1] == "rollback" and len(operands) == 2 and operands[1].isdigit())
 
 
+def _workload_release(args: list[str]) -> bool:
+    values: dict[str, list[str]] = {}
+    operands = _operation_operands(
+        args, {"--server-side"},
+        {"-n", "--namespace", "--context", "--kubeconfig", "--request-timeout",
+         "--timeout", "--to-revision", "-k", "--kustomize"}, values,
+    )
+    overlays = values.get("-k", []) + values.get("--kustomize", [])
+    if overlays:
+        return operands == ["apply"] and len(overlays) == 1
+    if not operands or len(operands) < 3 or "--server-side" in args:
+        return False
+    target = operands[2].split("/", 1)
+    if target[0] not in {"deploy", "deployment", "statefulset", "sts", "daemonset", "ds"}:
+        return False
+    tail = target[1:] + operands[3:]
+    if not tail or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", tail[0]):
+        return False
+    if operands[:2] == ["set", "image"]:
+        return len(tail) > 1 and all(re.fullmatch(r"[\w.-]+=\S+", item) for item in tail[1:])
+    return operands[0] == "rollout" and operands[1] in {"restart", "undo"} and len(tail) == 1
+
+
+def _delivery_advisory(executable: str, args: list[str]) -> str | None:
+    if "--" in args:
+        return None
+    if executable == "git" and "push" in args:
+        words = _operation_operands(args, {"-u", "--set-upstream"}, {"-C"})
+        if words and len(words) == 3 and words[0] == "push" and re.fullmatch(
+            r"(?:[\w./-]+:)?(?:refs/heads/)?(?:stage|staging|prod|production)", words[2]
+        ):
+            return "release-ref"
+    if executable == "helm" and args and args[0] in {"upgrade", "rollback"}:
+        words = _operation_operands(
+            args[1:], {"--wait", "--atomic", "--install", "-i", "--wait-for-jobs"},
+            {"-n", "--namespace", "--kube-context", "--kubeconfig", "--timeout",
+             "-f", "--values", "--set", "--set-string", "--version"},
+        )
+        if words and re.fullmatch(r"[a-z0-9][a-z0-9.-]*", words[0]):
+            if args[0] == "upgrade" and len(words) == 2:
+                return "workload-release"
+            if args[0] == "rollback" and (len(words) == 1 or (len(words) == 2 and words[1].isdigit())):
+                return "workload-release"
+    if executable == "glab" and args[:2] == ["ci", "retry"]:
+        words = _operation_operands(args[2:], set(), {"-R", "--repo"})
+        if words and len(words) == 1 and re.fullmatch(r"[\w.:-]+", words[0]):
+            return "ci-retry"
+    if executable == "gh" and args[:2] == ["run", "rerun"]:
+        words = _operation_operands(args[2:], {"--failed", "--debug"}, {"-R", "--repo", "-j", "--job"})
+        if words and len(words) == 1 and words[0].isdigit():
+            return "ci-retry"
+    return None
+
+
 def _kubectl_advisory(args: list[str]) -> str | None:
+    if "--" not in args and _workload_release(args):
+        return "workload-release"
     boundary = args.index("--") if "--" in args else len(args)
     values: dict[str, list[str]] = {}
     operands = _operation_operands(
@@ -477,12 +568,14 @@ def _kubectl_advisory(args: list[str]) -> str | None:
 def _operation_advisory(argv: list[str], executable: str, args: list[str]) -> str | None:
     if _postgres_backup(argv):
         return "postgres-backup"
+    if executable in {"git", "helm", "glab", "gh"}:
+        return _delivery_advisory(executable, args)
     if executable == "kubectl":
         return _kubectl_advisory(args)
     if executable == "k3s" and args[:1] == ["kubectl"]:
         return _kubectl_advisory(args[1:])
     if executable == "argocd" and _argo_release(args):
-        return "argo-release"
+        return "mainframe-argocd" if args[1] == "diff" else "argo-release"
     if executable == "k3s" and args[:2] == ["etcd-snapshot", "save"] and not _HELP_VERSION.intersection(args):
         return "k3s-backup"
     if executable == "openspec" and args[:2] == ["instructions", "apply"]:
@@ -683,8 +776,6 @@ def _operation_argv(
     route = _operation_advisory(argv, executable, args)
     if route:
         return {route}
-    if _HELP_VERSION.intersection(args):
-        return set()
     if executable == "sudo":
         if not args or args[0] != "-n":
             return set()
@@ -703,9 +794,11 @@ def _operation_argv(
                 return set()
             return {"mainframe-secrets"} | _operation_argv(args[boundary + 1:], depth + 1, remote, budget, piped_input)
         if (args[0] in {"list", "edit"} and len(args) == 1) or (
-            args[0] in {"get", "copy", "del"} and len(args) == 2 and valid_name(args[1])
+            args[0] in {"get", "copy", "del", "set"} and len(args) == 2 and valid_name(args[1])
         ) or (args[0] == "set" and len(args) == 3 and valid_name(args[1]) and args[2] in {"--clipboard", "--prompt"}):
             return {"mainframe-secrets"}
+        return set()
+    if _HELP_VERSION.intersection(args):
         return set()
     if executable == "curl" and _curl_transfer(args):
         return {"mainframe-curl-requests"}
@@ -745,6 +838,8 @@ def _operation_sequence(command: str, depth: int, remote: bool, budget: list[int
             tokens.pop()
         if tokens[-2:-1] != [("output", ">")] or tokens[-1][0] != "word" or not tokens[-1][1]:
             raise ValueError("unknown output redirection")
+        if tokens[-1][1] == "/dev/null":
+            return set()
         tokens = tokens[:-2]
         if ("output", ">") in tokens:
             raise ValueError("output redirection outside one pipeline")
@@ -777,11 +872,11 @@ def operation_candidates(command: str) -> set[str]:
     or pipeline input, K3s cluster operations, Docker/Terraform operations and
     named test runners and documented Codex exec/exact-ID resume forms are
     candidates. Peer relevance does not establish product-assignment authority.
-    The additional operation advisories cover named Argo CD release commands,
-    scaling a workload to zero, explicit PostgreSQL/K3s backup commands, and
-    requesting OpenSpec apply instructions for a named change.
+    Additional advisories cover selected Argo CD, kubectl and Helm operations,
+    possible deployment pushes, CI retries, explicit PostgreSQL/K3s backups
+    and OpenSpec apply instructions for a named change.
     A single trailing literal stdout destination is accepted for a backup.
-    Other application-only kubectl/K3s work, opaque shell wrappers and dynamic
+    Ordinary Pod reads, opaque shell wrappers and dynamic
     commands stay silent. A malformed nested string or exceeded limit silences
     the complete result, never a partial set.
     """
@@ -799,6 +894,34 @@ def operation_skills(command: str) -> set[str]:
             for route in operation_candidates(command)}
 
 
+def eligible_read(relative_path: str) -> bool:
+    """Apply path exclusions before testing, source and project fallback advice."""
+    parts = relative_path.lower().split("/")
+    if set(parts) & {".git", ".agents", ".codex", "node_modules", "vendor", "target", "dist",
+                     "build", ".venv", "generated", "fixture", "fixtures", "__fixtures__", "testdata",
+                     "example", "examples", ".ssh", ".aws", ".gnupg", "secrets", "credentials"}:
+        return False
+    name = parts[-1]
+    if name.startswith(".env") or name.endswith((".pem", ".key", ".p12", ".pfx")) or name in {"id_rsa", "id_ed25519", "id_ecdsa"} or re.search(
+            r"(^|[._-])(?:secret|secrets|credential|credentials|password|private|key)(?:[._-]|$)", name):
+        return False
+    if parts[:2] == [".github", "workflows"]:
+        return len(parts) == 3 and name.endswith((".yml", ".yaml"))
+    if re.search(r"(?:^|[._-])generated(?:[._-]|$)", name):
+        return False
+    test_path = set(parts[:-1]) & {"test", "tests", "spec", "specs", "__tests__"}
+    if (test_path or name.startswith("test_")) and not name.endswith(
+            (".py", ".go", ".rs", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".mts", ".cjs", ".cts",
+             ".sh", ".bash", ".java", ".kt", ".kts", ".php", ".feature", ".vue", ".svelte")):
+        return False
+    if {"docs", ".docs"}.intersection(parts[:-1]) and (
+        set(parts) & {"test", "tests", "spec", "specs", "__tests__"}
+        or re.search(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", name)
+    ):
+        return False
+    return True
+
+
 def candidate_skill(relative_path: str) -> str | None:
     """Suggest a narrow skill; caller must verify React for frontend candidates.
 
@@ -809,7 +932,7 @@ def candidate_skill(relative_path: str) -> str | None:
     if not isinstance(relative_path, str) or not relative_path:
         return None
     path = posixpath.normpath(relative_path.replace("\\", "/"))
-    if path.startswith("/") or path == ".." or path.startswith("../"):
+    if path.startswith("/") or path == ".." or path.startswith("../") or not eligible_read(path):
         return None
     parts = path.lower().split("/")
     filename = parts[-1]

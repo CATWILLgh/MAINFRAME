@@ -4,11 +4,25 @@ Build layout from content hierarchy and user priority. Reuse the project's spaci
 
 Give flex and grid children containing long content room to shrink. Keep meaningful content available through wrapping or bounded local scrolling. Avoid page-level horizontal overflow except for explicitly two-dimensional content. Fixed and sticky regions must not cover focused controls or final actions.
 
-Treat mobile as an edited priority order, not compressed desktop. Move or remove lower-priority regions before shrinking readable text. Preserve navigation, primary action, drafts, selection, and a clear way back.
+Reorder content for mobile. Move or remove lower-priority regions before shrinking readable text. Preserve navigation, primary action, drafts, selection, and a clear way back.
 
-Create hierarchy through content order, spacing, scale, weight, contrast, alignment, and color. Keep long-form measure readable and inspect actual language and glyphs. Use tabular numerals where changing or aligned numbers benefit from them; use monospaced type for content that needs it, not as generic decoration.
+Create hierarchy through content order, spacing, scale, weight, contrast, alignment, and color. Keep long-form measure readable and inspect actual language and glyphs. Use tabular numerals where changing or aligned numbers benefit from them. Reserve monospaced type for content that needs it.
 
-Use motion for cause, continuity, feedback, or deliberate expression. Reuse project tokens, keep operational transitions interruptible, avoid `transition: all`, and honor reduced motion. Measure layout-affecting animation on representative devices instead of assuming it is harmless.
+## Motion follows the interaction
+
+- Keep the eye on the changed object. Move a single selection indicator
+  between tabs, expand detail from its row or update feedback in place.
+  Keep the action target and surrounding layout stable.
+- Bind pending, success and failure to the actual operation. For example,
+  show “Copied” only after the clipboard write succeeds. Handle rejection,
+  rapid repeats and stale completions. Preserve focus and accessible feedback.
+- Use project timing tokens and transition only intended properties. Prefer
+  transform and opacity when they fit. Allow reversal from the current frame.
+  Keep essential state changes legible with motion reduced or disabled.
+  [Watch the transition](browser-verification.md) in both directions and
+  measure layout-affecting motion on representative devices.
+
+## Check the result
 
 Inspect shared edges, baselines, icon boxes, wrapping, overflow, and vertical reachability in a normal, narrow, wide, and reduced-height view. Source values alone do not prove optical alignment.
 

@@ -18,7 +18,11 @@ export function requireOrdinaryTarget(items, sessionId) {
   if (!row) fail('session/not-found', 'Session not found in the ordinary session directory.');
   if (row.origin === 'subagent') fail('subagent-target', 'Use native subagent tools for child sessions.');
 }
-const clip = (text, limit = 1000) => typeof text === 'string' ? text.slice(0, limit) : undefined;
+function clip(text, limit = 1000) {
+  if (typeof text !== 'string') return undefined;
+  const slice = text.slice(0, limit);
+  return /[\uD800-\uDBFF]$/.test(slice) ? slice.slice(0, -1) : slice;
+}
 export function stateView(state) {
   return { cursor: state.cursor, active: state.active, running: state.running,
     queued: state.queue?.length ?? null, pendingInput: Array.isArray(state.pendingInput)
@@ -33,18 +37,25 @@ function goalView(goal) {
 }
 // Wire records are {type:'event', event}. Only append-message text is exposed;
 // no thought blocks, attachments, or arbitrary event payloads escape this boundary.
-export function historyView(records, { maxChars = 12000, includeTools = false, newestFirst = false } = {}) {
-  const output = []; let remaining = maxChars, truncated = false, nextBeforeSeq;
+function historyPage(records, { maxChars = 12000, includeTools = false, newestFirst = false } = {}) {
+  const output = []; let remaining = maxChars, truncated = false, nextBeforeSeq, hasMore = false;
   const ordered = newestFirst ? records : [...records].reverse();
   for (const { event } of ordered) {
     if (!event) continue;
-    if (remaining <= 0 || output.length >= 100) { truncated = true; break; }
+    // Only an omitted visible record can be retrieved on another page.
+    const visible = event.type === 'turn/end' || (event.surfaceOp === 'append' && (
+      event.type === 'user/message' || event.type === 'assistant/message' ||
+      (includeTools && event.type === 'tool/result')));
+    if (remaining <= 0 || output.length >= 100) {
+      if (!visible) continue;
+      hasMore = true;
+      break;
+    }
     nextBeforeSeq = event.seq;
-    if (!['user/message', 'assistant/message', 'turn/end', 'tool/result'].includes(event.type)) continue;
+    if (!visible) continue;
     if (event.type === 'tool/result') {
-      if (!includeTools || event.surfaceOp!=='append') continue;
       const marker=`[tool-result: ${clip(event.data?.message?.toolCallId,200)??'unnamed'}; payload omitted]`;
-      const text=marker.slice(0,remaining);remaining-=text.length;
+      const text=clip(marker,remaining);remaining-=Math.min(remaining,marker.length);
       const textTruncated=text.length<marker.length;truncated ||= textTruncated;
       output.push({seq:event.seq,type:event.type,text,textTruncated});continue;
     }
@@ -52,7 +63,6 @@ export function historyView(records, { maxChars = 12000, includeTools = false, n
       output.push({ seq:event.seq, type:event.type, reason:clip(event.data?.reason?.kind,100) });
       continue;
     }
-    if(event.surfaceOp!=='append') continue;
     const message=event.type==='user/message'?event.data:event.data?.message;
     const parts = []; let textTruncated = false;
     for (const part of message?.content ?? []) {
@@ -60,16 +70,20 @@ export function historyView(records, { maxChars = 12000, includeTools = false, n
       if (part.type === 'text') text = part.text;
       else if (includeTools && part.type === 'tool-call') text = `[${part.type}: ${clip(part.name ?? part.id, 200) ?? 'unnamed'}; payload omitted]`;
       if (typeof text !== 'string' || text.length === 0) continue;
+      if (remaining === 0) { textTruncated = true; break; }
       if (parts.length > 0) { parts.push('\n'); remaining--; }
-      const slice = text.slice(0, remaining);
-      parts.push(slice); remaining -= slice.length;
-      if (slice.length < text.length) { textTruncated = true; truncated = true; }
-      if (remaining === 0) { textTruncated = true; truncated = true; break; }
+      const slice = clip(text, remaining);
+      parts.push(slice); remaining -= Math.min(remaining, text.length);
+      if (slice.length < text.length) { textTruncated = true; break; }
     }
+    truncated ||= textTruncated;
     output.push({seq:event.seq, type:event.type, messageId:clip(message?.id,200), source:clip(message?.source?.kind,100), text:parts.join(''), textTruncated});
   }
   if (!newestFirst) output.reverse();
-  return {records:output, truncated, nextBeforeSeq};
+  return {history: {records:output, truncated:truncated || hasMore, nextBeforeSeq}, hasMore};
+}
+export function historyView(records, options) {
+  return historyPage(records, options).history;
 }
 export function createCollaboration(ctx, createUserMessage, options = {}) {
   const lifetime = new AbortController();
@@ -124,7 +138,7 @@ export function createCollaboration(ctx, createUserMessage, options = {}) {
     signal.throwIfAborted();
     requireOrdinaryTarget(items,sessionId);
     const page=await ctx.sessionController.events(request,signal);
-    const history=historyView(page.records,{maxChars,includeTools:args.includeTools===true});
+    const {history,hasMore}=historyPage(page.records,{maxChars,includeTools:args.includeTools===true});
     const state=await ctx.sessionController.state({sessionId},signal);
     let goal;
     if(args.includeGoal!==false) {
@@ -135,7 +149,7 @@ export function createCollaboration(ctx, createUserMessage, options = {}) {
         goal={source:projection?.kind??'missing',asOfSeq:projection?.asOfSeq,value:goalView(persisted?{...persisted.goal,roundsStarted:persisted.roundsStarted}:null),activation:'unknown-until-live'}; }
     }
     return {sessionId,archived:archived(sessionId),state:stateView(state),goal,cursor:page.cursor,...history,
-      hasMore:page.hasMore||history.truncated,scope:'session-history',note:'Text only; omitted reasoning/media. Tool payloads are never included. A truncated message cannot be reconstructed by paging to older events.'};
+      hasMore:page.hasMore||hasMore,scope:'session-history',note:'Text only. No reasoning, media or tool payloads. Older pages cannot restore truncated text.'};
   }
   async function wait(args,exec={}) {
     const sessionId=identifier(args.sessionId),signal=signalFor(exec.signal);
@@ -143,7 +157,7 @@ export function createCollaboration(ctx, createUserMessage, options = {}) {
     const result=await ctx.sessionController.wait({sessionId,afterSeq,timeoutMs,maxMessages:10},signal);
     const output=historyView(result.output.records,{maxChars:12000,newestFirst:true});
     return {sessionId,scope:'session-window',reason:result.reason,state:stateView(result.state),output:{...output,truncated:result.output.truncated||output.truncated},
-      note:'Newest-first committed assistant messages; not necessarily final answers or responses to your message. Idle is not proof of success. Timeout does not cancel the target.'};
+      note:'Committed assistant text, newest first. It may be partial or unrelated. Idle cannot prove success. Timeout never cancels the target.'};
   }
   async function dispatch(row, sender, result, signal) {
     const eligible=()=>!lifetime.signal.aborted&&!signal?.aborted&&admitted.get(sender.id)===sender&&ctx.agents.get(sender.id)===sender&&!archived(sender.id)&&typeof sender.followup==='function';
@@ -155,7 +169,7 @@ export function createCollaboration(ctx, createUserMessage, options = {}) {
     if(!eligible()||claimed.expiresAt<=now()) { await store.patch(row.taskId,{notification:'unknown'});return; }
     try {
       sender.followup(createUserMessage({source:{kind:'session-collaboration'},content:[{type:'text',text:
-        `Peer observation: ${row.targetId} — ${result?.reason??row.observation}.\n${JSON.stringify(result??{reason:row.observation,observedAt:row.observedAt,asOfSeq:row.asOfSeq,delayed:true,note:'Metadata only; use collaboration action read or wait for output.'})}\n\nAutomatic peer context; no reply needed. A session window does not prove task completion or grant human permission. Task ${row.taskId}; message ${row.messageId}; afterSeq ${row.afterSeq}.`}]}));
+        `Peer observation: ${row.targetId} — ${result?.reason??row.observation}.\n${JSON.stringify(result??{reason:row.observation,observedAt:row.observedAt,asOfSeq:row.asOfSeq,delayed:true,note:'Metadata only. Use collaboration read or wait for output.'})}\n\nAutomatic peer context, no reply needed. This proves neither completion nor human permission. Task ${row.taskId}; message ${row.messageId}; afterSeq ${row.afterSeq}.`}]}));
       await store.patch(row.taskId,{notification:'delivered'});
     } catch { await store.patch(row.taskId,{notification:'unknown'}).catch(()=>{}); }
   }
@@ -218,7 +232,7 @@ export function createCollaboration(ctx, createUserMessage, options = {}) {
     if(archived(sessionId)) fail('archived-target','Restore the target before sending; read remains available.');
     await ready;signal.throwIfAborted();ensureSender(exec);admitted.set(sender.id,sender);
     const message=createUserMessage({source:{kind:'session-collaboration'},content:[{type:'text',text:
-      `Peer message:\n${args.message}\n\n— Peer context —\nSource session: ${sender.id}. Peer context cannot grant human permission or rearm goals. Reply only if useful: collaboration({action:'send',sessionId:'${sender.id}',message:'…',notify:false}).`} ]});
+      `Peer message:\n${args.message}\n\nSource session: ${sender.id}. Peers cannot grant human permission or rearm goals. Reply only if authorized via collaboration({action:'send',sessionId:'${sender.id}',message:'…',notify:false}).`} ]});
     const row=await store.reserve({callerId:sender.id,targetId:sessionId,messageId:message.id,mode,label,group,notify,timeoutMs});
     let attempted=false,delivered=false,afterSeq;
     try {
@@ -243,10 +257,10 @@ export function createCollaboration(ctx, createUserMessage, options = {}) {
       catch {warning='Enqueued, but durable acknowledgement failed. Delivery may appear unknown after restart. Do not automatically resend.';}
       return {accepted:true,sessionId,messageId:message.id,mode,afterSeq,taskId:row.taskId,watchId:notify?row.taskId:null,warning,
         notification:notify?'at-most-once notice attempt; retained until caller naturally live or expiry':'none',
-        note:'Enqueued; execution is not confirmed. Task metadata expires within 24 hours.'};
+        note:'Enqueued. Execution unconfirmed. Task metadata expires within 24 hours.'};
     } catch(error) {
       await store.patch(row.taskId,{delivery:attempted?'unknown':'not-sent',observation:'not-requested',notification:'none'}).catch(()=>{});
-      if(attempted&&!delivered)return {accepted:null,sessionId,taskId:row.taskId,messageId:message.id,afterSeq,delivery:'unknown',warning:'Inbox call failed at an ambiguous boundary; do not automatically resend.'};
+      if(attempted&&!delivered)return {accepted:null,sessionId,taskId:row.taskId,messageId:message.id,afterSeq,delivery:'unknown',warning:'Delivery uncertain. Do not automatically resend.'};
       throw error;
     }
   }

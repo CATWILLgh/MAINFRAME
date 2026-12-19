@@ -34,6 +34,7 @@ class SecretCommandTests(unittest.TestCase):
         self.environment = os.environ.copy()
         self.environment.update(
             {
+                "HOME": str(self.root),
                 "XDG_CONFIG_HOME": str(self.config),
                 "FAKE_CLIPBOARD": str(self.clipboard),
                 "PATH": f"{self.fake_bin}:/usr/bin:/bin",
@@ -66,6 +67,115 @@ class SecretCommandTests(unittest.TestCase):
             timeout=10,
         )
 
+    def test_missing_store_is_not_created_or_delivered(self) -> None:
+        for arguments, expected in (
+            (("get", "MISSING"), 1),
+            (("copy", "MISSING"), 1),
+            (("run", "MISSING", "--", "touch", str(self.clipboard)), 1),
+            (("list",), 0),
+            (("del", "MISSING"), 0),
+        ):
+            with self.subTest(operation=arguments[0]):
+                config = self.root / arguments[0]
+                result = self.run_secret(
+                    *arguments, environment=self.environment | {"XDG_CONFIG_HOME": str(config)},
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(self.clipboard.exists())
+                self.assertFalse(config.exists())
+
+    def test_unreachable_config_does_not_confirm_absence(self) -> None:
+        self.config.mkdir()
+        (self.config / "file").touch()
+        (self.config / "dangling").symlink_to(self.config / "absent")
+        hidden = self.config / "hidden"
+        hidden.mkdir(mode=0o700)
+        hidden.chmod(0)
+        self.addCleanup(hidden.chmod, 0o700)
+        ancestors = [self.config / "file", self.config / "dangling"]
+        if not os.access(hidden, os.X_OK):
+            ancestors.append(hidden)
+        for parent in ancestors:
+            for arguments in (("list",), ("del", "TOKEN")):
+                with self.subTest(parent=parent.name, action=arguments[0]):
+                    result = self.run_secret(
+                        *arguments, environment=self.environment | {"XDG_CONFIG_HOME": str(parent / "nested")},
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("store unavailable", result.stderr)
+
+    def test_invalid_store_directory_is_not_an_empty_store(self) -> None:
+        self.config.mkdir()
+        (self.config / "credentials").touch()
+        for arguments in (("list",), ("del", "TOKEN")):
+            with self.subTest(operation=arguments[0]):
+                self.assertNotEqual(self.run_secret(*arguments).returncode, 0)
+
+    def test_partial_store_read_does_not_dispatch(self) -> None:
+        self.clipboard.write_text("synthetic-value", encoding="utf-8")
+        self.assertEqual(self.run_secret("set", "TOKEN", "--clipboard").returncode, 0)
+        self.clipboard.unlink()
+        self._write_executable("grep", '#!/bin/sh\n/usr/bin/grep "$@"\nexit 2\n')
+        for arguments in (("list",), ("copy", "TOKEN"), ("run", "TOKEN", "--", "touch", str(self.clipboard))):
+            with self.subTest(operation=arguments[0]):
+                result = self.run_secret(*arguments)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("could not read", result.stderr)
+                self.assertNotIn("synthetic-value", result.stderr)
+                self.assertFalse(self.clipboard.exists())
+
+    def test_empty_edited_value_cannot_reach_a_consumer(self):
+        directory = self.config / "credentials"
+        directory.mkdir(parents=True)
+        (directory / "secrets.env").write_text("EMPTY=''\n")
+        for args in (("get", "EMPTY"), ("copy", "EMPTY"), ("run", "EMPTY", "--", "touch", str(self.clipboard))):
+            with self.subTest(operation=args[0]):
+                result = self.run_secret(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(self.clipboard.exists())
+
+    def test_grep_binary_diagnostic_is_not_a_value_or_name(self):
+        directory = self.config / "credentials"
+        directory.mkdir(parents=True)
+        (directory / "secrets.env").write_bytes(b"TOKEN=bad\0value\n")
+        self._write_executable("grep", '#!/bin/sh\necho "Binary file matches"\n')
+        for args in (("get", "TOKEN"), ("copy", "TOKEN"), ("list",)):
+            with self.subTest(operation=args[0]):
+                result = self.run_secret(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(self.clipboard.exists())
+
+    def test_run_reads_one_store_generation(self):
+        directory = self.config / "credentials"
+        directory.mkdir(parents=True)
+        (directory / "secrets.env").write_text("FIRST='one'\nSECOND='one'\n")
+        (directory / "replacement").write_text("FIRST='two'\nSECOND='two'\n")
+        self._write_executable("grep", '''#!/bin/sh
+/usr/bin/grep "$@" || exit $?
+dir="$XDG_CONFIG_HOME/credentials"
+if [ -f "$dir/replacement" ]; then mv "$dir/replacement" "$dir/secrets.env"; fi
+''')
+        result = self.run_secret("run", "FIRST", "SECOND", "--", "sh", "-c",
+                                 'test "$FIRST" = one && test "$SECOND" = one')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((directory / "replacement").exists())
+
+    def test_failed_name_scan_stops_run_before_consumer(self) -> None:
+        self.clipboard.write_text("synthetic-value", encoding="utf-8")
+        self.assertEqual(self.run_secret("set", "TOKEN", "--clipboard").returncode, 0)
+        self._write_executable(
+            "grep", '#!/bin/sh\nif [ "$1" = -E ]; then exit 2; fi\nexec /usr/bin/grep "$@"\n',
+        )
+        marker = self.root / "consumer"
+        result = self.run_secret("run", "TOKEN", "--", "touch", str(marker))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(marker.exists())
+
     def test_registers_from_clipboard_without_printing_the_value(self) -> None:
         value = "synthetic-api-key-'-$-value"
         self.clipboard.write_text(value, encoding="utf-8")
@@ -77,8 +187,10 @@ class SecretCommandTests(unittest.TestCase):
         self.assertNotIn(value, result.stdout + result.stderr)
         store = self.config / "credentials" / "secrets.env"
         self.assertEqual(stat.S_IMODE(store.stat().st_mode), 0o600)
+        store.chmod(0o644)
         copied = self.run_secret("copy", "API_TOKEN")
         self.assertEqual(copied.returncode, 0, copied.stderr)
+        self.assertEqual(stat.S_IMODE(store.stat().st_mode), 0o600)
         self.assertEqual(self.clipboard.read_text(encoding="utf-8"), value)
         self.assertNotIn(value, copied.stdout + copied.stderr)
 
@@ -89,7 +201,8 @@ class SecretCommandTests(unittest.TestCase):
             self.run_secret("set", "API_TOKEN", "--clipboard").returncode,
             0,
         )
-        environment = self.environment | {"EXPECTED_SYNTHETIC": value}
+        self.assertEqual(self.run_secret("set", "OTHER_TOKEN", "--clipboard").returncode, 0)
+        environment = self.environment | {"EXPECTED_SYNTHETIC": value, "OTHER_TOKEN": "inherited"}
 
         result = self.run_secret(
             "run",
@@ -97,7 +210,7 @@ class SecretCommandTests(unittest.TestCase):
             "--",
             "sh",
             "-c",
-            'test "$API_TOKEN" = "$EXPECTED_SYNTHETIC"',
+            'test "$API_TOKEN" = "$EXPECTED_SYNTHETIC" && test -z "${OTHER_TOKEN+x}"',
             environment=environment,
         )
 

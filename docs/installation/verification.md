@@ -123,7 +123,7 @@ fresh sessions remain necessary for launch-time loading and isolation checks.
 Keep the per-entry installation and state loop; reuse evidence only while its
 source, configuration, permissions, runtime, and tested mechanism are unchanged.
 
-Apply the [model selection policy](../../instructions/global.md#agents) to
+Apply the [model selection policy](../../instructions/global.md#skills-and-delegation) to
 installation probes even before global instructions are installed. Use a
 sufficient supported model and reasoning effort, honor the user's selections,
 and verify effective settings when available. When evaluating a specified

@@ -73,6 +73,59 @@ class FallowQualityTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def test_owned_creation_outside_git_needs_one_health_launch(self) -> None:
+        path = self.root / "src/new.ts"
+        path.write_text("export {};\n")
+        diff = "--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1 @@\n+export {};\n"
+        health = mock.Mock(returncode=0, stdout=json.dumps({"kind": "health", "findings": []}))
+        with (mock.patch.dict(FALLOW.os.environ, {}, clear=True),
+              mock.patch.object(FALLOW.shutil, "which", return_value="/tools/fallow"),
+              mock.patch.object(FALLOW.subprocess, "run", return_value=health) as run):
+            result = FALLOW.analyze(self.root, [path], diff, wholly_owned_paths=[path], timeout_seconds=7)
+        self.assertEqual(result, FALLOW.FallowResult())
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        self.assertEqual(command[:3], ["/tools/fallow", "health", "--complexity"])
+        self.assertIn("--no-cache", command)
+        self.assertIn("--diff-stdin", command)
+        self.assertEqual(run.call_args.kwargs["input"], diff)
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 7)
+        self.assertEqual(run.call_args.kwargs["env"]["FALLOW_TELEMETRY_DISABLED"], "1")
+
+    def test_git_evidence_and_unverified_creations_keep_audit_first(self) -> None:
+        root = self.root / "src"
+        path = root / "new.ts"
+        path.write_text("export {};\n")
+        diff = "--- /dev/null\n+++ b/new.ts\n@@ -0,0 +1 @@\n+export {};\n"
+        audit = mock.Mock(returncode=0, stdout='{"kind":"audit"}')
+
+        def check(body=diff, affected=(path,), owned=(path,), **options):
+            with (mock.patch.object(FALLOW.shutil, "which", return_value="/tools/fallow"),
+                  mock.patch.object(FALLOW.subprocess, "run", return_value=audit) as run):
+                result = FALLOW.analyze(root, affected, body, wholly_owned_paths=owned, **options)
+            self.assertEqual(result, FALLOW.FallowResult())
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][1:4], ["audit", "--base", "HEAD"])
+
+        with mock.patch.dict(FALLOW.os.environ, {}, clear=True):
+            check(owned=())
+            check(owned=(path, root / "other.ts"))
+            check(body=diff.partition("@@")[0])
+            check(body=diff.replace("new.ts", "./new.ts"))
+            check(body=diff.replace("/dev/null", "a/new.ts"))
+            check(body=diff.replace("new.ts", "other.ts"))
+            check(body=diff + diff.replace("new.ts", "other.ts"))
+            check(affected=(path, root / "other.ts"))
+            check(executable="/tools/fallow")
+            with mock.patch.dict(FALLOW.os.environ, {"GIT_DIR": "external"}):
+                check()
+            for marker in (root / ".git", self.root / ".git", self.root / "HEAD"):
+                marker.touch()
+                check()
+                marker.unlink()
+            with mock.patch.object(Path, "lstat", side_effect=PermissionError()):
+                check()
+
     def test_reports_only_introduced_current_scope_and_wholly_owned_unused(self) -> None:
         note = FALLOW.build_advisory(
             report(),
@@ -101,11 +154,81 @@ class FallowQualityTests(unittest.TestCase):
             FALLOW.build_advisory(isolated, self.root, ["src/new.ts"])
         )
 
+    def test_edit_diff_matches_stdlib_and_skips_matching_only_for_proven_hunks(self):
+        def check(old, new, fast):
+            args = ([line + "\n" for line in old], [line + "\n" for line in new])
+            names = dict(fromfile="a/a b.ts", tofile="b/a b.ts")
+            expected = "".join(difflib.unified_diff(*args, **names))
+            with mock.patch.object(difflib, "unified_diff", wraps=difflib.unified_diff) as full:
+                self.assertEqual("".join(FALLOW.edit_diff(*args, **names)), expected)
+                self.assertEqual(full.call_count, int(not fast))
+
+        for left, right in ((0, 0), (1, 3), (3, 1), (6, 6), (0, 30), (98, 1), (1, 196)):
+            for before, after in (("x", "yy"), ("xx", "y")):
+                check("a" * left + before + "a" * right, "a" * left + after + "a" * right, True)
+        for old, new in (("", ""), ("", "a"), ("", "a" * 250), ("a", ""), ("a" * 150, "a" * 150)):
+            check(old, new, True)
+        for old, new in (("ab", "acab"), ("aaabc", "aaac"), ("axbyc", "a1b2c"),
+                         ("abc", "bac"), ("ab", "ba"), ("x" + "a" * 199, "y" + "a" * 199)):
+            check(old, new, False)
+
+    def test_partial_edit_skips_unused_paths_and_unrelated_plain_clone_members(self):
+        root = self.root.resolve()
+        edited = root / "src/new.ts"
+        edited.touch()
+        plain = root / "other.ts"
+        plain.touch()
+        (root / "alias.ts").symlink_to(edited)
+        (root / "nested").symlink_to(edited.parent, target_is_directory=True)
+        audit = report()
+        audit["dead_code"] = {"unused_files": [{"path": "unowned.ts", "introduced": True}]}
+        audit["complexity"] = {}
+        instances = [{"file": name, "start_line": i} for i, name in enumerate(
+            ("other.ts", str(plain), "alias.ts", "nested/new.ts"), 1)]
+        group = audit["duplication"]["clone_groups"][0]
+        group["instances"] = instances
+        with mock.patch.object(FALLOW, "_inside", wraps=FALLOW._inside) as resolve:
+            note = FALLOW.build_advisory(audit, root, [edited])
+        self.assertIn("duplication: src/new.ts:3", note)
+        walked = [str(call.args[1]) for call in resolve.call_args_list]
+        self.assertFalse({"unowned.ts", "other.ts", str(plain)}.intersection(walked))
+        (root / "alias.ts").unlink()
+        (root / "alias.ts").symlink_to(root.parent / "outside.ts")
+        self.assertIn("duplication: src/new.ts:4", FALLOW.build_advisory(audit, root, [edited]))
+        group["instances"] = instances[:3]
+        self.assertIsNone(FALLOW.build_advisory(audit, root, [edited]))
+
+    def test_long_cycle_and_clone_point_to_the_edited_file(self) -> None:
+        audit = report()
+        cycle = ["src/a.ts", "src/b.ts", "src/c.ts", "src/new.ts", "src/d.ts"]
+        audit["dead_code"]["circular_dependencies"][0]["files"] = cycle
+        audit["duplication"]["clone_groups"][0]["instances"].insert(
+            0, {"file": "src/other.ts", "start_line": 99},
+        )
+        note = FALLOW.build_advisory(audit, self.root, ["src/new.ts"]) or ""
+        self.assertIn("duplication: src/new.ts:2", note)
+        self.assertIn("src/c.ts -> src/new.ts", note)
+        self.assertNotIn("src/other.ts:99", note)
+
+    def test_complexity_identifies_the_exceeded_metric_in_audit_and_creation(self) -> None:
+        audit = report()
+        row = audit["complexity"]["findings"][0]
+        row["cognitive"] = 37
+        for exceeded, expected in (("cognitive", "(cognitive 37)"),
+                                   ("both", "(cyclomatic 19, cognitive 37)")):
+            with self.subTest(exceeded=exceeded):
+                row["exceeded"] = exceeded
+                self.assertIn(expected, FALLOW.build_advisory(audit, self.root, ["src/new.ts"]) or "")
+                root = self.root.resolve()
+                health = {"kind": "health", "findings": [row]}
+                result = FALLOW._creation_advice(health, root, root / "src/new.ts")
+                self.assertIn(expected, result.advisory or "")
+
     def assert_early_decision_guidance(self, note: str) -> None:
         prefix = note[:180].lower()
         for guidance in (
             "non-blocking", "verify findings before acting", "in-scope",
-            "evidenced out-of-scope", "configured issue route",
+            "evidenced out-of-scope", "configured issue route", "if authorized",
         ):
             self.assertIn(guidance, prefix)
         self.assertLess(note.index("configured issue route"), note.index("\n  - "))
@@ -243,6 +366,38 @@ class FallowQualityTests(unittest.TestCase):
         self.assertEqual(keywords["env"]["FALLOW_UPDATE_CHECK"], "off")
         self.assertIn("--no-cache", arguments[0])
         self.assertFalse(keywords["check"])
+
+    def test_darwin_audit_resolves_only_system_git_and_cleans_up(self):
+        from contextlib import ExitStack
+        path = self.root / "tools/git"
+        path.parent.mkdir()
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755)
+        env = {"PATH": "/usr/bin:/bin"}
+        with mock.patch.object(FALLOW.sys, "platform", "darwin"), \
+             mock.patch.object(FALLOW.shutil, "which", return_value="/usr/bin/git"), \
+             mock.patch.object(FALLOW.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, str(path) + "\n")
+            with ExitStack() as stack:
+                result = FALLOW._audit_environment(env, stack, 1)
+                private = Path(result["PATH"].split(":")[0])
+                self.assertEqual(list(private.iterdir()), [private / "git"])
+                self.assertEqual((private / "git").resolve(), path.resolve())
+            self.assertFalse(private.exists())
+            self.assertEqual(env["PATH"], "/usr/bin:/bin")
+            for path in ("./tools:/usr/bin", ":/usr/bin"):
+                with ExitStack() as stack:
+                    local = {"PATH": path}
+                    run.reset_mock()
+                    self.assertIs(FALLOW._audit_environment(local, stack, 1), local)
+                    run.assert_not_called()
+            run.side_effect = subprocess.TimeoutExpired("xcrun", 0.1)
+            with ExitStack() as stack:
+                self.assertEqual(FALLOW._audit_environment(env, stack, 1), env)
+                with mock.patch.object(FALLOW.shutil, "which", return_value="/custom/git"):
+                    run.reset_mock()
+                    self.assertEqual(FALLOW._audit_environment(env, stack, 1), env)
+                    run.assert_not_called()
 
     def test_missing_or_failed_analyzer_is_advisory_and_never_a_block(self) -> None:
         with mock.patch.object(FALLOW.shutil, "which", return_value=None):

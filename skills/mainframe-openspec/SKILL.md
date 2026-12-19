@@ -1,100 +1,79 @@
 ---
 name: mainframe-openspec
-description: Start, revise, implement, or archive an OpenSpec change explicitly chosen or assigned by the caller.
+description: Explore, propose, revise, implement or archive an OpenSpec change when the caller opts in or assigns an existing package.
 ---
 
 # Develop a change with OpenSpec
 
-Use OpenSpec when the user opts in for the change or assigns an existing
-OpenSpec package. Ordinary feature work and idea capture keep their existing
-workflow. Size or uncertainty alone does not select OpenSpec.
+Keep ordinary feature work and idea capture on their existing route.
+Complexity alone never selects OpenSpec.
 
 ## Resolve the planning location
 
 - Identify the active repository and worktree. Check `.docs/openspec/` and
-  root `openspec/` for existing configuration, changes, and specs. For new
-  adoption, track artifacts under `<repo>/.docs/openspec/`. Resume existing
-  changes in their assigned tree. Resolve ownership before creating a second
-  tree, moving artifacts, or using a shared store. Check resolved paths for
-  symlink and store redirects outside the assigned worktree.
-- Run every OpenSpec command from the parent of the selected `openspec/` tree.
-  Use `<repo>/.docs` for the MAINFRAME layout or `<repo>` for an assigned root
-  layout. Use the actual repository and its normal entrypoints for source
-  inspection, implementation, and project checks.
-- Use the project's approved OpenSpec executable if it specifies one. Otherwise
-  use the shared MAINFRAME executable at
-  `~/.local/share/mainframe/runtime/bin/openspec` when present, then check
-  `openspec` on `PATH`. Check its version and relevant command help. Use the
-  resolved executable for every `openspec` command in this skill. For an
-  authorized first proposal, create `.docs`
-  if needed, then run `openspec init --tools none` from `.docs`. This delegates
-  project structure to OpenSpec and keeps agent integration with MAINFRAME.
-  Before changing a package, verify the local config and the root reported by
-  `openspec list --json` or an equivalent read-only command in that release.
-  If the CLI is missing, request the shared OpenSpec runtime through the
-  maintained MAINFRAME installer. Keep CLI installation outside the project.
-  If the CLI root cannot be verified, report the specific gap. Exploration can
-  continue in chat while setup is resolved.
+  root `openspec/` for configuration, changes and specs. Resume in the assigned
+  tree. For new adoption, track artifacts in `<repo>/.docs/openspec/`. Verify
+  symlinks and store redirects. Resolve ownership before using a shared store,
+  creating a second tree or moving artifacts.
+- Run OpenSpec from the selected tree's parent (`<repo>/.docs` or `<repo>`).
+  Use the actual project and its normal entrypoints for code and checks.
+  Use the project-required executable. Otherwise try
+  `~/.local/share/mainframe/runtime/bin/openspec`, then `openspec` on `PATH`.
+  Check version and relevant help. Use that executable throughout.
+- For an authorized first proposal with no tree, create `.docs` if needed and
+  run `openspec init --tools none` there. Keep agent integration in MAINFRAME.
+  Before changing a package, verify local configuration and CLI root via
+  `openspec list --json` or that release's equivalent read-only command.
+  Request a missing CLI through the MAINFRAME installer outside the project.
+  If the root is uncertain, report the gap. Continue read-only exploration
+  while setup is pending.
 
-## Explore, propose, and revise
+## Explore, propose and revise
 
-**Explore.** Work with the user on decisions that change the outcome. Read the
-relevant code, existing contracts, and tests. Separate observed behavior from
-the desired behavior and ask focused questions about consequential unknowns.
-Keep exploration read-only until the user requests artifacts.
+**Explore** the code, contracts and tests. Distinguish current behavior from
+desired outcomes. Resolve consequential unknowns with the caller. Stay
+read-only until artifact work is requested.
 
-**Propose or revise.** Use `openspec list --json` to find the existing change
-before starting another. For a new one, run `openspec new change <id>`. Follow
-the selected schema and its dependency order using
+**Propose or revise** in place. Reuse the verified listing to identify
+the package. Use `openspec new change <id>` only for a new one.
+Follow the selected schema and dependency order from
 `openspec status --change <id> --json` and
-`openspec instructions <artifact> --change <id> --json`. Write to the resolved
-artifact paths after checking they belong to the intended change. Iterate in
-place as decisions settle, starting from the current artifacts when resuming.
+`openspec instructions <artifact> --change <id> --json`. Verify resolved
+paths belong to the change before writing. Leave implementation for apply.
 
-In the default schema, the proposal defines why and scope, delta specs define
-observable changes to capabilities, design captures technical decisions when
-needed, and tasks map the agreement to implementation and checks. Use actual
-capability paths and scenarios with observable outcomes. Keep the full intended
-requirement when modifying it, including existing scenarios that still apply.
-For a changed journey, prove the result the user sees through the normal
-entrypoint. Join adjacent invariants in the same scenario when they can drift
-independently, such as list order and the timestamp shown on that row.
-For a change with no specification-level behavior change, use the selected
-schema's supported no-spec path when available. Leave implementation for apply.
+In the default schema, capture purpose and scope in the proposal, observable
+capability changes in delta specs, technical decisions in design when needed,
+and implementation and checks in tasks. Preserve full modified requirements
+and applicable scenarios at actual capability paths. Specify tests of user-visible
+outcomes through normal entrypoints. Join conditions that can drift apart,
+such as list order and the timestamp displayed on the same row. Use a
+supported no-spec path when no specification-level behavior changes.
 
-Keep a single authoritative description of each behavior. Resolve ownership
-with the user before bringing an already-documented contract into OpenSpec.
-If asked to update a related `/todo` entry, link to the change package and keep
-the entry brief.
-Project governance and durable working agreements stay with their project
-instruction or skill owner. Update those only when a durable decision changes
-their guidance and the current scope permits it.
+Resolve ownership with the caller before transferring existing contracts.
+Keep one authoritative account. Link requested `/todo` updates briefly to
+the package. Maintain governance and durable agreements only at their
+instruction or skill owner when a decision changes and scope permits.
 
-## Apply, verify, and archive
+## Apply, verify and archive
 
-- **Apply** when the user authorizes implementation. In a fresh session, use the
-  exact change ID, reload the current artifacts, and get
-  `openspec instructions apply --change <id> --json`. Resolve missing or blocked
-  prerequisites before changing code. Work through the tasks using the project's
-  normal verification. Mark tasks complete when their result and required checks
-  are evidenced. When implementation exposes a material change to the agreed
-  behavior, reconcile the artifacts with the user before implementing it.
-  For a staged integration, establish which account, mode, live calls and
-  lasting changes are authorized, and who performs the first real action.
-  Reuse explicit authority. Keep working with the authorized fixtures and
-  checks while any unresolved live action waits.
-- **Verify** the affected change with
-  `openspec validate <id> --type change --strict`. Inspect findings even on a
-  zero exit code, including any reported archive merge conflicts. Check actual
-  behavior against the affected scenarios with project tests or appropriate
-  evidence. Report any gap separately from structural validation.
-- **Archive** the exact change ID when authorized. Read
-  `openspec instructions archive --change <id> --json` when supported. Resolve
-  unchecked tasks, validation failures, and deltas that conflict with the same
-  requirements before running `openspec archive <id>`. In a non-interactive
-  shell, use `--yes` only after those checks pass because it also accepts
-  warnings about incomplete work. Inspect the resulting current specs and
-  archived folder. On failure, inspect both and the active package before retrying.
+- **Apply** under implementation authority. Reload current artifacts for the
+  exact ID on resumption. Read `openspec instructions apply --change <id> --json`
+  and resolve prerequisites before code changes. Mark tasks complete only
+  with evidence of results and required project checks. Reconcile material
+  behavior changes with the caller before implementing them. For staged
+  integrations, verify authorized account, mode, live calls, lasting effects
+  and who performs the first real action. Reuse authority and continue with
+  approved fixtures and checks while live decisions wait.
+- **Verify** using `openspec validate <id> --type change --strict`. Inspect
+  findings and archive merge conflicts even on success. Check behavior
+  against scenarios separately and report missing evidence.
+- **Archive** only the authorized ID. Read
+  `openspec instructions archive --change <id> --json` when supported.
+  Resolve unchecked tasks, validation failures and conflicting requirement
+  deltas before `openspec archive <id>`. Use non-interactive `--yes` only
+  after those checks pass because it also accepts incomplete-work warnings.
+  Inspect resulting specs and archive. On failure also inspect the active
+  package before retrying.
 
 Use the installed release's help and the official [CLI reference](https://openspec.dev/docs/cli)
 for version-specific flags, the [schema guide](https://openspec.dev/docs/schemas/spec-driven)

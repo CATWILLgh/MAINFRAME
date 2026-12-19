@@ -52,6 +52,14 @@ class ReadIntentTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(DETECTOR.read_targets(command, "/w"), [])
 
+    def test_known_unreachable_or_ambiguous_intent_stays_silent(self):
+        for prefix in ("false && ", "exit 0; ", "/usr/bin/false && "):
+            self.assertEqual(DETECTOR.read_targets(prefix + "cat /server/app.py; true", "/w"), [])
+            self.assertEqual(DETECTOR.operation_candidates(prefix + "pytest"), set())
+        self.assertEqual(DETECTOR.read_targets("cat alias/../server/app.py", "/w"), [])
+        for path in ("tests/README.md", "spec/openapi.yaml", "test_results.json", "tests/logo.png"):
+            self.assertIsNone(DETECTOR.candidate_skill(path))
+
     def test_sequential_reads_and_read_only_pipelines(self) -> None:
         self.assertEqual(
             DETECTOR.read_targets("cat a.py | head -n 2; rg -n needle b.go | tail -n 3\ncat c.py", "/w"),
@@ -148,7 +156,7 @@ class CandidateSkillTests(unittest.TestCase):
                 self.assertEqual(DETECTOR.candidate_skill(path), candidate)
 
     def test_generic_and_outside_paths_are_not_guesses(self) -> None:
-        for path in ("src", "src/a.ts", "file.py", "main.go", "scripts/check.py", "README.md", "src/config.json", "/backend/a.py", "../server/a.go", "", None):
+        for path in ("tests/.env", "tests/fixtures/demo.ts", "src", "src/a.ts", "file.py", "main.go", "scripts/check.py", "README.md", "src/config.json", "/backend/a.py", "../server/a.go", "", None):
             with self.subTest(path=path):
                 self.assertIsNone(DETECTOR.candidate_skill(path))
 
@@ -187,6 +195,7 @@ class OperationSkillTests(unittest.TestCase):
         for command in (
             "rg pg_dump runbook.md", "echo 'pg_dump app > backup.dump'", "pg_dump --help",
             "pg_dump --schema-only --file=/dev/null app", "pg_dump -f /dev/null app",
+            "pg_dump app > /dev/null", "pg_dump app | gzip > /dev/null",
             "pg_dump -h", "pg_dump app > \"$TARGET\"", "pg_dump app >> backup.dump",
             "pg_dump app > backup.dump; pytest", "pg_dump app > backup.dump 2> error.log",
             "kubectl exec db-0 -- echo pg_dump", "kubectl exec db-0 pg_dump",
@@ -197,7 +206,7 @@ class OperationSkillTests(unittest.TestCase):
 
     def test_rollout_advice_matches_named_argo_operations_and_scaling_to_zero(self) -> None:
         for command, route in (
-            ("argocd app diff service --revision candidate", "argo-release"),
+            ("argocd app diff service --revision candidate", "mainframe-argocd"),
             ("argocd app sync service --async", "argo-release"),
             ("argocd app sync service --strategy hook --revision candidate", "argo-release"),
             ("argocd app rollback service 42", "argo-release"),
@@ -216,6 +225,48 @@ class OperationSkillTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertFalse(DETECTOR.operation_candidates(command) & {"argo-release", "scale-to-zero"})
+
+    def test_delivery_paths_are_literal_and_bounded(self):
+        for route, commands in {
+            "workload-release": [
+                "kubectl -n stage rollout restart deployment/web",
+                "ssh host 'sudo -n k3s kubectl rollout undo deployment api --to-revision=7'",
+                "kubectl set image deployment/web web=registry.invalid/web:42 --namespace=stage",
+                "kubectl apply -k k8s/overlays/stage --server-side",
+                "helm upgrade --install api ./chart -f values.yaml --namespace stage --wait",
+                "helm rollback api 3 --timeout=2m",
+            ],
+            "release-ref": [
+                "git push origin stage", "git push -u origin HEAD:refs/heads/production",
+                "git -C app push origin release:staging",
+            ],
+            "ci-retry": [
+                "glab ci retry 123", "glab ci retry deploy -R group/project",
+                "gh run rerun 123 --failed", "gh run rerun 123 --job 456",
+            ],
+        }.items():
+            for cmd in commands:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(DETECTOR.operation_candidates(cmd), {route})
+
+    def test_delivery_does_not_guess_from_operands_or_simulations(self):
+        for command in (
+            "kubectl rollout status deployment/web", "kubectl rollout history deployment/web",
+            "kubectl rollout restart deploy/api --dry-run=server", "kubectl rollout restart --help",
+            "kubectl set image deployment/web", "kubectl set image deployment/web web=image --local",
+            "kubectl apply -k k8s --dry-run=client", "kubectl apply -f unrelated.yml",
+            "kubectl apply -k", "kubectl rollout restart deployment/web --unknown",
+            "kubectl exec pod -- kubectl rollout restart deployment/web",
+            "helm upgrade api chart --dry-run", "helm upgrade api chart --dry-run=server",
+            "helm template api chart", "helm rollback --help", "helm upgrade --install api",
+            "git push origin feature/stage", "git push --dry-run origin stage",
+            "git push origin stage:feature", "git push origin :stage", "git push origin refs/tags/stage",
+            "git push origin main", "git push stage", "git push origin $DEST",
+            "glab ci status", "glab ci retry --help", "gh run view 42", "gh run rerun sample",
+            "echo 'kubectl rollout restart deployment/web'", "helm upgrade api chart && echo $RESULT",
+        ):
+            with self.subTest(command=command):
+                self.assertFalse(DETECTOR.operation_candidates(command))
 
     def test_documented_codex_headless_peer_commands_without_authority_inference(self) -> None:
         session_id = "12345678-1234-4567-89ab-0123456789ab"
@@ -333,6 +384,13 @@ class OperationSkillTests(unittest.TestCase):
                 result = DETECTOR.operation_skills(command)
                 self.assertEqual(result, expected)
                 self.assertNotIn("mainframe-ops-app-server-safety", result)
+
+    def test_help_flags_belong_to_the_wrapped_command(self):
+        self.assertEqual(DETECTOR.operation_candidates("mainframe-secret run TOKEN -- pg_dump -h db"),
+                         {"mainframe-secrets", "postgres-backup"})
+        self.assertEqual(DETECTOR.operation_candidates("mainframe-secret run TOKEN -- curl --version"),
+                         {"mainframe-secrets"})
+        self.assertEqual(DETECTOR.operation_candidates("mainframe-secret set TOKEN"), {"mainframe-secrets"})
 
     def test_cluster_operations_require_k3s_identity_and_cluster_resource(self) -> None:
         for command in (

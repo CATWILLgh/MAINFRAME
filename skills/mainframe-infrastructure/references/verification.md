@@ -1,42 +1,60 @@
 # Infrastructure verification
 
-Select the smallest observation that proves the changed infrastructure
-contract. Do not start infrastructure, install validators, deploy, contact
-production, update snapshots, or widen scope solely to satisfy a ritual.
+Choose the smallest checks that prove the affected guarantee. Start services,
+install validators, deploy, contact production or update snapshots only when
+required and authorized.
 
-Use the applicable layers:
-
-- parse or validate edited configuration with the provider's native tool;
-- render configuration, plan, diff, or dry-run before mutation when faithful;
-- build an image or artifact when buildability is the changed guarantee;
-- observe the exact live resource after an authorized apply;
-- inspect health, logs, metrics, routing, certificates, storage, or database
-  state according to the guarantee;
-- exercise the user-facing route when networking, identity, or managed-service
-  integration is part of the change;
-- verify rollback or recovery when the change depends on it and the authorized
-  environment permits a safe test.
+- Validate edited configuration with native tools. Render, plan, diff or
+  dry-run before mutation when faithful. Build affected artifacts when
+  checking buildability.
+- After authorized changes inspect the exact resource and relevant health,
+  logs, metrics, routes, certificates, storage or database state. Exercise
+  the user route for networking, identity and managed-service changes.
+- Test required recovery or rollback where safe and authorized.
 
 Treat syntax, command exit status, API acceptance, asynchronous completion,
-resource health, and user-facing behavior as distinct evidence. One does not
-substitute for the others.
+resource health and user-facing behavior as distinct evidence.
 
-Before relying on an inbound provider callback, identify the permitted route
-from the sender to the receiver. A successful request from inside the network
-only verifies that internal route. If provider-side delivery cannot be tested
-within scope, report it as unverified and preserve the agreed exposure boundary.
-
-Before promoting a revision, trace the project's actual route from the source
-branch through CI to the deployed artifact. Confirm which ref triggers each
-external effect before pushing. An environment name alone does not establish
-that its namesake branch should be pushed or deployed.
+Trace inbound callbacks from provider to receiver within agreed exposure.
+Internal requests prove only the internal route. Report untested provider delivery.
 
 CI/CD parsing does not prove runner permissions, secrets, protected-branch
 behavior, artifact publication, or deployment. A health endpoint does not by
 itself prove the product workflow. A deployment rollback does not restore
 deleted data.
 
-If required evidence is unavailable within scope, report the exact unverified
-guarantee. After verified topology changes, update only checked map facts and
-validate every newly referenced runbook path. Preserve `lastVerified` when the
-environment entry was only partially checked.
+Report each unverified guarantee and the missing evidence. Follow the
+[map contract](infrastructure-map.md) after verified topology changes.
+
+## Keep the release recoverable
+
+1. Before a push, merge, retry or sync, trace the ref through CI and any
+   watched source to the target, artifact and deployment owner. Verify release
+   authority. Environment names alone cannot select a ref. Serialize competing
+   writers through handoff and recheck the intended revision after waiting.
+2. Build and qualify before downtime. Preload images where feasible.
+   Reuse valid checks, tested artifacts and suitable
+   [recovery points](data-stores.md#own-the-backup-lifecycle). Preserve
+   required gates and any consistency point required after writes stop.
+   Use `mainframe-testing` for CI retries and migration safety.
+3. Check version overlap with `mainframe-k3s` for Kubernetes and sync order
+   with `mainframe-argocd` for Argo CD. Before interruption agree on scope,
+   deadline and recovery owner. Secure approvals early or have the required
+   approver present. Use an authorized runner, host or controller that can
+   finish or recover without this chat or laptop. Require observable progress
+   and a time limit for each critical phase. Withhold disruption until this
+   is feasible. Reserve recovery time before irreversible steps.
+4. Start bounded sampling of an authorized read through the user entry point
+   before the first change. Check status, content, latency and served version
+   where observable. Continue through handoff and recovery.
+5. Keep compatible versions serving. Fence only incompatible writers, including
+   workers, and settle in-flight work. Preserve safe reads. Report stalled
+   phases and window risk while recovery remains possible.
+
+Record failures and the largest sampling gap. Separate observed disruption
+from CI and rollout time. A gap in coverage leaves continuity unverified.
+
+On failure or lost contact, reconcile active operations, applied data changes
+and traffic before retry or rollback. Resume only missing safe steps. Verify
+the intended serving version, writes, workers and reconciliation policy.
+Name any remaining restriction and who can lift it.

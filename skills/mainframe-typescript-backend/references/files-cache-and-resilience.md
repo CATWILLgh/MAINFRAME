@@ -8,8 +8,8 @@
 
 ## Outbound calls
 
-- Set explicit connection and operation timeouts and propagate cancellation when supported.
-- Retry only failures that are plausibly transient and only when the operation is safely repeatable or protected by an idempotency identity. Bound attempts and backoff.
+- Bound connection and operation time. Pass cancellation to the transport where supported. `Promise.race` alone cannot abort a request.
+- Retry only failures that are plausibly transient and only when the operation is safely repeatable or protected by an idempotency identity. Bound attempts and backoff. Reconcile ambiguous writes before resending.
 - Preserve the service's error, fallback, and partial-success contract. Add circuit breakers, bulkheads, or rate limits only for a demonstrated risk with defined recovery behavior.
 - Validate external responses before using them as trusted internal state. Keep credential-bearing headers, URLs, bodies, and traces out of logs and errors.
 
@@ -17,8 +17,10 @@
 
 - Define cache ownership, key composition, tenant isolation, serialization, TTL, invalidation, staleness, miss, and outage behavior before changing cached data.
 - Never make a cache the sole durable source. Confirm whether a process-local cache remains correct across replicas and restarts before using one.
-- Distributed caches introduce infrastructure and consistency costs; do not add one without a project decision that requires it.
+- Distributed caches introduce infrastructure and consistency costs. Do not add one without a project decision that requires it.
 
-Test the promised timeout, retry, cancellation, invalidation, file, or fallback boundary with the cheapest faithful observation. Use a real external service only when its own protocol or runtime behavior is the risk and access is authorized.
+Use [focused tests](testing.md) for timeouts, retries, cancellation,
+invalidation, files and fallbacks. Use an authorized external service only
+where its own protocol or runtime matters.
 
-Current owning references: [Node.js streams](https://nodejs.org/api/stream.html), [AWS SDK for JavaScript S3 examples](https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/javascript_s3_code_examples.html), and [OWASP file upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+See [Node.js streams](https://nodejs.org/api/stream.html), [AWS SDK for JavaScript S3 examples](https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/javascript_s3_code_examples.html), and [OWASP file upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).

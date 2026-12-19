@@ -24,9 +24,8 @@ presence does not create isolation rules. Default-deny rollout must account for
 DNS and required ingress/egress. Verify both permitted and prohibited traffic.
 Source: [NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Use the version-appropriate K3s hardening guide as a set of controls to evaluate,
-not a universal config to paste. Pod Security enforcement can reject existing
-workloads; audit/warn or a scoped rollout helps expose the impact. Kernel
+Evaluate controls from the matching K3s hardening guide. Pod Security can reject
+existing workloads. Use audit/warn or a scoped rollout to assess impact. Kernel
 protection settings require matching host setup. API audit policy/logging require
 configuration and retention; avoid recording unnecessary sensitive content.
 Document justified exceptions without calling the cluster CIS compliant merely

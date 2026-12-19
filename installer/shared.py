@@ -8,13 +8,60 @@ import re
 import subprocess
 import tempfile
 
-from .core import Change, Conflict, digest, encode_json, observed, reconcile_files, regular_bytes
+from .core import Change, Conflict, digest, encode_json, json_change, observed, reconcile_files, regular_bytes
 from .state import set_component
+
+
+READ_ONLY_ROLES = {"mainframe-researcher", "mainframe-test-auditor", "mainframe-consequential-reviewer"}
+MAPPED_ROLES = READ_ONLY_ROLES | {
+    "mainframe-typescript-backend-engineer", "mainframe-python-backend-engineer",
+    "mainframe-go-backend-engineer", "mainframe-react-frontend-engineer",
+}
+
+
+DATABASE_RULES = tuple(f"quality/{name}_database.py" for name in ("go", "node", "python", "rust", "statement"))
+
+
+QUALITY_RULES = DATABASE_RULES + (
+    "quality/scan_peers.py", "quality/semgrep_batch.py",
+    "quality/scan_batch.py", "quality/python_structure.py", "quality/object_structure.py", "quality/sql_access.py",
+) + tuple(
+    f"quality/{name}_cost.py" for name in ("go", "node", "python", "resource")
+)
+
+
+def quality_support(root: Path, hooks: Path) -> dict:
+    """Ship only the named, regular companions with both Desktop bridges."""
+    files = {"function_metrics.py": Path(__file__).with_name("function_metrics.py").read_bytes()}
+    for relative in QUALITY_RULES:
+        rules = regular_bytes(root / "hooks" / relative)
+        if not rules:
+            raise Conflict(f"Missing quality rules for the code-quality hook: {relative}")
+        files[relative] = rules
+    return {
+        hooks / "detectors" / relative: (data, 0o600, "hooks.mainframe-code-quality", False)
+        for relative, data in files.items()
+    }
+
+
+def required_method(text: str, name: str, skills: dict) -> str:
+    methods = re.findall(r"^Required method: \[([^]]+)\]", text, re.M)
+    if len(methods) != 1 or methods[0] not in skills:
+        raise Conflict(f"Expected one known required method for {name}.")
+    return methods[0]
 
 
 DSH_PLUGINS = {
     name: f"plugins/dsh/{name}"
     for name in ("activity-analytics", "message-time", "secrets-vault", "session-collaboration")
+}
+
+# Companion notices share the skill's ownership and update lifecycle.
+SKILL_NOTICES = {
+    "mainframe-frontend": ("LICENSES/Unslop-CC-BY-4.0.txt",),
+    "mainframe-go-backend": ("LICENSES/GoAnything-MIT.txt",),
+    "mainframe-leanrea": ("LICENSES/LeanREA-MIT.txt", "LICENSES/REA-MIT.txt"),
+    "mainframe-rust": ("LICENSES/FastAnything-MIT.txt",),
 }
 
 
@@ -40,6 +87,7 @@ def _skill_resource_names(root: Path, bases: dict[str, Path]) -> set[str]:
                            check=True, capture_output=True)
             command += ["--git-dir=" + temporary, "--work-tree=" + str(root)]
         paths = [base.relative_to(root).as_posix() for base in bases.values()]
+        paths.extend(path for name in bases for path in SKILL_NOTICES.get(name, ()))
 
         def listed(*options):
             process = subprocess.run(command + ["ls-files", "-z", *options, "--", *paths],
@@ -78,6 +126,8 @@ def skill_resources(root: Path, source: dict) -> dict[str, list[Path]]:
     for base in bases.values():
         if base.is_symlink():
             raise Conflict("Canonical skill resources cannot be symlinks.")
+    if SKILL_NOTICES.keys() & bases.keys() and (root / "LICENSES").is_symlink():
+        raise Conflict("Skill notices cannot use a symlinked directory.")
     selected = _skill_resource_names(root, bases)
     result = {}
     for name, base in bases.items():
@@ -95,6 +145,13 @@ def skill_resources(root: Path, source: dict) -> dict[str, list[Path]]:
                 files.append(path)
         if base / "SKILL.md" not in files:
             raise Conflict("Canonical SKILL.md must be an approved skill resource.")
+        for relative in SKILL_NOTICES.get(name, ()):
+            path = root / relative
+            if relative not in selected or path.is_symlink() or not path.is_file():
+                raise Conflict(f"Missing or invalid skill notice: {relative}")
+            if base / relative in files:
+                raise Conflict(f"Duplicate skill notice: {relative}")
+            files.append(path)
         result[name] = files
     return result
 
@@ -106,16 +163,80 @@ def render_skill_artifacts(root: Path, skills: Path, index: Path, source: dict) 
         base = root / entry["source"]
         for path in resources[name]:
             data = path.read_bytes()
-            if path.suffix in {".md", ".txt", ".py", ".sh", ".js", ".mjs", ".json", ".yaml", ".yml"}:
+            local = path.is_relative_to(base)
+            relative = path.relative_to(base if local else root)
+            if local and path.suffix in {".md", ".txt", ".py", ".sh", ".js", ".mjs", ".json", ".yaml", ".yml"}:
                 data = data.replace(b"{{MAINFRAME_ROOT}}", str(root).encode())
                 data = data.replace(b"{{CREDENTIALS_INDEX}}", str(index).encode())
-            artifacts[skills / name / path.relative_to(base)] = (
+            artifacts[skills / name / relative] = (
                 data, path.stat().st_mode & 0o777, "skills." + name, False,
             )
     return artifacts
 
 
-def plan_skill_delivery(adapter, name, product, destination, render, registration=None):
+def _missing_skill_references(artifacts, destination, skills):
+    """Check direct Markdown links to sibling skills without reading their content."""
+    missing = set()
+    for path, (data, *_) in artifacts.items():
+        if path.suffix != ".md":
+            continue
+        prefix = "../" * len(path.relative_to(destination).parts)
+        for link in re.findall(r"\]\(<?([^)>#\s]+\.md)(?=[>#\s)])", data.decode()):
+            if not link.startswith(prefix):
+                continue
+            relative = Path(link[len(prefix):])
+            if relative.is_absolute() or ".." in relative.parts or relative.parts[0] not in skills:
+                continue
+            target = destination.parent / relative
+            parents = (destination.parent / p for p in reversed(relative.parents))
+            if any(p.is_symlink() for p in parents) or target.is_symlink() or not target.is_file():
+                missing.add(str(relative))
+    return sorted(missing)
+
+
+def plan_instruction_delivery(adapter, product, reviewed):
+    """Update an existing managed block without reconciling independent components."""
+    if regular_bytes(adapter.journal) is not None:
+        raise Conflict(f"Interrupted transaction needs recovery: {adapter.journal}")
+    receipt_snapshot = observed(adapter.receipt_path)
+    receipt = adapter.receipt(receipt_snapshot)
+    prior = receipt.get("instruction")
+    if (receipt.get("source") != str(adapter.root) or not isinstance(prior, dict)
+            or not prior.get("sha256") or prior.get("reused")):
+        raise Conflict("Instruction-only delivery requires an existing same-source managed instruction.")
+    entry = inventory(adapter.root, product)["components"]["instructions"]["global"]
+    state_snapshot = observed(adapter.state_path)
+    state = json.loads(state_snapshot[0] or b"{}")
+    try:
+        target = state["target"]
+        row = state["components"]["instructions"]["global"]
+    except (KeyError, TypeError) as error:
+        raise Conflict("Instruction-only delivery requires matching existing Desktop adaptation state.") from error
+    if (not isinstance(target, dict) or not isinstance(row, dict)
+            or state.get("schema_version") != 2 or target.get("product") != product
+            or target.get("surface") != "desktop" or target.get("config_home") != receipt["target"]
+            or target.get("mainframe_root") != str(adapter.root) or row.get("source") != entry["source"]
+            or row.get("delivery") != "installed"):
+        raise Conflict("Instruction-only delivery requires matching existing Desktop adaptation state.")
+
+    change, record, review = adapter.plan_instruction(receipt, reviewed)
+    if change.before is None or change.after is None or change.before_mode != change.mode:
+        raise Conflict("Instruction-only delivery cannot create, retire or change the mode of an owner.")
+    if change.needed or record != prior:
+        receipt["instruction"] = record
+        set_component(state, ("instructions", "global"), delivery="installed", verification="pending")
+    changes = [change, json_change(adapter.state_path, state_snapshot, state, "adaptation state"),
+               json_change(adapter.receipt_path, receipt_snapshot, receipt, "ownership receipt")]
+    return changes, {
+        "target": receipt["target"], "runtime_version": adapter.version, "surface": adapter.surface,
+        "delivery_mode": "existing-installation instruction-only delivery",
+        "instruction_owner": str(change.path), "instruction_review": review,
+        "changes": [item.summary() for item in changes if item.needed],
+        "native_acceptance": "Open a fresh Desktop session to load the updated global instruction.",
+    }
+
+
+def plan_skill_delivery(adapter, name, product, destination, render, registration=None, *, refresh=None):
     """Reconcile the selected package and any required native catalog entry."""
     if regular_bytes(adapter.journal) is not None:
         raise Conflict(f"Interrupted transaction needs recovery: {adapter.journal}")
@@ -148,6 +269,7 @@ def plan_skill_delivery(adapter, name, product, destination, render, registratio
     if not artifacts or any(not path.is_relative_to(destination) or row[2] != component
                             for path, row in artifacts.items()):
         raise Conflict("The rendered skill package is outside its selected destination.")
+    missing = _missing_skill_references(artifacts, destination, source["components"]["skills"])
     if registration is not None:
         for path, artifact in registration(name, receipt, source).items():
             prior = files.get(str(path))
@@ -173,11 +295,14 @@ def plan_skill_delivery(adapter, name, product, destination, render, registratio
             parent = parent.parent
     receipt["directories"] = sorted(directories)
     row = skills.get(name, {})
-    if (any(change.needed for change in changes) or row.get("source") != entry["source"]
+    handoff = f"Verify --skill {name} including linked files. " + (
+        f"{refresh} Confirm discovery." if refresh else f"Confirm discovery in a fresh {product} Desktop session after reload."
+    )
+    if (missing or any(change.needed for change in changes) or row.get("source") != entry["source"]
             or row.get("delivery") != "installed"):
         skills[name] = entry.copy()
         set_component(state, ("skills", name), delivery="installed", verification="pending",
-                      next_action=f"Confirm {name} discovery in a fresh {product} Desktop session after reload.")
+                      next_action=handoff)
     changes.extend((
         Change.from_snapshot(adapter.state_path, state_snapshot, encode_json(state), component="adaptation state"),
         Change.from_snapshot(adapter.receipt_path, receipt_snapshot, encode_json(receipt), component="ownership receipt"),
@@ -185,8 +310,9 @@ def plan_skill_delivery(adapter, name, product, destination, render, registratio
     return changes, {
         "target": receipt["target"], "runtime_version": adapter.version, "surface": adapter.surface,
         "skill": name, "delivery_mode": "existing-installation skill-only delivery",
+        "missing_skill_references": missing,
         "changes": [change.summary() for change in changes if change.needed],
-        "native_acceptance": "Skill discovery remains pending; use a fresh Desktop session after reload.",
+        "native_acceptance": handoff,
     }
 
 

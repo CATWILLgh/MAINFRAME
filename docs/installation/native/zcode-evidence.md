@@ -1,5 +1,55 @@
 # ZCode bundled runtime hook evidence
 
+## Desktop 4.2.0.11320 hook transport
+
+The macOS application's plist identifies build `4.2.0.11320`. Its shipped
+`Contents/Resources/glm/zcode.cjs` has SHA-256
+`cef22d5b7c8fd5dcc068a6638fe1c588b07c65a1e84b75565d5b221569357c9b`.
+The [source probe](../../../tests/probes/zcode_current_contract.cjs) verifies
+the digest before running the [4.2 hook fixture](../../../tests/probes/zcode_420_hooks.cjs).
+
+```sh
+node tests/probes/zcode_current_contract.cjs /Applications/ZCode.app/Contents/Resources/glm/zcode.cjs 4.2.0.11320
+```
+
+The extracted functions register an enabled process callback and pass literal
+argv, the event working directory, and native JSON stdin to a synthetic
+execution port. PreToolUse, PostToolUse and PostToolUseFailure retain the
+same session and tool-call identifiers. Successful Edit passes the raw
+response, and the fixture checks Write and Edit response construction in
+the shipped source. The tool executor checks PreToolUse denial before
+running the tool and forwards post-hook advice to model context.
+
+The fixture checks main-runtime Bash cwd persistence, outside-workspace reset,
+SessionStart on fork and repeated compaction, and the three-continuation Stop
+cap. Advice alone at Stop still produces no continuation. The observed Agent
+schemas omit per-call model and effort, and the ordinary child runtime
+constructor omits the primary hook runner.
+
+The same fixture passes synthetic `Agent` and `Task` responses through
+the extracted post-event dispatcher and serializer. It checks caller
+`session_id`, `turnId`, `tool_use_id` and the raw result. The shipped
+handler returns `agentId` with `async_launched` or `completed`.
+[Installed callback tests](../../../tests/test_zcode_current.py) cover
+primary-caller advice and deduplication separately. Neither check proves
+receipt or review of delegated work in a live conversation.
+
+The [lifecycle fixture](../../../tests/probes/zcode_420_lifecycle.cjs) checks
+startup root capture, disabled callbacks, Bash denial and advice, the Stop
+flag and failure routing. User hooks still use
+[`~/.zcode/cli/config.json`](https://zcode.z.ai/en/docs/hooks).
+
+The same command exercises the [discovery fixture](../../../tests/probes/zcode_420_discovery.cjs)
+with synthetic global and project rules, a [skill](https://zcode.z.ai/en/docs/skill)
+and a [command](https://zcode.z.ai/en/docs/commands). It checks body loading,
+path disables, command precedence and expansion. The
+[role fixture](../../../tests/probes/zcode_420_roles.cjs) exercises the new
+document and state readers, disabled profiles, tool filters, model selection
+and fallback. Project roles discard `permissionMode`. The maintained
+[subagents](https://zcode.z.ai/en/docs/subagents) use user-scope Markdown.
+These checks support full Desktop delivery. Goal verification, live activation
+and model-visible outcomes remain separate.
+
 ## Desktop 4.1.2.11125 public contract
 
 The [public-contract probe](../../../tests/probes/zcode_current_contract.cjs)
@@ -347,8 +397,8 @@ The current source retains user `AGENTS.md` lookup in `mPs`, private command
 roots in `jpo`/`kSn`, role scanning under `storageRoot/agents` and the `SKILL.md`
 entrypoint. The [official hooks](https://zcode.z.ai/en/docs/hooks) and
 [subagent definition](https://zcode.z.ai/en/docs/subagents) references corroborate
-the user-level configuration and role presets. The hook page still says project
-hooks are ignored, while this bundle contains workspace trust machinery; this
+the user-level configuration and role presets. At the time of this review the
+hook page described project hooks as ignored. The bundle contains workspace trust machinery. This
 route writes only user configuration and does not claim workspace-hook support.
 
 Disposable current-build tests cover all 50 inventory rows, convergence, exact

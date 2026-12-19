@@ -6,26 +6,25 @@
 - Preserve the installed data-access mechanism and major version. Do not introduce a second ORM or database abstraction for convenience.
 - Select only required fields and relations. Correct demonstrated query or loading problems rather than imposing universal eager loading or repository patterns.
 - Parameterize raw queries and preserve the target engine's types, collation, null, transaction, locking, isolation, constraint, and index semantics.
-- Use a transaction only when operations must commit or fail together. Verify callback, nested, retry, timeout, and connection semantics for the installed client and version.
+- Use the transaction client throughout when operations need atomic commit, a consistent snapshot or shared locks. Verify isolation, callback, nesting, retry, timeout and connection behavior on the installed client.
 - Make concurrency ownership explicit. A read followed by a write is not atomic unless the database contract makes it so.
 - Own pools and clients once per intended process or request lifecycle. Prevent connection multiplication in hot-reload, serverless, worker, and test environments.
-- Release transactions and pool slots before waiting for a queue, quota, or upstream response whenever the protocol permits. Measure the lock holder, waiter, and request progress on the actual engine when changing contention.
+- Return a checked-out `pg` client in `finally`. Release transactions and pool slots before queue, quota or network waits where possible, including Prisma callbacks. Measure holder, waiter and request progress on the actual engine.
+- Check emitted queries before rewriting awaited loops. Prisma can batch compatible lookups in the same tick. Unbounded `Promise.all` can saturate the pool.
 
-For query optimization or index design/usefulness, use the shared
-[index checks](../../mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
-Verify emitted client/ORM SQL, bindings and prepared-query behavior; declarations
-or an index added successfully do not prove application use or workload benefit.
+For query cost or blocking use [diagnosis](../../mainframe-testing/references/performance.md#diagnose-database-cost-and-blocking).
+For index decisions use [index checks](../../mainframe-testing/references/performance.md#prove-index-usefulness-and-cost).
+Check client/ORM SQL, bindings and prepared queries against read benefit,
+write cost and concurrent progress where each is at risk.
 
 ## Schema and data rollout
 
 Use the shared [migration method](../../mainframe-testing/references/migrations.md)
 for schema, migration, index, constraint, or backfill changes. Inspect generated
-SQL and the actual CLI or deployment runner, including transaction opt-outs;
-client schema declarations and a separate migration file do not prove execution
-semantics.
+SQL and the actual CLI or deployment runner, including transaction opt-outs.
 
-Applying migrations or data transformations to a shared or live database requires the corresponding authority. Repository permission alone is insufficient.
+Use the actual engine for engine-specific behavior under the shared
+[local and CI rules](../../mainframe-testing/references/local.md). Shared or
+live migrations and data transformations require authority for that target.
 
-Use a real database boundary only when engine-specific semantics are the changed risk and the project layer permits that infrastructure. A substitute database does not prove another engine's queries, migrations, constraints, locks, isolation, or concurrency behavior.
-
-Current owning references: [Prisma documentation](https://www.prisma.io/docs/orm), [TypeORM documentation](https://typeorm.io/docs/), [Drizzle documentation](https://orm.drizzle.team/docs/overview), and [PostgreSQL documentation](https://www.postgresql.org/docs/current/). Use the owning documentation for any other active engine or client.
+See [Prisma documentation](https://www.prisma.io/docs/orm), [TypeORM documentation](https://typeorm.io/docs/), [Drizzle documentation](https://orm.drizzle.team/docs/overview), and [PostgreSQL documentation](https://www.postgresql.org/docs/current/). Use the owning documentation for any other active engine or client.

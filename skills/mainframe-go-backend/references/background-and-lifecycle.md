@@ -23,12 +23,11 @@ non-advancing cursors, bound pages per pass, preserve a high-water rule suited t
 the provider, and make replay idempotent. A successful page fetch without its
 checkpoint is not a completed sync step.
 
-Reload current state and authorization inside durable work rather than carrying
-stale request objects. Keep worker ownership, lease/lock behavior, retry state,
-and graceful shutdown explicit. During shutdown, stop admission, cancel or drain
-according to the contract, and wait only within the configured grace period.
+Reload current state and authorization in durable work. Track worker ownership,
+leases, locks and retry state. On shutdown stop admission, then cancel or drain
+within the configured grace period.
 
 For SSE, WebSockets, or notifications, authenticate subscriptions, scope data,
 bound fan-out, handle slow consumers, and design reconnect/replay behavior.
-Process-local broadcast does not prove delivery across instances; notification
-delivery does not replace querying durable state.
+For delivery across processes, test beyond local broadcast. When
+notifications signal durable changes, recheck the underlying state.

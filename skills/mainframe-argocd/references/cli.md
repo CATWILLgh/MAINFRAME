@@ -1,8 +1,7 @@
 # CLI connection and bounded commands
 
-Read for CLI operations. Check the installed `argocd ... --help` and the
-matching release docs before relying on these examples. Do not install or
-upgrade a client silently; prefer a client compatible with the observed server.
+Verify examples with installed `argocd ... --help` and matching release docs.
+Use a compatible client. Never install or upgrade it silently.
 
 ## Connection and credentials
 
@@ -34,18 +33,11 @@ Sources: [version](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/
 
 ## Inspect one application
 
-In these templates `ARGOCD_ENDPOINT`, `APP_NAMESPACE`, `APP_NAME` and
-`APP_REVISION` are already resolved **non-secret** values. Supply the established
-authentication and transport separately. Never execute the templates with
-unresolved values. Pipe JSON through a narrow field projection before exposing
-it to model context; inspect source settings privately where they may hold secrets.
-
-```sh
-argocd app get "$APP_NAME" --server "$ARGOCD_ENDPOINT" \
-  --app-namespace "$APP_NAMESPACE" --timeout 30 --output json
-argocd app diff "$APP_NAME" --server "$ARGOCD_ENDPOINT" \
-  --app-namespace "$APP_NAMESPACE" --revision "$APP_REVISION"
-```
+Verify the server, application namespace and name before reading.
+Resolve the revision before comparing or changing it. Supply established authentication and transport separately.
+Bound `app get` by timeout and project only required status fields from
+JSON before any model-visible output. Keep raw source settings and
+`app diff` output private. Compare the intended revision explicitly.
 
 `app get` returns observed status; `--refresh` requests reconciliation and
 `--hard-refresh` also invalidates target-manifest cache. With automation enabled,
@@ -64,17 +56,17 @@ Sources: [get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argo
 ## Sync and wait after authorization
 
 For a reviewed **single-source** app with a resolved immutable Git revision,
-the minimal non-pruning example is:
+this example omits explicit pruning. Check effective app and resource options.
 
 ```sh
-argocd app sync "$APP_NAME" --server "$ARGOCD_ENDPOINT" \
-  --app-namespace "$APP_NAMESPACE" --revision "$APP_REVISION" --timeout 60
-argocd app wait "$APP_NAME" --server "$ARGOCD_ENDPOINT" \
-  --app-namespace "$APP_NAMESPACE" --operation --sync --health --timeout 60
+argocd app sync "${APP_NAME:?}" --server "${ARGOCD_ENDPOINT:?}" \
+  --app-namespace "${APP_NAMESPACE:?}" --revision "${APP_REVISION:?}" --timeout 60 &&
+argocd app wait "${APP_NAME:?}" --server "${ARGOCD_ENDPOINT:?}" \
+  --app-namespace "${APP_NAMESPACE:?}" --operation --sync --health --timeout 60
 ```
 
-Reinspect the revision and operation after wait; a different automated operation
-can satisfy status flags. Continue bounded observation when deployment needs more
+Reinspect revision and operation even on failure. Another automated operation
+can satisfy the wait flags. Continue bounded observation when deployment needs more
 time. A wait timeout does not terminate server work. `--async` acknowledges
 submission, not completion. Do not add retry flags or `--retry-refresh` blindly.
 

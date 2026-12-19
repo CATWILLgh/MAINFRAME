@@ -64,12 +64,25 @@ class AdaptationStateTests(unittest.TestCase):
             self.source, prior, {"product": "fixture"}, unchanged=True,
         )
         self.assertEqual(state["next_actions"], [repeated])
+        mixed = reconcile_state(self.source, prior, {"product": "fixture"}, unchanged=True,
+                                next_actions=["Verify the active version."])
+        self.assertEqual(mixed["next_actions"], ["Verify the active version.", repeated])
         rows = [row for group in state["components"].values() for row in group.values()]
         self.assertFalse(any(row.get("next_action") == repeated for row in rows))
         row = state["components"][unsupported[0]][unsupported[1]]
         self.assertEqual(row["delivery"], "unsupported")
         self.assertNotIn("verification", row)
         self.assertEqual(row["reason"], "The required completion advisory is unavailable.")
+
+    def test_repeated_component_actions_keep_their_owners_on_reload(self):
+        prior = json.loads(json.dumps(self.source))
+        hooks = list(prior["components"]["hooks"])[:2]
+        for name in hooks:
+            prior["components"]["hooks"][name]["next_action"] = "Check this hook."
+        state = reconcile_state(self.source, prior, {}, unchanged=True, next_actions=["Reload."])
+        self.assertEqual(state["next_actions"], ["Reload."])
+        for name in hooks:
+            self.assertEqual(state["components"]["hooks"][name]["next_action"], "Check this hook.")
 
     def test_reason_is_reserved_for_unsupported_limitations(self):
         state = json.loads(json.dumps(self.source))

@@ -7,6 +7,7 @@ import stat
 
 MAX_BYTES = 1_000_000
 GROUPS = ('Запланировано', 'На рассмотрении', 'Отложено', 'Отказались')
+INDEX_HEADINGS = ['# TODO'] + ['## ' + group for group in GROUPS]
 SECTIONS = ('Суть', 'Ожидаемый результат', 'Ограничения')
 ROW = re.compile(r'- (.+?) \[Подробнее\]\((todos/[a-z0-9][a-z0-9-]*\.md)\)')
 
@@ -59,7 +60,7 @@ def _section(text, title):
 
 def _note_problem(text):
     if len(text) > 5000:
-        return 'note exceeds 5000 characters; consolidate its content without losing requirements'
+        return 'note exceeds 5000 characters. Shorten it without losing requirements'
     if not re.search(r'(?m)^# \S[^\n]*$', text):
         return 'note needs a self-contained title'
     if any(not _section(text, name) for name in SECTIONS):
@@ -76,6 +77,10 @@ def _rows(text):
             yield group, line, number
 
 
+def _headings(text):
+    return [line for line in text.splitlines() if line == '# TODO' or line.startswith('## ')]
+
+
 def _check(root, path, relative, before, after, overlay):
     if str(relative) != '.docs/todo':
         problem = _note_problem(after)
@@ -89,10 +94,9 @@ def _check(root, path, relative, before, after, overlay):
                     problem = 'declined idea needs its Решение section explaining the decision'
                     break
         return f'{relative}: {problem}' if problem else None
-    old_headings = re.findall(r'(?m)^## (.+)$', before)
-    headings = re.findall(r'(?m)^## (.+)$', after)
-    if (not before or old_headings != headings) and headings != list(GROUPS):
-        return '.docs/todo: retain the four agreed group headings in their established order'
+    headings = _headings(after)
+    if headings != INDEX_HEADINGS and (not before.strip() or _headings(before) != headings):
+        return '.docs/todo: start with # TODO and retain the four group headings in order'
     old = Counter((group, line) for group, line, _ in _rows(before))
     for group, line, number in _rows(after):
         key = group, line
@@ -114,7 +118,7 @@ def _check(root, path, relative, before, after, overlay):
         if note is None and note_path not in overlay:
             continue
         if not note:
-            return locus + ': linked note is missing or unreadable; write the note before its index entry'
+            return locus + ': linked note missing or unreadable. Write it before its index entry'
         problem = _note_problem(note)
         if problem:
             return locus + ': linked ' + problem
@@ -138,7 +142,7 @@ def check_write(workspace, path, content):
     return _check(root, p, relative, before, content, {})
 
 
-def check_edit(workspace, path, old, new, replace_all=False, *, blank_characters=None):
+def check_edit(workspace, path, old, new, replace_all=False, *, blank_characters=None, deletion_match=None):
     target = _target(workspace, path)
     if (target is None or not isinstance(old, str) or not isinstance(new, str)
             or (not old and blank_characters is None)):
@@ -151,13 +155,16 @@ def check_edit(workspace, path, old, new, replace_all=False, *, blank_characters
         count = before.count(old)
         if not count or (not replace_all and count != 1):
             return None
+        if not new and deletion_match:
+            old = deletion_match(before, old)
+            count = before.count(old)
         count = count if replace_all else 1
         if str(relative) == '.docs/todo':
             size = len(before.encode('utf-8')) + count * (len(new.encode('utf-8')) - len(old.encode('utf-8')))
             if size > MAX_BYTES:
                 return None
         elif len(before) + count * (len(new) - len(old)) > 5000:
-            return f'{relative}: note exceeds 5000 characters; consolidate its content without losing requirements'
+            return f'{relative}: note exceeds 5000 characters. Shorten it without losing requirements'
         after = before.replace(old, new, -1 if replace_all else 1)
     else:
         # A verified native empty-old form writes the whole blank or absent file.
@@ -230,7 +237,8 @@ def check_patch(workspace, patch):
                 overlay[p] = None
                 continue
             if operation == 'Add':
-                if p.exists() or any(not line.startswith('+') for line in body):
+                # Native Add may replace an existing file.
+                if any(not line.startswith('+') for line in body):
                     return None
                 after = '\n'.join(line[1:] for line in body) + '\n'
             else:

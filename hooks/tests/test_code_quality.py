@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import tokenize
 import unittest
 from unittest import mock
 
@@ -29,6 +30,57 @@ def source_lines(count: int) -> str:
 
 
 class CodeQualityTests(unittest.TestCase):
+    def test_many_diagnostics_split_the_source_only_once(self):
+        class Source(str):
+            calls = 0
+
+            def splitlines(self, *args, **kwargs):
+                self.calls += 1
+                return super().splitlines(*args, **kwargs)
+
+        for analyzer, suffix, raw in (
+            (PYTHON_FINDINGS, ".py", [{"code": "invalid-syntax", "message": "syntax",
+                                       "location": {"row": n}} for n in range(1, 200)]),
+            (NODE_FINDINGS, ".ts", {"diagnostics": [
+                {"severity": "error", "message": "syntax", "labels": [{"span": {"line": n}}]}
+                for n in range(1, 200)]}),
+        ):
+            source = Source(source_lines(200))
+            result = subprocess.CompletedProcess([], 1, json.dumps(raw))
+            with mock.patch.object(QUALITY, "_run_scanner", return_value=result):
+                rows = analyzer(source, self.workspace / ("file" + suffix))
+            self.assertEqual([row.line for row in rows], list(range(1, 200)))
+            self.assertEqual(source.calls, 1)
+
+    def test_generic_comment_spans_include_both_php_line_delimiters(self) -> None:
+        source = "echo '#literal'; // first  \n/* second */ # last"
+        spans = []
+        masked, comments = QUALITY._generic_code_and_comments(
+            source, QUALITY._LANG_PROFILES[".php"], spans,
+        )
+        self.assertEqual(masked, "echo           ;           \n                   ")
+        self.assertEqual(comments, [
+            (1, "// first", "comment"),
+            (2, "/* second */", "comment"),
+            (2, "# last", "comment"),
+        ])
+        self.assertEqual([source[start:end] for start, end in spans], [
+            "// first  ", "/* second */", "# last",
+        ])
+
+    def test_python_markers_tokenize_once_for_comments_and_masking(self) -> None:
+        source = (
+            '"""TODO: complete the module"""\n'
+            '# FIXME: finish the implementation\n'
+            'message = "# HACK: just a string"\n'
+        )
+        with mock.patch.object(
+            tokenize, "generate_tokens", wraps=tokenize.generate_tokens,
+        ) as tokens:
+            findings = QUALITY.scan_text(source, ".py")
+        self.assertEqual([row.line for row in findings], [2, 1])
+        self.assertEqual(tokens.call_count, 1)
+
     def test_task_domain_prose_is_distinct_from_unfinished_markers(self) -> None:
         source = (
             '"""Addressed TODO edit validation.\n'
@@ -65,6 +117,27 @@ class CodeQualityTests(unittest.TestCase):
         for patcher in reversed(self.scanner_patchers):
             patcher.stop()
         self.temporary.cleanup()
+
+    def test_compact_advice_deduplicates_and_bounds_five_sections(self):
+        self.assertEqual(QUALITY._join_notes("notice", "notice"), "notice")
+        notes = [str(i) + "h" * 83 + "\n  - " + "x" * 250 + "\n  - second" for i in range(5)]
+        result = QUALITY._join_notes(*notes)
+        self.assertLessEqual(len(result), QUALITY.MAX_ADVISORY_CHARS)
+        self.assertEqual(len(result.split("\n\n")), 5)
+
+    def test_competing_notices_keep_scope_and_repair_guidance(self):
+        path = self.workspace / "tests" / ("feature" * 24 + ".py")
+        rows = [(path, QUALITY.Occurrence("TODO comment", n, str(n))) for n in (1, 2)]
+        result = QUALITY._join_notes(
+            QUALITY._advisory(rows, self.workspace), QUALITY._review_advisory(rows, self.workspace),
+            QUALITY._growth_advisory([QUALITY.GrowthFinding(path, "file", None, None, 399, 405)],
+                                     self.workspace, "Review related responsibilities."),
+            QUALITY._issue_advisory(["Scanner unavailable " + "x" * 120, "Missing reviewer"]),
+            QUALITY._unavailable("after-edit verification").advisory,
+        )
+        self.assertLessEqual(len(result), QUALITY.MAX_ADVISORY_CHARS)
+        for text in ("Code quality", "non-blocking", "no forced split", "verify directly", "unavailable"):
+            self.assertIn(text, result)
 
     def test_compact_advice_keeps_each_subsection_and_diagnostic_suffix(self) -> None:
         long_path = self.workspace.joinpath(*(["directory" * 10] * 6), "worker.py")
@@ -484,7 +557,8 @@ class CodeQualityTests(unittest.TestCase):
         }
         for extension, (source, language) in cases.items():
             with self.subTest(extension=extension):
-                path = self.workspace / "new" / f"worker{extension}"
+                # Each syntax fixture creates a fresh module without a sibling entrypoint.
+                path = self.workspace / f"new-{extension[1:]}" / f"worker{extension}"
                 self.assertEqual(self.capture(extension, "create", path), QUALITY.QualityResult())
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(source, encoding="utf-8")
@@ -1046,7 +1120,8 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIn("Completion blocked", recovered.block_reason or "")
 
     def test_semgrep_finding_is_advisory_and_never_enters_stop_state(self) -> None:
-        def scan(text: str, _extension: str):
+        def scan(text: str, _extension: str, state, *, recovery_native):
+            self.assertIsNone(recovery_native)
             if "rejectUnauthorized" not in text:
                 return []
             return [
@@ -1151,7 +1226,7 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIsNone(result.block_reason)
         self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
 
-    def test_existing_large_file_and_later_edits_stay_silent(self) -> None:
+    def test_small_increases_in_already_large_files_stay_silent(self) -> None:
         file = self.workspace / "legacy.rs"
         file.write_text(source_lines(405), encoding="utf-8")
         self.capture("scope", "existing", file)
@@ -1323,6 +1398,7 @@ class CodeQualityTests(unittest.TestCase):
         )
         command = run.call_args.args[0]
         self.assertIn("--disable-nested-config", command)
+        self.assertIn("--threads=1", command)
         self.assertIn("--no-ignore", command)
 
     def test_semgrep_prefilter_and_scanner_are_bounded_and_telemetry_free(self) -> None:
@@ -1351,11 +1427,12 @@ class CodeQualityTests(unittest.TestCase):
             config = Path(command[command.index("--config") + 1])
             rule_ids = {rule["id"] for rule in json.loads(config.read_text())["rules"]}
             self.assertEqual(rule_ids, set(QUALITY._SEMGREP_LABELS))
-            return QUALITY.subprocess.CompletedProcess(command, 0, output, "")
+            _kwargs["stdout"].write(output.encode())
+            return QUALITY.subprocess.CompletedProcess(command, 0)
 
         with mock.patch.object(QUALITY.shutil, "which", return_value="semgrep"), mock.patch.object(
-            QUALITY.subprocess,
-            "run",
+            QUALITY,
+            "_run_semgrep",
             side_effect=completed,
         ) as run:
             rows = SEMGREP_SECURITY_FINDINGS(
@@ -1367,7 +1444,7 @@ class CodeQualityTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(command[command.index("--metrics") + 1], "off")
         self.assertIn("--disable-version-check", command)
-        self.assertNotIn("--experimental", command)
+        self.assertIn("--experimental", command)
         self.assertEqual(command[command.index("--jobs") + 1], "1")
 
     def test_process_comments_are_targeted_not_generic(self) -> None:
@@ -1410,6 +1487,47 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIn("module.py:1", blocked.block_reason or "")
         self.assertNotIn("implement real behavior", blocked.block_reason or "")
 
+    def test_external_replacement_cannot_transfer_an_identical_finding(self):
+        file = self.workspace / "sample.go"
+        marker = "// TODO: implement real behavior\n"
+        file.write_text("package p\n")
+        self.capture("a", "first", file)
+        file.write_text("package p\n" + marker + "var a = 1\n")
+        self.after("a", "first")
+        self.assertIn("TODO", self.completion("a").block_reason or "")
+        file.write_text("package p\nvar a = 1\n" + marker)
+        result = self.completion("a")
+        self.assertIsNone(result.block_reason)
+        self.assertIn("attribution", result.advisory or "")
+        self.assertEqual(self.completion("a"), QUALITY.QualityResult())
+        self.capture("a", "unrelated", file)
+        file.write_text(file.read_text() + "var b = 2\n")
+        self.after("a", "unrelated")
+        self.assertIsNone(self.completion("a").block_reason)
+
+    def test_unversioned_finding_cannot_block_or_hide_a_new_duplicate(self):
+        file = self.workspace / "sample.go"
+        marker = "// TODO: implement real behavior\n"
+        file.write_text("package p\n")
+        self.capture("a", "legacy", file)
+        file.write_text("package p\n" + marker)
+        self.after("a", "legacy")
+        state_file, = self.state.glob("*.json")
+        state = json.loads(state_file.read_text())
+        records, = state["findings"].values()
+        record, = records.values()
+        del record["revision"]
+        state_file.write_text(json.dumps(state))
+        self.assertIsNone(self.completion("a").block_reason)
+        self.capture("a", "new", file)
+        file.write_text("package p\n" + marker * 2)
+        self.after("a", "new")
+        blocked = self.completion("a").block_reason or ""
+        self.assertIn("1 unfinished", blocked)
+        self.assertIn("sample.go — TODO", blocked)
+        self.assertIn("new duplicate", blocked)
+        self.assertNotIn("sample.go:", blocked)
+
     def test_removing_finding_clears_state_and_allows_completion(self) -> None:
         file = self.workspace / "module.py"
         file.write_text("value = 1\n", encoding="utf-8")
@@ -1440,6 +1558,44 @@ class CodeQualityTests(unittest.TestCase):
         file.write_text('test.skip("clearer title", () => {});\n', encoding="utf-8")
         self.assertEqual(self.after("scope", "rename"), QUALITY.QualityResult())
         self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+
+    def test_duplicate_before_old_marker_does_not_blame_its_last_occurrence(self):
+        file = self.workspace / "sample.go"
+        marker = "// TODO: implement real behavior\n"
+        file.write_text("package p\nvar old = 1\n" + marker)
+        self.capture("a", "insert", file)
+        file.write_text("package p\n" + marker + "var old = 1\n" + marker)
+        for message in (self.after("a", "insert").advisory, self.completion("a").block_reason):
+            self.assertIn("sample.go", message)
+            self.assertIn("TODO", message)
+            self.assertNotIn("sample.go:4", message)
+            self.assertNotIn(":None", message)
+
+    def test_state_never_repurposes_an_untrusted_directory(self):
+        file = self.workspace / "sample.go"
+        file.write_text("package p\n")
+        target = self.root / "shared"
+        target.mkdir()
+        target.chmod(0o755)
+        for state in (self.state, target):
+            if state == self.state:
+                state.symlink_to(target, target_is_directory=True)
+            result = QUALITY.capture_before("a", self.workspace, "first", [file], state_root=state)
+            self.assertIsNone(result.block_reason)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(list(target.iterdir()), [])
+
+    def test_replayed_pre_edit_skips_scans_and_cannot_claim_later_warnings(self):
+        file = self.workspace / "sample.go"
+        file.write_text("package p\n")
+        self.capture("a", "first", file)
+        with mock.patch.object(QUALITY, "_read_edit_scans", wraps=QUALITY._read_edit_scans) as scan:
+            self.capture("a", "first", file)
+            scan.assert_not_called()
+        self.after("a", "first")
+        with mock.patch.object(QUALITY, "_read_edit_scans", wraps=QUALITY._read_edit_scans) as scan:
+            self.capture("a", "first", file)
+            scan.assert_not_called()
 
     def test_duplicate_occurrences_clear_one_at_a_time(self) -> None:
         file = self.workspace / "module.py"
@@ -1551,6 +1707,64 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIsNone(result.block_reason)
         self.assertEqual(json.loads(state_file.read_text(encoding="utf-8"))["version"], 1)
 
+    def test_duplicate_posts_share_one_scan_without_locking_other_operations(self):
+        file = self.workspace / "module.py"
+        file.write_text("value = 1\n")
+        self.capture("scope", "edit", file)
+        file.write_text("# TODO: finish behavior\n")
+        scan = QUALITY._read_edit_scans
+        entered, release = threading.Event(), threading.Event()
+
+        def wait(*args, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return scan(*args, **kwargs)
+
+        with mock.patch.object(QUALITY, "_read_edit_scans", side_effect=wait) as scans, ThreadPoolExecutor(12) as pool:
+            first = pool.submit(self.after, "scope", "edit")
+            try:
+                self.assertTrue(entered.wait(2))
+                copies = [pool.submit(self.after, "scope", "edit") for _ in range(49)]
+                for copy in copies:
+                    self.assertEqual(copy.result(2), QUALITY.QualityResult())
+            finally:
+                release.set()
+            self.assertIn("TODO", first.result().advisory or "")
+            self.assertEqual(scans.call_count, 1)
+
+    def test_expiry_sweep_rechecks_replaced_snapshot_and_leaves_unowned_json(self):
+        self.state.mkdir(mode=0o700)
+        path = QUALITY._state_path("scope", self.workspace, "test-adapter", self.state)
+        foreign = self.state / "foreign.json"
+        old = time.time() - QUALITY.STATE_MAX_AGE_SECONDS - 1
+        for item in (path, foreign):
+            item.write_text("old")
+            os.utime(item, (old, old))
+        mkdir = Path.mkdir
+
+        def replace_before_lock(target, *args, **kwargs):
+            if target == Path(f"{path}.lock"):
+                path.write_text("fresh")
+            return mkdir(target, *args, **kwargs)
+
+        with mock.patch.object(Path, "mkdir", replace_before_lock):
+            QUALITY._cleanup_stale(self.state)
+        self.assertEqual(path.read_text(), "fresh")
+        self.assertTrue(foreign.exists())
+
+    def test_retry_after_final_lock_timeout_keeps_the_snapshot(self):
+        file = self.workspace / "module.py"
+        file.write_text("x = 1\n")
+        self.capture("scope", "edit", file)
+        file.write_text("x = 1  # TODO: finish behavior\n")
+        lock = QUALITY._locked
+        with mock.patch.object(QUALITY, "_locked", side_effect=[lock(
+                QUALITY._state_path("scope", self.workspace, "test-adapter", self.state)), TimeoutError()]):
+            self.assertIn("unavailable", self.after("scope", "edit").advisory or "")
+        self.assertIn("TODO", self.after("scope", "edit").advisory or "")
+        self.assertTrue(self.completion("scope").block_reason)
+        self.assertIsNone(self.after("scope", "edit").advisory)
+
     def test_lock_contention_is_advisory_and_never_a_hard_lock(self) -> None:
         file = self.workspace / "module.py"
         file.write_text("value = 1\n", encoding="utf-8")
@@ -1571,6 +1785,49 @@ class CodeQualityTests(unittest.TestCase):
         self.assertIn("protection unavailable", (after.advisory or "").lower())
         self.assertIsNone(after.block_reason)
         self.assertNotIn("Completion blocked", self.completion("scope").block_reason or "")
+
+    def test_tiny_source_and_report_read_sizes_follow_the_file(self):
+        root = self.workspace.resolve()
+        path = root / "tiny.py"
+        source, report = b"x = 1\n", b'{"results":[]}'
+        path.write_bytes(source)
+        fdopen = os.fdopen
+        reads = []
+
+        def watch(stream):
+            stream.read = mock.Mock(wraps=stream.read)
+            reads.append(stream.read)
+            return stream
+
+        with mock.patch.object(os, "fdopen", side_effect=lambda *a, **kw: watch(fdopen(*a, **kw))):
+            self.assertEqual(QUALITY._read_source(path, root).text, "x = 1\n")
+
+        def scan(command, **options):
+            watch(options["stdout"]).write(report)
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.object(QUALITY, "_run_scanner", side_effect=scan), \
+                mock.patch.object(QUALITY.shutil, "which", return_value="semgrep"):
+            self.assertEqual(QUALITY._semgrep_findings("x", ".ts", {}, {}, "test"), [])
+        source_read, report_read = reads
+        source_read.assert_called_once_with(len(source) + 1)
+        report_read.assert_called_once_with(len(report) + 1)
+
+    def test_source_can_grow_or_shrink_after_stat_within_the_byte_limit(self):
+        root = self.workspace.resolve()
+        path = root / "tiny.py"
+        fstat = os.fstat
+        for before, after in ((b"x", b"abcd"), (b"", b"abcd"), (b"x", b"abcde"), (b"abc", b"x")):
+            path.write_bytes(before)
+
+            def change_after_stat(fd):
+                info = fstat(fd)
+                path.write_bytes(after)
+                return info
+
+            with self.subTest(before=before, after=after), mock.patch.object(os, "fstat", change_after_stat):
+                result = QUALITY._read_source(path, root, max_bytes=4)
+                self.assertEqual(result.text if result else None, after.decode() if len(after) <= 4 else None)
 
     def test_fifo_source_is_unavailable_without_waiting_for_a_writer(self) -> None:
         workspace = self.workspace.resolve()
@@ -1655,6 +1912,52 @@ assert module._read_source(path, pathlib.Path(sys.argv[3])) is None
         self.assertIn("protection unavailable", (result.advisory or "").lower())
         self.assertIsNone(result.block_reason)
 
+    def test_idle_completion_saves_once_and_keeps_replay_receipt(self):
+        path = self.workspace / "clean.py"
+        self.capture("scope", "clean", path)
+        path.write_text("answer = 42\n")
+        self.assertEqual(self.after("scope", "clean"), QUALITY.QualityResult())
+        with mock.patch.object(QUALITY, "_save", wraps=QUALITY._save) as save, \
+             mock.patch.object(QUALITY, "_cleanup_stale", wraps=QUALITY._cleanup_stale) as cleanup:
+            self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+            save.assert_called_once()
+            cleanup.assert_called_once()
+        self.assertEqual(self.after("scope", "clean"), QUALITY.QualityResult())
+
+    def test_idle_receipt_refresh_avoids_rewrite_but_persists_pruning(self):
+        path = QUALITY._state_path("scope", self.workspace, "test-adapter", self.state)
+        state = QUALITY._empty_state()
+        state["notices"] = {"operation:live": time.time()}
+        QUALITY._save(path, state)
+        before = time.time() - 600
+        QUALITY.os.utime(path, (before, before))
+        with mock.patch.object(QUALITY.os, "replace", wraps=QUALITY.os.replace) as replace:
+            self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+            replace.assert_not_called()
+        self.assertGreater(path.stat().st_mtime, before)
+        self.assertEqual(json.loads(path.read_bytes()), state)
+        state["notices"]["operation:expired"] = 1
+        QUALITY._save(path, state)
+        self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+        self.assertEqual(list(json.loads(path.read_bytes())["notices"]), ["operation:live"])
+        with mock.patch.object(QUALITY.os, "utime", side_effect=OSError), \
+                mock.patch.object(QUALITY.os, "replace", wraps=QUALITY.os.replace) as replace:
+            self.assertEqual(self.completion("scope"), QUALITY.QualityResult())
+            replace.assert_called_once()
+
+    def test_idle_receipt_cannot_refresh_another_file(self):
+        target = self.workspace / "external"
+        target.write_text("{}")
+        target.chmod(0o600)
+        link = self.workspace / "link"
+        link.symlink_to(target)
+        with mock.patch.object(QUALITY.os, "utime") as touch:
+            self.assertFalse(QUALITY._refresh_receipt(link))
+            link.unlink()
+            link.hardlink_to(target)
+            self.assertFalse(QUALITY._refresh_receipt(link))
+            touch.assert_not_called()
+
     def test_completion_does_not_consume_an_inflight_edit_snapshot(self) -> None:
         file = self.workspace / "module.py"
         file.write_text("value = 1\n", encoding="utf-8")
@@ -1666,6 +1969,16 @@ assert module._read_source(path, pathlib.Path(sys.argv[3])) is None
         file.write_text("# TODO: finish\n", encoding="utf-8")
         self.assertIn("TODO/FIXME/HACK/XXX", self.after("scope", "inflight").advisory or "")
         self.assertIn("Completion blocked", self.completion("scope").block_reason or "")
+
+    def test_completion_revalidates_findings_without_recomputing_growth(self) -> None:
+        file = self.workspace / "module.py"
+        file.write_text("value = 1\n", encoding="utf-8")
+        self.capture("scope", "edit", file)
+        file.write_text("# TODO: finish\n", encoding="utf-8")
+        self.after("scope", "edit")
+        with mock.patch.object(QUALITY, "_growth_metrics", wraps=QUALITY._growth_metrics) as growth:
+            self.assertIn("Completion blocked", self.completion("scope").block_reason or "")
+        growth.assert_not_called()
 
     def test_missing_failed_post_does_not_own_a_later_edit_or_block_its_repair(self) -> None:
         file = self.workspace / "module.py"
@@ -1685,7 +1998,7 @@ assert module._read_source(path, pathlib.Path(sys.argv[3])) is None
 
         state_file = QUALITY._state_path("scope", self.workspace, "test-adapter", self.state)
         state = json.loads(state_file.read_text(encoding="utf-8"))
-        self.assertEqual(set(state["pending"]), {QUALITY._operation_key("failed-without-post")})
+        self.assertEqual(set(state["pending"]), {QUALITY._state_key("failed-without-post")})
         next(iter(state["pending"].values()))["created"] = (
             time.time() - QUALITY.PENDING_MAX_AGE_SECONDS - 1
         )

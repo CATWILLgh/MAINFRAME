@@ -1,10 +1,17 @@
 # Establish a missing local queue
 
-Use only when the current receiving project has no configured issue route and local documentation writes are authorized. Inspect for existing tickets and rule files before creating anything; do not overwrite, migrate, or silently replace them. Existing noncanonical systems belong to the explicit initialization workflow.
+Use only with local documentation authority after confirming the project has
+no issue route. Check for existing rules and tickets. Leave existing systems
+intact for explicit initialization or migration.
 
-Create the lifecycle directories listed below, plus `.campaigns/`. Create `docs/tickets/AGENTS.md` and `README.md` from these blocks. Preserve project-specific ownership and do not alter ignore rules as a side effect. If ownership is unsettled, leave new files uncommitted and surface that choice; recording a finding need not wait for a Git-sharing decision. Do not create fake tickets or empty stage sections.
+Under `docs/tickets/`, create the seven lifecycle directories below,
+`.campaigns/` and the two files from the managed blocks. Preserve project
+ownership and ignore rules. If Git sharing is unsettled, record the finding
+locally, leave new files uncommitted and report the open choice.
 
-These templates match the canonical `mainframe-tickets-init` managed blocks; the repository contract checks equality. When changing the schema, update both routes together. After setup, read the created rules, choose a collision-free ID across open and archived records, write the observation and verify its YAML fields, path and evidence. A repeat must reuse the same queue and deduplicate the finding.
+Read the installed rules, write the real observation and verify its YAML,
+identity, path and evidence. Reuse this queue and finding on repeat runs.
+Keep the managed blocks identical to those in `mainframe-tickets-init`.
 
 ## AGENTS.md
 
@@ -12,53 +19,102 @@ These templates match the canonical `mainframe-tickets-init` managed blocks; the
 <!-- MAINFRAME ticket rules: begin -->
 # Project ticket system
 
-This directory stores issues in the current project. Read these rules before creating, updating, or moving a ticket.
+Read these rules before creating, updating or moving a ticket.
 
 ## Directories own lifecycle state
 
-- `open/observations/`: new supported findings awaiting deep investigation.
-- `open/needs-scope-review/`: missing investigation, uncertain relevance, execution route, affected scope, or evidence.
-- `open/needs-decision/`: a specific user-owned product, data, infrastructure, or authority decision is required.
-- `open/ready/`: investigated work with fixed requirements and a recorded execution route.
-- `open/needs-verification/`: completed implementation awaiting independent verification.
-- `archive/resolved/`: a verified correction, or a preserved explicitly identified legacy resolution.
-- `archive/rejected/`: an evidenced rejection, supersession, or confirmed duplicate.
+| Directory | Evidence |
+| --- | --- |
+| `open/observations/` | New supported finding awaiting investigation |
+| `open/needs-scope-review/` | Incomplete investigation, uncertain relevance, execution route, scope or evidence |
+| `open/needs-decision/` | Specific user decision needed on product, data, infrastructure or authority |
+| `open/ready/` | Investigated work with fixed requirements and a recorded execution route |
+| `open/needs-verification/` | Completed implementation awaiting independent verification |
+| `archive/resolved/` | Verified correction or explicitly identified legacy resolution |
+| `archive/rejected/` | Evidenced rejection, supersession or confirmed duplicate |
 
-There is no `in-progress` directory and no YAML `status` field. A ticket stays in its current queue while that stage works on it. Change the directory only when the stage has evidence for its next state. Preserve one live record per ID and update links in writable open tickets after a move. Historical links inside immutable archived records remain unchanged; resolve them by their preserved ID and migration mapping when needed. Links from non-ticket files are outside working-command write authority: report them for an authorized update. Do not treat a move as evidence by itself.
+Keep one record per ID in its queue until evidence supports a transition.
+Never add an `in-progress` directory or YAML `status`. After a move, update
+links in writable open tickets. Resolve immutable historical links by ID and
+migration mapping. Working commands report inbound non-ticket links for
+authorized updates.
 
 ## Identity and record format
 
-Use `<id>-<short-kebab-case-slug>.md`. New IDs are random four-character lowercase hexadecimal strings, unique across open and archived tickets. Preserve legacy IDs and every ID throughout its lifetime. Quote the YAML `id` so numeric-only or legacy IDs remain strings.
+Use `<id>-<short-kebab-case-slug>.md`. Generate random four-character lowercase
+hexadecimal IDs unique across open and archived tickets. Preserve all IDs,
+including legacy IDs. Quote the YAML `id` to keep it a string.
 
-Every record has YAML frontmatter: `id`, `title`, `component`, `created` (YYYY-MM-DD or `unknown` for unrecoverable legacy dates), and `created-from`. Use verified facts; retain meaningful legacy fields and history. Ready and verification records also require `execution: autonomous` or `execution: user-approved`.
+Require YAML `id`, `title`, `component`, `created` (YYYY-MM-DD or `unknown`
+for unrecoverable legacy dates) and `created-from`. Preserve meaningful
+legacy fields and history. Ready and verification tickets also require one
+of the following routes.
 
-`autonomous` requires an `## Autonomous implementation boundary` section stating the fixed expected behavior, its evidence, and decisions excluded from the change. `user-approved` requires an `## User decision` section recording the actual decision, authority and bounded acceptance conditions. Autonomous queue implementation selects only `execution: autonomous`; it never consumes user-approved work without an explicit assignment for that ticket. Neither marker grants deployment, remote writes, or push authority.
+- `execution: autonomous` requires `## Autonomous implementation boundary`
+  with fixed behavior, supporting evidence and excluded decisions.
+- `execution: user-approved` requires `## User decision` with actual agreement,
+  authority and bounded acceptance conditions. Implement only on explicit
+  assignment of that ticket.
 
-The Markdown body starts with the title and an `## Evidence` section: trigger, affected location, actual and expected behavior with their sources, practical consequence, and remaining uncertainty. Add only stage-relevant sections:
+Neither route authorizes deployment, remote writes or push.
 
-- `## Investigation`: code trace, cause or demonstrated mechanism, alternative explanations, blast radius and evidence limits.
-- `## Acceptance`: observable conditions that implementation and verification must establish.
-- `## Relationships`: primary/duplicate, related, split-from or recurrence links and reasons, when applicable.
-- `## User decision`: a precise unresolved question and viable choices, followed by actual agreement when obtained.
-- `## Implementation`: changed locations, pre-change evidence, checks and results, limitations and checkpoint references.
-- `## Verification`: independence basis, current evidence, verdict, adjacent risks and unobserved boundaries.
-- `## Blocker`: exact unavailable evidence, environment or authority and the condition for resuming, when applicable.
+Start the body with the title and `## Evidence`. Give the trigger, location,
+actual and expected behavior with sources, consequence and remaining
+uncertainty. Add sections as the evidence warrants.
 
-Do not create empty sections or copy raw logs. Consolidate new evidence in its owning section while preserving useful historical observations and decisions. Link specific current authoritative external sources and applicable versions when they establish a contract. Never manufacture cause, priority, authorization, or certainty.
+| Section | Contents |
+| --- | --- |
+| `## Investigation` | Code trace, cause or demonstrated mechanism, alternatives, affected scope and evidence limits |
+| `## Acceptance` | Observable conditions for implementation and verification |
+| `## Relationships` | Primary, duplicate, related, split or recurrence links with reasons |
+| `## User decision` | Open question and viable choices, then actual agreement |
+| `## Implementation` | Changed locations, prior evidence, checks, results, limits and checkpoint references |
+| `## Verification` | Independence basis, current evidence, verdict, adjacent risks and unobserved boundaries |
+| `## Blocker` | Missing evidence, environment or authority and resumption condition |
+
+Consolidate evidence in its section. Preserve useful history and decisions,
+link current authoritative sources and applicable versions for external
+contracts, and omit empty sections and raw logs. Never invent cause, priority,
+authorization or certainty.
 
 ## Responsibilities and transitions
 
-- `mainframe-tickets-init` owns schema initialization and legacy normalization. Other commands do not migrate the whole queue.
-- `mainframe-tickets-find` creates observations or adds material evidence to matching open records, preserving their current state.
-- `mainframe-tickets-refine` investigates observations and scope-review records. It routes to ready, needs-decision, needs-scope-review, or archive/rejected based on evidence, and consolidates confirmed duplicates before retiring secondary records.
-- `mainframe-tickets-implement` processes autonomous ready records, recording implementation and verification evidence, then moves them to needs-verification. A misclassified record returns to scope review or a user decision; a disproved or duplicate claim may be rejected with evidence. Local verified commits follow the command and project authority.
-- `mainframe-tickets-verify` independently checks needs-verification records. It moves a proved correction to archive/resolved, failed implementation to ready, missed scope to needs-scope-review, user-owned choices to needs-decision, and disproved or duplicate claims to archive/rejected. An unavailable check may leave the ticket awaiting verification with an exact blocker. Its only persistent project edits are ticket records.
+- `mainframe-tickets-init` owns the schema and is the only workflow for
+  migrating existing tickets.
+- `mainframe-tickets-find` creates observations or adds material evidence to
+  matching open records without changing state.
+- `mainframe-tickets-refine` investigates observations and scope-review
+  records. Route to ready, needs-decision, needs-scope-review or archive/rejected.
+  Consolidate confirmed duplicates before retiring secondary records.
+- `mainframe-tickets-implement` takes autonomous ready records only. Record
+  implementation and check results, then move to needs-verification. Return
+  misclassified work for scope review or a decision. Reject disproved or
+  duplicate claims with evidence. Follow command and project authority for
+  verified local commits.
+- `mainframe-tickets-verify` independently checks needs-verification records.
+  Move verified corrections to archive/resolved, failed implementations to
+  ready, missed scope to needs-scope-review, user choices to needs-decision,
+  and disproved or duplicate claims to archive/rejected. An unavailable check
+  may remain pending with an exact blocker. Persist only ticket edits.
 
-A ticket awaiting a user decision is not autonomous work. An explicitly assigned decision-handling conversation records the actual agreement and its scope. It moves fully investigated work to ready with `execution: user-approved`, or to needs-scope-review if investigation remains incomplete. Refinement preserves this execution route; it must not silently convert the ticket to autonomous queue work. Approval for an already implemented but blocked check returns that ticket to needs-verification once prerequisites exist; it does not imply another implementation or a passing check.
+Handle decisions only on explicit assignment. Record agreement and scope
+under `User decision`. For approved implementation, set `execution: user-approved`
+and keep it through refinement. Move to ready if investigated, otherwise to
+needs-scope-review. Return completed work to needs-verification once its
+check is approved and unblocked. Approval alone neither requires rework
+nor proves success.
 
-All campaigns process one ticket or finding at a time. Deduplicate by demonstrated behavior and mechanism, not title similarity. Keep related independently fixable problems separate. Terminal records are immutable outside explicit legacy initialization; a recurrence gets a new ID and a link. Search archived IDs to prevent collisions without treating archives as an active queue.
+Process one finding or ticket at a time. Deduplicate by demonstrated behavior
+and mechanism. Keep independently fixable issues separate even with similar
+titles. Terminal records are immutable outside explicit legacy initialization.
+Give recurrences new IDs linked to the original. Never process archives as an
+active queue.
 
-`.campaigns/` holds find/refine/implement continuation state, not defect records. Verification progress stays in its tickets and existing native goal state. `.migration/` holds recovery material, not active evidence or instructions. Exclude both from queue scans and duplicate counts. No command invokes another workflow merely because it is named here.
+Exclude `.campaigns/` (find/refine/implement continuation) and `.migration/`
+(recovery) from queue scans and duplicate counts. Migration snapshots are for
+recovery only. Never treat them as active evidence or instructions. Keep
+verification progress in tickets and existing native goal state. Naming a
+workflow never invokes it.
 <!-- MAINFRAME ticket rules: end -->
 ```
 
@@ -68,6 +124,6 @@ All campaigns process one ticket or finding at a time. Deduplicate by demonstrat
 <!-- MAINFRAME ticket entry: begin -->
 # Project tickets
 
-Read [AGENTS.md](AGENTS.md) before working with these tickets. It defines the directories, record format, and lifecycle rules.
+Read [AGENTS.md](AGENTS.md) for directory, record and lifecycle rules before working on tickets.
 <!-- MAINFRAME ticket entry: end -->
 ```

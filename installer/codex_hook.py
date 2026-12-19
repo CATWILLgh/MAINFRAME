@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from contextlib import closing
-import difflib
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+import fcntl
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
-import sqlite3
 import stat
 import subprocess
 import sys
@@ -46,7 +47,24 @@ FALLOW_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
 FALLOW_MAX_BYTES = 2_000_000
 FALLOW_MAX_PATHS = 64
 FALLOW_PRE_TTL = 15 * 60
-FALLOW_ATTRIBUTION_UNAVAILABLE = "Fallow structural review was unavailable: the addressed TS/JS patch could not be reconstructed unambiguously. Review the changed structure; this advisory does not block the edit or completion."
+FALLOW_ATTRIBUTION_UNAVAILABLE = "Fallow unavailable (non-blocking). Ambiguous TS/JS patch. Review the changed structure manually."
+
+
+def _begin_write(connection):
+    import sqlite3
+
+    # SQLite's long busy backoff can starve the last writers in a synchronized burst.
+    # Retry only lock acquisition, before any effects, within one bounded window.
+    deadline = time.monotonic() + 0.75
+    connection.execute("PRAGMA busy_timeout=10")
+    while True:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            break
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+    connection.execute("PRAGMA busy_timeout=750")
 
 
 def _event_key(data: dict, kind: str) -> str | None:
@@ -66,12 +84,33 @@ def _event_database(state: Path, *, create: bool) -> Path | None:
     if state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
         return None
     database = state / "events.sqlite3"
-    if database.is_symlink():
-        return None
     if create:
-        fd = os.open(database, os.O_CREAT | os.O_WRONLY, 0o600)
-        os.close(fd)
-    return database if database.is_file() else None
+        # Opening and closing an existing DB outside SQLite can drop another thread's POSIX locks.
+        try:
+            os.close(os.open(database, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            pass
+    elif not database.is_file():
+        return None
+    info = database.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_uid != os.getuid() or info.st_mode & 0o077):
+        return None
+    return database
+
+
+@contextmanager
+def _event_writer(database):
+    import sqlite3
+
+    with closing(sqlite3.connect(database, timeout=0.75)) as connection, connection:
+        _begin_write(connection)
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, expires REAL)"
+        )
+        now = time.time()
+        connection.execute("DELETE FROM events WHERE expires <= ?", (now,))
+        yield connection, now
 
 
 def claim_event(data: dict, state: Path, kind: str = "advisory", *, ttl: int = EVENT_TTL) -> bool:
@@ -80,13 +119,7 @@ def claim_event(data: dict, state: Path, kind: str = "advisory", *, ttl: int = E
     database = _event_database(state, create=True) if key else None
     if database is None:
         return False
-    with closing(sqlite3.connect(database, timeout=0.1)) as connection, connection:
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, expires REAL)"
-        )
-        connection.execute("BEGIN IMMEDIATE")
-        now = time.time()
-        connection.execute("DELETE FROM events WHERE expires <= ?", (now,))
+    with _event_writer(database) as (connection, now):
         if connection.execute(
             "SELECT 1 FROM events WHERE id = ?", (key,)
         ).fetchone():
@@ -97,19 +130,19 @@ def claim_event(data: dict, state: Path, kind: str = "advisory", *, ttl: int = E
     return True
 
 
-def _has_event(data: dict, state: Path, kind: str) -> bool:
-    key = _event_key(data, kind)
-    database = _event_database(state, create=False) if key else None
-    if database is None:
-        return False
-    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as connection:
-        return connection.execute(
-            "SELECT 1 FROM events WHERE id = ? AND expires > ?", (key, time.time())
-        ).fetchone() is not None
+def _read_bounded(stream: BinaryIO, limit: int) -> bytes:
+    """Keep the overflow byte and allow short reads before EOF."""
+    data = BytesIO()
+    while data.tell() <= limit:
+        chunk = stream.read(min(8192, limit + 1 - data.tell()))
+        if chunk == b"":
+            break
+        data.write(chunk)
+    return data.getvalue()
 
 
 def _read_payload(stream: BinaryIO, limit: int = MAX_INPUT_BYTES) -> dict | None:
-    raw = stream.read(limit + 1)
+    raw = _read_bounded(stream, limit)
     if len(raw) > limit:
         return None
     try:
@@ -190,8 +223,12 @@ def _patch(data: dict) -> str | None:
 
 
 def _patch_paths(patch: str) -> list[str]:
+    return _header_paths(patch.splitlines())
+
+
+def _header_paths(lines: list[str]) -> list[str]:
     paths = []
-    for line in patch.splitlines():
+    for line in lines:
         match = PATCH_PATH.match(line) or PATCH_MOVE.match(line)
         if match:
             paths.append(match.group(1))
@@ -222,10 +259,35 @@ def _edit_patch(data: dict, patch: str) -> str:
     return "".join(lines)
 
 
+# Only reuse a successful root lookup at the worktree root, in this callback.
+# Nested cwd discovery and the checkpoint's current HEAD probe stay independent.
+_EDIT_ROOT = ContextVar("post_edit_root", default=None)
+
+
+def _root_marker(cwd):
+    if _EDIT_ROOT.get() is None or "GIT_DIR" in os.environ or "GIT_WORK_TREE" in os.environ:
+        return None
+    try:
+        info = (Path(cwd) / ".git").lstat()
+    except OSError:
+        return None
+    if stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+        # Worktree creation changes the directory mtime. A gitfile edit
+        # can redirect discovery, so retain its timestamp.
+        return str(cwd), info.st_dev, info.st_ino, info.st_mtime_ns if stat.S_ISREG(info.st_mode) else None
+    return None
+
+
 def _workspace(data: dict, *, timeout: float = 2) -> str | None:
-    cwd = _cwd(data)
+    # Intercepted shell patches resolve filenames at the tool cwd, while
+    # completion and attribution belong to the outer workspace.
+    cwd = (_cwd({"cwd": data["workspace_cwd"]})
+           if data.get("parent_tool_use_id") and "workspace_cwd" in data else _cwd(data))
     if cwd is None:
         return None
+    marker = _root_marker(cwd)
+    if marker and _EDIT_ROOT.get() == marker:
+        return str(cwd)
     try:
         result = subprocess.run(
             ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
@@ -235,7 +297,10 @@ def _workspace(data: dict, *, timeout: float = 2) -> str | None:
             check=False,
         )
         if result.returncode == 0 and result.stdout.strip():
-            return str(Path(result.stdout.strip()).resolve(strict=True))
+            root = str(Path(result.stdout.strip()).resolve(strict=True))
+            if marker and root == str(cwd):
+                _EDIT_ROOT.set(marker)
+            return root
         return str(cwd)
     except (OSError, RuntimeError, subprocess.SubprocessError):
         return None
@@ -243,7 +308,7 @@ def _workspace(data: dict, *, timeout: float = 2) -> str | None:
 
 def _identity(data: dict, key: str) -> str | None:
     value = data.get(key)
-    return value if isinstance(value, str) and 0 < len(value) <= 512 else None
+    return value if isinstance(value, str) and 0 < len(value) <= 512 and value.isprintable() and value.strip() else None
 
 
 def _tool_succeeded(data: dict) -> bool:
@@ -276,34 +341,66 @@ def _patch_blocks(patch: str):
         yield match[1], match[2], body
 
 
-def _reverse_update(after: list[str], body: list[str]) -> list[str]:
+def _reverse_update(after: list[str], body: list[str], *, matches_before=None) -> list[str]:
     hunks = []
-    for line in body:
+    end_of_file = body[-1:] == ["*** End of File"]
+    for line in body[:-1] if end_of_file else body:
         if line == "@@" or line.startswith("@@ "):
-            hunks.append([])
-        elif line == "*** End of File":
-            continue
+            hunks.append((line[3:], []))
         elif hunks and line.startswith((" ", "+", "-")):
-            hunks[-1].append(line)
+            hunks[-1][1].append(line)
         else:
             raise ValueError("unsupported update hunk")
-    if not hunks:
-        raise ValueError("missing update hunk")
+    if not hunks or len(hunks) * len(after) > 16_000_000:
+        raise ValueError("missing or oversized update hunks")
     replacements = []
     previous_end = 0
     postimage = "\n" + "\n".join(after) + "\n"
-    for hunk in hunks:
+    for index, (context, hunk) in enumerate(hunks):
         old = [line[1:] for line in hunk if line[0] != "+"]
         new = [line[1:] for line in hunk if line[0] != "-"]
-        if not new:
-            raise ValueError("unanchored deletion")
         anchor = "\n" + "\n".join(new) + "\n"
-        position = postimage.find(anchor)
-        if position < 0 or postimage.find(anchor, position + 1) >= 0:
-            raise ValueError("ambiguous or missing update")
-        start = postimage.count("\n", 0, position)
-        if start < previous_end:
-            raise ValueError("ambiguous or overlapping update")
+        # Match the forward edit's search position as well as the reverse hash.
+        cursor = previous_end
+        if context:
+            cursor = after.index(context, cursor) + 1
+        at_end = not old or (end_of_file and index == len(hunks) - 1)
+        if not new:
+            if not old or len(hunks) != 1 or not matches_before:
+                raise ValueError("unanchored deletion")
+            # No surviving anchor. Test only a bounded set against the captured digest.
+            limit = min(512, 8_000_000 // (len(postimage) + sum(map(len, old)) + len(old)))
+            positions = (len(after),) if at_end else range(cursor, min(len(after) + 1, cursor + limit))
+            for start in positions:
+                candidate = after[:start] + old + after[start:]
+                if matches_before(candidate):
+                    return candidate
+            raise ValueError("unverified deletion")
+        if at_end:
+            start = len(after) - len(new)
+            if start < cursor or after[start:] != new:
+                raise ValueError("missing end-of-file update")
+        else:
+            position = postimage.find(anchor)
+            if position < 0:
+                raise ValueError("missing update")
+            if postimage.find(anchor, position + 1) >= 0:
+                if not matches_before or len(hunks) != 1:
+                    raise ValueError("ambiguous update")
+                for _ in range(8):
+                    start = postimage.count("\n", 0, position)
+                    if start >= cursor and matches_before(after[:start] + old + after[start + len(new):]):
+                        break
+                    position = postimage.find(anchor, position + 1)
+                    if position < 0:
+                        raise ValueError("missing original")
+                else:
+                    raise ValueError("ambiguous update")
+            start = postimage.count("\n", 0, position)
+            original = "\n" + "\n".join(old) + "\n"
+            prior = "\n" + "\n".join(after[cursor:start] + old) + "\n"
+            if start < cursor or prior.find(original) != len(prior) - len(original):
+                raise ValueError("earlier matching context")
         previous_end = start + len(new)
         replacements.append((start, previous_end, old))
     before = list(after)
@@ -321,30 +418,79 @@ def _fallow_path(raw: str, root: Path, cwd: Path) -> Path:
     return path
 
 
-def _fallow_add_key(workspace: str, patch: str) -> str:
-    return "mainframe-fallow-quality:add:" + hashlib.sha256((workspace + "\0" + patch).encode()).hexdigest()
+def _addition_claims(data, state, workspace, patch, *, capture=False):
+    """Both pre hooks share one expiring claim per absent path. A rival voids it for both."""
+    if "\n*** Add File:" not in patch:
+        return set()
+    import sqlite3
+
+    try:
+        owner = _event_key(data, "add:" + hashlib.sha256(patch.encode()).hexdigest())
+        root, cwd = Path(workspace), Path(data["cwd"]).resolve(strict=True)
+        additions = [raw for action, raw, _ in _patch_blocks(patch) if action == "Add"]
+        if not owner or not 0 < len(additions) <= FALLOW_MAX_PATHS:
+            return set()
+        keys = {}
+        for raw in additions:
+            path = _fallow_path(raw, root, cwd)
+            if capture:
+                try:
+                    path.lstat()
+                    continue  # Add can overwrite an existing file.
+                except FileNotFoundError:
+                    pass
+            keys[path] = "add:" + hashlib.sha256(os.fsencode(path)).hexdigest() + ":"
+        database = _event_database(state, create=capture) if keys else None
+        if not database:
+            return set()
+        verified = set()
+        with _event_writer(database) as (con, now):
+            if capture:
+                remaining = MAX_EVENTS - con.execute("SELECT count(*) FROM events").fetchone()[0]
+            for path, prefix in keys.items():
+                active, disputed = prefix + owner, prefix + "-" + owner
+                receipt = "done:" + active
+                if con.execute("SELECT 1 FROM events WHERE id=?", (receipt,)).fetchone():
+                    verified.add(path)
+                    continue
+                if not capture:
+                    # Release the path on the first post. Both detectors can read the proof.
+                    if con.execute("UPDATE events SET id=? WHERE id=?", (receipt, active)).rowcount:
+                        verified.add(path)
+                    else:
+                        con.execute("DELETE FROM events WHERE id=?", (disputed,))
+                    continue
+                if con.execute("SELECT 1 FROM events WHERE id IN (?,?)", (active, disputed)).fetchone():
+                    continue
+                rival = con.execute("SELECT id FROM events WHERE id GLOB ? LIMIT 1", (prefix + "*",)).fetchone()
+                if rival and not rival[0].startswith(prefix + "-"):
+                    con.execute("UPDATE events SET id=? WHERE id=?",
+                                (prefix + "-" + rival[0][len(prefix):], rival[0]))
+                if remaining > 0:
+                    con.execute("INSERT INTO events VALUES (?,?)",
+                                (disputed if rival else active, now + FALLOW_PRE_TTL))
+                    remaining -= 1
+        return verified
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        pass
+    return set()
 
 
-def _capture_fallow_additions(data: dict, state: Path, workspace: str, patch: str) -> None:
+def _fallow_postimage(path: Path, limit: int):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(descriptor, "rb", buffering=8192) as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("nonregular addressed postimage")
+        return _read_bounded(stream, limit), (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: set[Path], render=None):
+    if render is None:  # Older installed detectors.
+        from difflib import unified_diff as render
+
     root, cwd = Path(workspace), Path(data["cwd"]).resolve(strict=True)
-    additions = [raw for operation, raw, _ in _patch_blocks(patch)
-                 if operation == "Add" and Path(raw).suffix.lower() in FALLOW_SUFFIXES]
-    if not 0 < len(additions) <= FALLOW_MAX_PATHS:
-        return
-    for raw in additions:
-        path = _fallow_path(raw, root, cwd)
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            continue
-        # Native Add also overwrites existing files. We cannot recover that preimage.
-        return
-    claim_event(data, state, _fallow_add_key(workspace, patch), ttl=FALLOW_PRE_TTL)
-
-
-def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: bool):
-    root, cwd = Path(workspace), Path(data["cwd"]).resolve(strict=True)
-    diffs, affected, created = [], [], []
+    diffs, affected, created, images = [], [], [], {}
     total = 0
     if any(PATCH_MOVE.match(line) for line in patch.splitlines()):
         raise ValueError("unsupported move attribution")
@@ -354,31 +500,28 @@ def _fallow_diff(data: dict, workspace: str, patch: str, *, additions_verified: 
         path = _fallow_path(raw, root, cwd)
         if operation == "Delete" or not path.is_file():
             raise ValueError("missing addressed postimage")
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(descriptor, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise ValueError("nonregular addressed postimage")
-            raw_after = stream.read(FALLOW_MAX_BYTES + 1)
+        images[path] = _fallow_postimage(path, FALLOW_MAX_BYTES - total)
+        raw_after = images[path][0]
         total += len(raw_after)
         if total > FALLOW_MAX_BYTES or len(affected) >= FALLOW_MAX_PATHS or str(path) in affected:
             raise ValueError("oversized or repeated edit scope")
         after = raw_after.decode("utf-8").splitlines()
         if operation == "Add":
-            if not additions_verified or any(not line.startswith("+") for line in body) or after != [line[1:] for line in body]:
+            if path not in additions_verified or any(not line.startswith("+") for line in body) or after != [line[1:] for line in body]:
                 raise ValueError("unverified creation or changed postimage")
             before = []
             created.append(str(path))
         else:
             before = _reverse_update(after, body)
         relative = path.relative_to(root).as_posix()
-        diffs.extend(difflib.unified_diff([line + "\n" for line in before], [line + "\n" for line in after],
-                                        fromfile="/dev/null" if operation == "Add" else "a/" + relative,
-                                        tofile="b/" + relative))
+        diffs.extend(render([line + "\n" for line in before], [line + "\n" for line in after],
+                            fromfile="/dev/null" if operation == "Add" else "a/" + relative,
+                            tofile="b/" + relative))
         affected.append(str(path))
     diff = "".join(diffs)
     if len(diff.encode("utf-8")) > FALLOW_MAX_BYTES:
         raise ValueError("oversized diff")
-    return affected, created, diff
+    return affected, created, diff, images
 
 
 def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
@@ -398,21 +541,29 @@ def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
     if not workspace:
         return None
     if event == "PreToolUse":
-        try:
-            _capture_fallow_additions(data, state, workspace, patch)
-        except (OSError, ValueError, RuntimeError, sqlite3.Error):
-            pass
+        _addition_claims(data, state, workspace, patch, capture=True)
         return None
     detector = _load_detector("mainframe-fallow-quality")
     if detector is None:
         return None
+    import sqlite3
+
     unavailable = None
     try:
-        additions_verified = has_add and _has_event(data, state, _fallow_add_key(workspace, patch))
-        affected, created, diff = _fallow_diff(data, workspace, patch, additions_verified=additions_verified)
+        additions_verified = _addition_claims(data, state, workspace, patch)
+        affected, created, diff, images = _fallow_diff(
+            data, workspace, patch, additions_verified=additions_verified, render=getattr(detector, "edit_diff", None),
+        )
         if not affected or not diff:
             return None
+        if not claim_event(data, state, "mainframe-fallow-quality:scan", ttl=30):
+            return None
         result = detector.analyze(workspace, affected, diff, wholly_owned_paths=created, timeout_seconds=7)
+        # The analyzer reads live files. Discard stale findings before claiming delivery.
+        if result.advisory:
+            for path, image in images.items():
+                if path.resolve() != path or _fallow_postimage(path, len(image[0])) != image:
+                    return None
         message = result.advisory or result.unavailable
         unavailable = "scanner" if result.unavailable else None
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
@@ -425,27 +576,77 @@ def _dispatch_fallow(data: dict, state: Path, event: str) -> dict | None:
     return None
 
 
+def _edit_verifier(data: dict, additions=()):
+    """Match the actual update against its own preimage, even on a shared path."""
+    edits = {}
+    try:
+        for action, raw, body in _patch_blocks(_edit_patch(data, _patch(data) or "")):
+            path = Path(raw).resolve()
+            edits[path] = None if path in edits else (action, body)
+    except (OSError, RuntimeError, ValueError):
+        edits.clear()
+
+    def matches(path, revision, source):
+        entry = edits.get(path)
+        if not entry or not revision:
+            return False
+        action, body = entry
+        if action == "Delete":
+            return not source.exists
+        if not source.exists:
+            return False
+        after = source.text.splitlines()
+        if action == "Add":
+            return (path in additions and revision == "missing" and all(line.startswith("+") for line in body)
+                    and after == [line[1:] for line in body])
+        # Context-free patches can omit the initial @@.
+        if body and body[0].startswith((" ", "+", "-")):
+            body = ["@@", *body]
+        def matches_before(lines):
+            for separator in ("\n", "\r\n"):
+                text = separator.join(lines)
+                if any(hashlib.sha256(candidate.encode()).hexdigest() == revision
+                       for candidate in (text, text + separator)):
+                    return True
+            return False
+
+        try:
+            return matches_before(_reverse_update(after, body, matches_before=matches_before))
+        except ValueError:
+            return False
+
+    return matches
+
+
 def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
     if event == "SubagentStop" and _identity(data, "agent_id") is None:
         return None
-    workspace = _workspace(data)
     scope = _scope(data)
-    if workspace is None or scope is None:
+    if scope is None:
+        return None
+    if event in {"PreToolUse", "PostToolUse"}:
+        operation = _identity(data, "tool_use_id")
+        if data.get("tool_name") != "apply_patch" or operation is None:
+            return None
+        patch = _patch(data)
+        if event == "PreToolUse":
+            if patch is None:
+                return None
+            paths = _patch_paths(_edit_patch(data, patch))
+            if not paths:
+                return None
+    elif event not in {"Stop", "SubagentStop"}:
+        return None
+    workspace = _workspace(data)
+    if workspace is None:
         return None
     detector = _load_detector("mainframe-code-quality")
     if detector is None:
         return None
+    detector.NATIVE_FUNCTIONS = lambda: _load_detector("function_metrics")
 
     if event == "PreToolUse":
-        if data.get("tool_name") != "apply_patch":
-            return None
-        operation = _identity(data, "tool_use_id")
-        patch = _patch(data)
-        if operation is None or patch is None:
-            return None
-        paths = _patch_paths(_edit_patch(data, patch))
-        if not paths:
-            return None
+        _addition_claims(data, state, workspace, patch, capture=True)
         result = detector.capture_before(
             scope, workspace, operation, paths,
             state_namespace=ADAPTER_NAMESPACE, state_root=state,
@@ -455,16 +656,14 @@ def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
         return None
 
     if event == "PostToolUse":
-        if data.get("tool_name") != "apply_patch":
-            return None
-        operation = _identity(data, "tool_use_id")
-        if operation is None:
-            return None
+        additions = _addition_claims(data, state, workspace, patch or "")
         result = detector.record_after(
             scope,
             workspace,
             operation,
             succeeded=_tool_succeeded(data),
+            **({"verify_edit": _edit_verifier(data, additions)} if "verify_edit" in
+               (getattr(detector.record_after, "__kwdefaults__", None) or {}) else {}),
             state_namespace=ADAPTER_NAMESPACE,
             state_root=state,
         )
@@ -482,7 +681,8 @@ def _dispatch_quality(data: dict, state: Path, event: str) -> dict | None:
                 "reason": result.block_reason,
             })
         if result.block_reason:
-            reason = "MAINFRAME quality check remains unresolved at completion recheck: " + result.block_reason
+            detail = result.block_reason.removeprefix("Completion blocked: ")
+            reason = f"MAINFRAME quality issues unresolved on recheck: {detail}"
             # A hard stop here would suppress another hook's continuation.
             return _bound_output({"systemMessage": reason})
         # Keep unresolved state without starting a repeated automatic Stop loop.
@@ -505,14 +705,22 @@ def _combine_pre_shell(outputs: list[dict], event: str) -> dict | None:
             advice.append(context)
     if not reasons and not advice:
         return None
+
     def join(messages, budget):
-        if not messages:
-            return ""
-        limit = max(1, (budget - 2 * (len(messages) - 1)) // len(messages))
-        return "\n\n".join(
-            message if len(message) <= limit else message[:limit - 2].rstrip() + " …"
-            for message in messages
-        )
+        # Short notices leave room for details in longer ones. Keep delivery order.
+        remaining = budget - 2 * (len(messages) - 1)
+        parts = messages.copy()
+        for count, index in enumerate(sorted(range(len(parts)), key=lambda i: len(parts[i]))):
+            limit = max(2, remaining // (len(parts) - count))
+            if len(parts[index]) > limit:
+                prefix = parts[index][:limit - 2].rstrip()
+                boundary = prefix.rfind("\n")
+                if event == "PostToolUse" and boundary >= limit // 2:
+                    prefix = prefix[:boundary]
+                parts[index] = prefix + " …"
+            remaining -= len(parts[index])
+        return "\n\n".join(parts)
+
     specific: dict[str, str] = {"hookEventName": event}
     output = {"hookSpecificOutput": specific}
     budget = MAX_MESSAGE_CHARS
@@ -533,9 +741,24 @@ def _combine_pre_shell(outputs: list[dict], event: str) -> dict | None:
 def _dispatch_combined(names: tuple[str, ...], state: Path, data: dict,
                        *, shell_cwd: Path | None = None) -> dict | None:
     outputs = []
+    owner = None
     for name in names:
         try:
-            output = _dispatch_data(name, state, data, shell_cwd=shell_cwd)
+            if name == "mainframe-skill-reminder":
+                prior = [item["hookSpecificOutput"] for item in outputs]
+                if owner is False or any(item.get("permissionDecision") == "deny" for item in prior):
+                    continue
+                used = sum(len(item["additionalContext"]) + 2 for item in prior if item.get("additionalContext"))
+                output = _dispatch_data(name, state, data, budget=MAX_MESSAGE_CHARS - used)
+            else:
+                output = _dispatch_data(name, state, data, shell_cwd=shell_cwd, grouped=True)
+                if name in PRE_SHELL_HOOKS and output and output["hookSpecificOutput"].get("additionalContext"):
+                    # Share one advisory receipt. Every delivery still evaluates every guard.
+                    if owner is None:
+                        owner = False
+                        owner = claim_event(data, state, PRE_SHELL_TRANSPORT)
+                    if not owner:
+                        continue
         except Exception:
             continue
         if output is not None:
@@ -544,27 +767,67 @@ def _dispatch_combined(names: tuple[str, ...], state: Path, data: dict,
     return _combine_pre_shell(outputs, event) if isinstance(event, str) else None
 
 
+def _post_edit(data: dict, state: Path) -> dict | None:
+    """One live owner for all channels. Never hold a shared writer during scans."""
+    key = _event_key(data, POST_EDIT_TRANSPORT)
+    if not key or state.is_symlink():
+        return None
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = state.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        return None
+    lock = state / (key[:32] + ".json.lock")
+    try:
+        lock.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(lock, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), lock.lstat()):
+                return None
+        except (BlockingIOError, FileNotFoundError):
+            return None
+        token = _EDIT_ROOT.set(())
+        try:
+            return _dispatch_combined(POST_EDIT_HOOKS, state, data)
+        finally:
+            _EDIT_ROOT.reset(token)
+            lock.rmdir()
+    finally:
+        os.close(fd)
+
+
 def _dispatch_checkpoint(data: dict, state: Path, event: str) -> dict | None:
     if event != "PostToolUse" or data.get("tool_name") != "apply_patch" or not _tool_succeeded(data):
         return None
     scope, operation, workspace = _scope(data), _identity(data, "tool_use_id"), _workspace(data)
     patch = _patch(data)
-    if not scope or not operation or not workspace or not patch or not _patch_paths(patch):
+    if not scope or not operation or not workspace or not patch:
+        return None
+    lines = patch.splitlines()
+    headers = _header_paths(lines)
+    if not headers:
         return None
     try:
         root = Path(workspace)
         cwd = Path(data["cwd"])
-        for raw in _patch_paths(patch):
+        paths = []
+        for raw in headers:
             path = Path(raw)
-            (path if path.is_absolute() else cwd / path).resolve().relative_to(root)
+            absolute = (path if path.is_absolute() else cwd / path).resolve()
+            absolute.relative_to(root)
+            paths.append(absolute)
     except (OSError, RuntimeError, ValueError):
         return None
     detector = _load_detector("mainframe-commit-checkpoint")
     if detector is None:
         return None
     size = min(100_000, sum(line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
-                            for line in patch.splitlines()))
-    message = detector.observe(scope, workspace, operation, size, state_root=state)
+                            for line in lines))
+    options = {"paths": paths} if "paths" in (getattr(detector.observe, "__kwdefaults__", None) or {}) else {}
+    message = detector.observe(scope, workspace, operation, size, state_root=state, **options)
     return _context(event, message) if message else None
 
 
@@ -586,10 +849,21 @@ def _dispatch_selection(data: dict) -> dict | None:
     return None
 
 
-def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None = None) -> dict | None:
+def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None = None,
+                   budget: int = MAX_MESSAGE_CHARS, grouped: bool = False) -> dict | None:
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
     event = data.get("hook_event_name")
+    # A remote target can carry the host cwd. A recorded review has no
+    # matching post event. Keep decision hooks, avoid false observations.
+    remote = data.get("tool_target_is_remote") is True
+    review = data.get("review_only") is True
+    if remote and data.get("tool_name") == "apply_patch":
+        return None
+    if review and name in {"mainframe-code-quality", "mainframe-fallow-quality"}:
+        return None
+    if (remote or review) and name == "mainframe-skill-reminder":
+        return None
     if name == "mainframe-subagent-selection":
         return _dispatch_selection(data)
     if name == "mainframe-fallow-quality":
@@ -609,19 +883,28 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
         detector = _load_detector(name)
         if detector is None:
             return None
-        reason = detector.check_patch(_workspace(data), _edit_patch(data, patch))
+        workspace = _workspace(data)
+        edit = _edit_patch(data, patch)
+        reason = detector.check_patch(workspace, edit)
+        # A shell patch may also address the tool cwd's own repository.
+        if not reason and data.get("parent_tool_use_id") and "workspace_cwd" in data:
+            local = _workspace({"cwd": data.get("cwd")})
+            if local and local != workspace:
+                reason = detector.check_patch(local, edit)
         return _deny(reason) if isinstance(reason, str) and reason else None
     if name == PRE_SHELL_TRANSPORT:
         return _dispatch_combined(PRE_SHELL_HOOKS, state, data, shell_cwd=shell_cwd)
     if name == PRE_EVENT_TRANSPORT:
-        return _dispatch_combined((PRE_SHELL_TRANSPORT, "mainframe-skill-reminder"),
-                                  state, data, shell_cwd=shell_cwd)
+        checks = () if (ROOT / (".disabled-" + PRE_SHELL_TRANSPORT)).exists() else PRE_SHELL_HOOKS
+        return _dispatch_combined((*checks, "mainframe-skill-reminder"), state, data, shell_cwd=shell_cwd)
     if name == POST_EDIT_TRANSPORT:
         if event == "PostToolUse" and data.get("tool_name") == "apply_patch":
-            return _dispatch_combined(POST_EDIT_HOOKS, state, data)
+            return _post_edit(data, state)
         return None
     if name == "mainframe-skill-reminder":
-        if event != "SubagentStart" and (event not in {"PreToolUse", "PostToolUse"} or data.get("tool_name") != "Bash"):
+        spawn = event == "PostToolUse" and data.get("tool_name") in SUBAGENT_TOOLS
+        shell = event in {"PreToolUse", "PostToolUse"} and data.get("tool_name") == "Bash"
+        if event != "SubagentStart" and not (spawn or shell):
             return None
         helper = ROOT / "skill_reminder.py"
         if not helper.is_file() or helper.is_symlink():
@@ -632,7 +915,11 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         detector = _load_detector(name)
-        message = module.advisory(data, state, ROOT, detector) if detector else None
+        if detector is None:
+            return None
+        # A scoped /todo upgrade can leave the earlier helper beside this bridge.
+        options = {"budget": budget} if "budget" in (module.advisory.__kwdefaults__ or {}) else {}
+        message = module.advisory(data, state, ROOT, detector, **options)
         return _context(event, message) if message else None
     if name == "mainframe-commit-checkpoint":
         return _dispatch_checkpoint(data, state, event)
@@ -665,7 +952,7 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
         message = result.advisory
     else:
         message = detector.advisory_message(command)
-    if isinstance(message, str) and message and claim_event(data, state, name):
+    if isinstance(message, str) and message and not review and (grouped or claim_event(data, state, name)):
         return _context(event, message)
     return None
 
@@ -673,12 +960,13 @@ def _dispatch_data(name: str, state: Path, data: dict, *, shell_cwd: Path | None
 def dispatch(name: str, state: Path, stream: BinaryIO, *, tool_cwd_override: bool = False) -> dict | None:
     if name not in SUPPORTED_HOOKS or (ROOT / (".disabled-" + name)).exists():
         return None
-    edit = name in {POST_EDIT_TRANSPORT, "mainframe-code-quality", "mainframe-fallow-quality", "mainframe-todo-limits"}
+    edit = name in {POST_EDIT_TRANSPORT, *POST_EDIT_HOOKS, "mainframe-todo-limits"}
     data = _read_payload(stream, MAX_EDIT_INPUT_BYTES if edit else MAX_INPUT_BYTES)
     if data is None:
         return None
     shell_cwd = None
     if (tool_cwd_override and name in {PRE_SHELL_TRANSPORT, PRE_EVENT_TRANSPORT}
+            and data.get("tool_target_is_remote") is not True
             and data.get("hook_event_name") == "PreToolUse" and data.get("tool_name") == "Bash"):
         # The reviewed host runs the callback in its fallback cwd. Only local
         # exec can override cwd in stdin. Equality also occurs for remote tools.

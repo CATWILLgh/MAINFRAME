@@ -10,8 +10,9 @@ The Compose distribution offers `COMPOSE_PROFILES=errors-only` from 24.8.0 and
 issues, alerts, integrations, dashboards and releases; it does not provide the
 full traces/profiles/replays feature set. Select it when that reduced outcome
 fits the request, not as an invisible workaround for inadequate resources.
-Inspect `.env` plus the selected release's Compose profiles before changing an
-existing instance. [Errors-only mode](https://develop.sentry.dev/self-hosted/optional-features/errors-only/)
+Inspect only non-secret profile settings from the effective
+environment and release Compose files.
+[Errors-only mode](https://develop.sentry.dev/self-hosted/optional-features/errors-only/)
 
 Self-hosting does not imply SaaS feature parity. The current overview excludes
 billing-coupled features and closed AI/ML capabilities and describes limitations
@@ -20,11 +21,9 @@ feature against the running version; an SDK's ability to send a data type does
 not prove the server can process it.
 [Self-hosted differences](https://develop.sentry.dev/self-hosted/#differences-between-self-hosted-and-saas)
 
-For scaling, use upstream reference architectures as design inputs, not a
-ready-to-apply highly available cluster. They explicitly leave external storage
-dependencies to separate design. Moving filestore/object data out of the host
-does not automatically externalize ClickHouse or PostgreSQL, or solve ingestion
-capacity. Keep storage ownership, migration and recovery explicit.
+Design external storage and availability separately from upstream reference
+architectures. Moving object storage leaves ClickHouse, PostgreSQL and ingestion
+capacity to assess. Assign ownership for migration and recovery.
 [Reference architectures](https://develop.sentry.dev/self-hosted/reference-architecture/),
 [external storage](https://develop.sentry.dev/self-hosted/production-enhancements/external-storage/)
 

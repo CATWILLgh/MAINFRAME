@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from installer import zcode_hook
+from installer.shared import quality_support
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -31,6 +32,9 @@ class ZCodeHookFixture(unittest.TestCase):
         shutil.copyfile(SOURCE / "installer" / "zcode_hook.py", self.bridge)
         for name in zcode_hook.SUPPORTED_HOOKS - {zcode_hook.PRE_SHELL_TRANSPORT, "mainframe-before-shell", "mainframe-post-edit"}:
             shutil.copyfile(SOURCE / "hooks" / (name + ".py"), self.detectors / (name + ".py"))
+        for target, (content, *_) in quality_support(SOURCE, self.root).items():
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(content)
         self.state = Path(self.temporary.name) / "state"
 
     def payload(self, command="pwd", operation="operation"):
@@ -278,6 +282,18 @@ class ZCodeHookFixture(unittest.TestCase):
             self.assertEqual(result.stdout, "")
             self.assertEqual(result.stderr, "")
 
+    def test_note_deletion_accounts_for_native_line_break(self):
+        root = self.root.resolve()
+        path = root / ".docs/todos/idea.md"
+        path.parent.mkdir(parents=True)
+        note = "# Idea\n## Суть\nA\n## Ожидаемый результат\nB\n## Ограничения\nC\n"
+        data = dict(self.payload(), tool_name="Edit", cwd=str(root),
+                    tool_input=dict(file_path=str(path), old_string="remove", new_string=""))
+        for size in (5000, 5001):
+            path.write_text(note.ljust(size, "x") + "remove\n")
+            result = self.invoke("mainframe-todo-limits", data)
+            self.assertEqual("5000" in result.stdout, size > 5000)
+
     def test_emoji_output_obeys_full_wire_byte_budget(self):
         (self.detectors / "mainframe-rg-short-replace.py").write_text(
             "def advisory_message(command): return '😀' * 100000\n"
@@ -296,7 +312,8 @@ class ZCodeHookFixture(unittest.TestCase):
             return {
                 "hook_event_name": name,
                 "tool_name": "Write",
-                "tool_input": {"file_path": str(source)},
+                "tool_input": {"file_path": str(source), "content": "package sample\n" +
+                               ("// TODO: finish behavior\n" if operation == "introduce" else "")},
                 "session_id": "quality-session",
                 "tool_use_id": operation,
                 "cwd": str(project),
@@ -328,13 +345,15 @@ class ZCodeHookFixture(unittest.TestCase):
         for filename, source, finding in (
             ("worker.cts", "export const result: number = ;\n", ":1 — TypeScript syntax error"),
             ("settings.yml", "limit: 1\nlimit: 2\n", ":2 — YAML duplicate key"),
+            ("screen.tsx", 'import {Button} from "./ui";\nexport const Save = () => <button className="save"/>;\n',
+             ":2 — Modern Web review-control-reuse"),
         ):
             with self.subTest(filename=filename):
                 path = project / "new" / filename
                 event = {
                     "hook_event_name": "PreToolUse",
                     "tool_name": "Write",
-                    "tool_input": {"file_path": str(path)},
+                    "tool_input": {"file_path": str(path), "content": source},
                     "session_id": "quality-first-write",
                     "tool_use_id": filename,
                     "cwd": str(project),
@@ -564,6 +583,24 @@ class ZCodeHookFixture(unittest.TestCase):
 
 
 class ZCodeEventStateTests(unittest.TestCase):
+    def test_compact_advice_uses_spare_space_without_reordering(self):
+        messages = ["a" * 1220 + " diagnostic", "short", "last"]
+        outputs = [{"hookSpecificOutput": {"additionalContext": m}} for m in messages]
+        result = zcode_hook._combine_post_edit(outputs)
+        self.assertEqual(result["hookSpecificOutput"]["additionalContext"], "\n\n".join(messages))
+
+    def test_fallow_warns_once_per_distinct_failure(self):
+        data = {"tool_name": "Edit", "tool_input": {"file_path": "worker.ts"},
+                "session_id": "session", "cwd": str(self.state.parent), "tool_use_id": "op"}
+        detector = SimpleNamespace(analyze=lambda *args, **kwargs: SimpleNamespace(
+            advisory=None, unavailable="scanner unavailable"))
+        diff = (["worker.ts"], [], "diff", {})
+        with patch.object(zcode_hook, "_load_detector", return_value=detector), patch.object(
+            zcode_hook, "_fallow_diff", side_effect=[diff, ValueError(), diff, ValueError()]
+        ):
+            results = [zcode_hook._fallow_dispatch(data, self.state, "PostToolUse") for _ in range(4)]
+        self.assertEqual(list(map(bool, results)), [True, True, False, False])
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="mainframe-zcode-state-")
         self.addCleanup(self.temporary.cleanup)

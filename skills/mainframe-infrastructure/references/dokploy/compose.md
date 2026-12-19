@@ -5,18 +5,18 @@ the actual Compose file with the applicable engine and inspect source, project
 name, environment interpolation, secrets, mounts, networks, ports, health
 checks, and persistent data before changing it.
 
-Determine whether configuration is inline, provider-backed, or repository
-backed. Do not assume a source update preserves local files or relative bind
-mounts. Verify the target version's source and deployment behavior.
+Locate the configuration in Dokploy, a provider or a repository. Check whether
+source updates preserve local files and relative bind mounts. Verify source and
+deployment behavior for the target version.
 
 Environment values stored by the platform are not necessarily injected into
 containers unless the Compose file references or loads them. Inspect the
 rendered configuration without exposing secret values.
 
 Before mutation, obtain the live schemas for the exact Compose operation and
-identify every affected service. Deployment is asynchronous: follow it to a
-terminal state, inspect only relevant service logs, and verify each changed
-service plus the routed product contract.
+identify every affected service. Track asynchronous deployment
+to completion. Inspect relevant logs and verify each changed service and
+the routed product contract.
 
 Treat stop, rebuild, queue cancellation, container removal, volume changes, and
 Stack topology changes according to [safety.md](safety.md).

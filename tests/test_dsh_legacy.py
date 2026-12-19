@@ -29,7 +29,7 @@ class DshLegacyCompatibilityTests(unittest.TestCase):
         self.base = Path(temporary.name).resolve()
         self.source = self.base / "source"
         self.source.mkdir()
-        for name in ("instructions", "skills", "agents", "commands", "hooks"):
+        for name in ("LICENSES", "instructions", "skills", "agents", "commands", "hooks"):
             shutil.copytree(ROOT / name, self.source / name,
                             ignore=shutil.ignore_patterns("__pycache__"))
         credentials = self.source / "shared/credentials"

@@ -173,11 +173,12 @@ module.exports = async function verifyZCode4Discovery({ source, slice, names, fr
     run(`
       ${slice('parseBuiltInInherit')}
       const ${slice('builtInRoleNames')};
-      ${slice('defaultFlashModel')}
+      ${slice('defaultChildModel')}
       ${slice('normalizeOfficialModel')}
       const ${slice('officialModelNames')};
       const ${slice('codingPlanAccounts')};
-      const ${slice('flashRuleConstants')};
+      const ${slice('childModelRuleConstants')};
+      const selectionFixture = [Kd.zaiIndividualCodingPlan, nEr[0], nEr[2]];
       const tqe="general-purpose", fUn=()=>"";
       ${slice('builtInExploreProfile')}
       ${slice('normalizeBuiltInProfiles')}
@@ -292,12 +293,27 @@ module.exports = async function verifyZCode4Discovery({ source, slice, names, fr
   }
 };
 
+async function selectionModels(value, hasBuiltInModelDefault) {
+  // The pinned build defines the eligible provider and catalog. Use distinct
+  // entries to test selection, normalization and fallback without a live model.
+  const [providerId, parentId, defaultId] = hasBuiltInModelDefault
+    ? await value('selectionFixture')
+    : ['fixture-parent-provider', 'parent-model', 'default-model'];
+  for (const id of [providerId, parentId, defaultId]) assert.match(id, /\S/);
+  assert.notEqual(parentId.toLowerCase(), defaultId.toLowerCase());
+  return {
+    parentSelection: { providerId, modelId: parentId.toLowerCase() },
+    builtInDefault: { providerId, modelId: defaultId },
+  };
+}
+
 async function verifyChildModelSelection(value, hasBuiltInModelDefault, profileSelection) {
-  const parentSelection = { providerId: 'account:zai-individual-coding-plan', modelId: 'glm-5.4' };
-  const flash = { providerId: parentSelection.providerId, modelId: 'GLM-5.3-Flash' };
-  const defaultLookup = [{ selection: flash, options: { completeMissingReasoningLevel: true } }];
+  const { parentSelection, builtInDefault } = await selectionModels(value, hasBuiltInModelDefault);
+  const defaultLookup = [{ selection: builtInDefault, options: { completeMissingReasoningLevel: true } }];
   const parent = { result: parentSelection, calls: [] };
-  const activeTurn = { providerId: 'fixture-provider', modelId: 'active-turn', options: { reasoningLevel: 'low' } };
+  const activeTurn = { providerId: 'fixture-turn-provider', modelId: 'active-turn', options: { reasoningLevel: 'low' } };
+  // An override that accidentally inherits the parent provider must fail.
+  assert.equal(new Set([parentSelection.providerId, profileSelection.providerId, activeTurn.providerId]).size, 3);
   const resolve = (profileSource, roleName, options = {}) => value(`(async() => {
     const calls=[], input=${JSON.stringify({ parentSelection, profileSource, roleName, ...options })};
     let profile={name:input.roleName,source:"built-in",modelSelection:input.profileSelection};
@@ -320,7 +336,7 @@ async function verifyChildModelSelection(value, hasBuiltInModelDefault, profileS
       });
     return {result,calls};
   })()`);
-  const flashWithEffort = { ...flash, options: { reasoningLevel: 'high' } };
+  const defaultWithEffort = { ...builtInDefault, options: { reasoningLevel: 'high' } };
   const explicit = { result: profileSelection, calls: [{ selection: profileSelection }] };
   const commonCases = [
     ['explicit profile model', { profileSelection }, explicit],
@@ -333,9 +349,9 @@ async function verifyChildModelSelection(value, hasBuiltInModelDefault, profileS
       ['refreshed', 'general-purpose'], ['refreshed', 'Explore'],
     ],
     cases: [
-      ['default', {}, { result: flash, calls: defaultLookup }],
-      ['fallback when Flash is unavailable', { unavailable: true }, { ...parent, calls: defaultLookup }],
-      ['provider-selected configuration', { providerSelection: flashWithEffort }, { result: flashWithEffort, calls: defaultLookup }],
+      ['default', {}, { result: builtInDefault, calls: defaultLookup }],
+      ['fallback when the default is unavailable', { unavailable: true }, { ...parent, calls: defaultLookup }],
+      ['provider-selected configuration', { providerSelection: defaultWithEffort }, { result: defaultWithEffort, calls: defaultLookup }],
       ['explicit override with inherited setting', { inherit: true, profileSelection }, explicit],
       ...commonCases,
     ],

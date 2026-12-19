@@ -5,18 +5,14 @@ description: Operate or troubleshoot self-hosted Sentry, including install, upgr
 
 # Operate self-hosted Sentry
 
-Resolve the requested outcome and the actual deployment before choosing commands:
-environment and host, self-hosted release/commit, deployment owner and topology,
-local overrides, persistent storage, public URL, and permitted changes. Reuse
-established authority. Reading this skill does not authorize deployment,
-destructive maintenance, sending events, or contacting alert recipients.
+Identify environment, host, release/commit, deployment owner, topology,
+overrides, persistent storage, public URL and authority. Check scope for
+deployment, destructive maintenance, event submission and alert recipients.
 
-The maintained Docker Compose distribution is the starting point for ordinary
-self-hosted operations. An existing Kubernetes or custom deployment remains its
-own target; do not replace it or assume Compose commands apply. The upstream
-distribution targets modest installations and supplies no availability guarantee.
-Capacity and high availability require evidence from the actual workload and
-storage layout, not a successful startup on the documented minimum hardware.
+Use the maintained Docker Compose distribution for ordinary deployments.
+Preserve existing Kubernetes and custom installations and their procedures.
+Determine capacity and availability from workload and storage evidence.
+Minimum hardware and successful startup cannot establish either.
 
 ## Read for the current decision
 
@@ -26,10 +22,9 @@ storage layout, not a successful startup on the documented minimum hardware.
 | Install, size, upgrade, back up, restore, or move a deployment | [Lifecycle](references/lifecycle.md) |
 | Configure TLS/proxy/email, diagnose missing events, inspect queues or manage retention | [Operations](references/operations.md) |
 
-These references preserve decision points, not a frozen release runbook. Verify
-release-sensitive commands, hard stops, service names and configuration against
-the selected `getsentry/self-hosted` tag and current official documentation.
-Do not mix a release's Compose file with arbitrary newer component images.
+Verify commands, hard stops, services and settings against the deployment's
+release, tooling and docs. Only for the Compose distribution, match the
+`getsentry/self-hosted` tag and keep images compatible with its Compose file.
 
 ## Work against the correct evidence
 

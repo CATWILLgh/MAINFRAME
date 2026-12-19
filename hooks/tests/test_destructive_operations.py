@@ -205,6 +205,119 @@ class DestructiveOperationsTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.decide(command))
 
+    def test_git_option_values_and_paths_are_not_flags(self) -> None:
+        for command in (
+            'git commit -am"normal change"',
+            "git commit -Fnotes.txt",
+            "git commit -m --no-verify",
+            "git commit --message -n",
+            "git commit -Ssigning-key -m result",
+            "git commit -- -n --no-verify",
+            "git reset -- --hard",
+            "git push -ofoo origin HEAD",
+            "git push --push-option --force origin HEAD",
+            "git push -o +name origin HEAD",
+            "git symbolic-ref -mdisplay HEAD",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command))
+
+    def test_values_and_paths_do_not_silence_real_git_guards(self) -> None:
+        for command in (
+            "git commit -anmresult",
+            "git commit -n -m --help",
+            "git commit-tree deadbeef -mhello",
+            "git push --force -onormal origin HEAD",
+            "git push --recurse-submodules --force origin HEAD",
+            "git push -fointernal origin HEAD",
+            "git push -o --dry-run --force origin HEAD",
+            "git push -- origin +HEAD:main",
+            "git clean -f -- -n",
+            "git clean -feignored",
+            "git clean -f -- -h",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.decide(command))
+
+    def test_shell_comments_end_at_newline_and_require_a_word_boundary(self) -> None:
+        self.assertIsNone(self.decide("git status # ; git reset --hard"))
+        self.assertIsNone(self.decide("git commit -m change # --no-verify"))
+        self.assertIsNotNone(self.decide("git clean -f # --dry-run"))
+        self.assertIsNotNone(self.decide("echo ok # 'comment\ngit clean -f"))
+        for word in ("'a # b'", "a#b", r"a\ #b", r"\#b"):
+            with self.subTest(word=word):
+                self.assertIsNotNone(self.decide(f"git commit -m {word} -n"))
+
+    def test_adjacent_shell_operators_preserve_commands(self) -> None:
+        for command in ("true &&(git clean -f)", "(true);(git reset --hard)", "echo ok||(git clean -f)"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.decide(command))
+                self.assertIsNotNone(DETECTOR.context_free_decision_reason(command))
+        self.assertIsNone(self.decide("echo 'true &&(git clean -f)'"))
+
+    def test_inert_segments_do_not_deny_real_work(self):
+        for command in ("cat <<'DOC' > fixture.txt\ngit reset --hard\nDOC",
+                        "cat >fixture.txt <<'DOC'\ngit reset --hard\nDOC",
+                        "false && git reset --hard", "true || git reset --hard", "exit 0; git reset --hard",
+                        "rm -rf '$HOME'", r"rm -rf \$HOME", "rm -rf '~'", 'rm -rf "~"',
+                        "rm -rf '$HOME'; printf done", "rm -rf '$HOME' child", "rm -rf '~/'",
+                        "(cd /tmp; printf ok); rm -rf child",
+                        "cat <<'DOC' > 'fixture file.txt'\ngit reset --hard\nDOC",
+                        "(cd /tmp); rm -rf child", "cd /tmp | cat; rm -rf child"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command))
+                self.assertIsNone(DETECTOR.context_free_decision_reason(command))
+        for command in ('rm -rf "$HOME"', "rm -rf ~", "rm -rf '~' /", "cd /tmp; rm -rf child",
+                        "(cd /tmp; rm -rf child)", "false && echo ok; git reset --hard",
+                        "true || echo ok && git reset --hard", "exit 0 | git reset --hard"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.decide(command))
+
+    def test_script_data_redirects_and_skipped_segments_are_not_commands(self):
+        for command in ("bash script.sh -c 'git reset --hard'", "bash -- script.sh -c 'git reset --hard'",
+                        "false && git reset --hard; echo ok", "true || git reset --hard\n", "git branch --list > -D",
+                        "git branch --list > '-D'", "git branch --list > -D.log", "rm -r .cache > /",
+                        "false && git reset --hard 'data; test'; echo ok",
+                        "set -euo pipefail\ncat <<'DOC'\ngit reset --hard\nDOC",
+                        "set -e\ncat <<'DOC' > guide.md\ngit reset --hard\nDOC",
+                        "cat <<-'DOC'\n\tgit reset --hard\n\tDOC", "cat <<DOC\ngit reset --hard\nDOC"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command))
+        for command in ("bash -o pipefail -lc 'git reset --hard'", "false && echo ok; git reset --hard",
+                        "false && echo 'ok; next'; git reset --hard", "git reset --hard>log",
+                        "cat <<DOC\n$(git reset --hard)\nDOC", "git reset --hard > log"):
+            self.assertTrue(self.decide(command))
+
+    def test_literal_input_and_multiline_control_flow(self):
+        action = "git reset --hard"
+        for command in ("git branch --list < '-D'", "rm -r .cache </", "rm --help -rf /",
+                        "false &&\n    " + action, "true ||\n" + action, "pwd; false && " + action,
+                        "printf '%s' '(intro)'\ncat <<'DOC' | wc -l\n" + action + "\nDOC",
+                        "pwd\ncat <<'DOC'\n" + action + "\nDOC",
+                        "cat <<'A'\nexample\nA\ncat <<'B'\n" + action + "\nB"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command))
+        for command in ("git reset --hard < -h", "rm -rf / -- --help", "</dev/null " + action,
+                        "true &&\n" + action, "false ||\n" + action, "echo 'false &&'; " + action,
+                        "cat <<'DOC' | sh\n" + action + "\nDOC", "pwd\ncat <<'DOC'\nok\nDOC\n" + action):
+            with self.subTest(command=command):
+                self.assertTrue(self.decide(command))
+
+    def test_only_plain_literal_cat_heredoc_is_inert(self) -> None:
+        example = "cat <<'DOC'\ngit reset --hard\nDOC"
+        self.assertIsNone(self.decide(example))
+        self.assertIsNone(DETECTOR.context_free_decision_reason(example))
+        self.assertIn("Git clean", self.decide(example + "\ngit clean -f") or "")
+        for command in (
+            "cat <<'DOC' | sh\ngit clean -f\nDOC",
+            "sh <<'DOC'\ngit clean -f\nDOC",
+            "cat <<DOC\n$(git clean -f)\nDOC",
+            'sh -c "$(cat <<\'DOC\'\ngit clean -f\nDOC\n)"',
+            'sh -c "cat <<\'DOC\'\ngit clean -f\nDOC" | sh',
+        ):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.decide(command))
+
     def test_newline_separates_git_flags_from_other_commands(self) -> None:
         self.assertIsNone(self.decide(
             "git push origin HEAD:test\n"

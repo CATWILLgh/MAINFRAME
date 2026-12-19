@@ -233,6 +233,114 @@ class ReconReadBoundaryTests(unittest.TestCase):
         )
         path.write_text(manifest, encoding="utf-8")
 
+    def test_frontend_finds_preview_and_lifecycle_scripts_without_running_them(self):
+        names = ["dev", "preview", "preview:local", "prepreview", "pretest", "postbuild"]
+        (self.root / "package.json").write_text(json.dumps({
+            "scripts": dict.fromkeys([*names, "view", "previewer"], f"touch {MARKER}"),
+        }))
+        output = self.run_recon("frontend")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertNotIn(MARKER, output.stdout)
+        self.assertFalse((self.root / MARKER).exists())
+        self.assertEqual(json.loads(output.stdout)["runtime"]["declared_script_names"], sorted(names))
+
+    def test_frontend_bounds_script_names_and_omits_urls(self):
+        names = [f"test:{i}" for i in range(60)]
+        (self.root / "package.json").write_text(json.dumps({
+            "scripts": dict.fromkeys([f"dev:https://example.invalid/{MARKER}", *names], "true"),
+        }))
+        output = self.run_recon("frontend")
+        self.assertEqual(output.returncode, 0, output.stderr)
+        self.assertNotIn(MARKER, output.stdout)
+        report = json.loads(output.stdout)
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["runtime"]["declared_script_names"], sorted(names)[:48])
+
+    def test_frontend_keeps_entrypoints_when_aliases_fill_the_report(self):
+        names = ["dev", "preview", "start", "test"]
+        aliases = [f"build:target{i}" for i in range(60)]
+        (self.root / "package.json").write_text(json.dumps({"scripts": dict.fromkeys(names + aliases, "true")}))
+        for i in range(60):
+            (self.root / f"tsconfig.{i}.json").touch()
+        (self.root / "tsconfig.json").touch()
+        report = json.loads(self.run_recon("frontend").stdout)
+        runtime = report["runtime"]
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(len(runtime["declared_script_names"]), 48)
+        self.assertTrue(set(names) <= set(runtime["declared_script_names"]))
+        self.assertIn("tsconfig.json", runtime["typescript_config_files"])
+        self.assertLessEqual(len(runtime["typescript_config_files"]), 48)
+        self.assertIn("tsconfig", " ".join(report["limitations"]))
+        self.write_manifest("frontend", self.root / "package.json")
+        for i in range(47, 60):
+            (self.root / f"tsconfig.{i}.json").unlink()
+        (self.root / "tsconfig.zz.json").mkdir()
+        self.assertEqual(json.loads(self.run_recon("frontend").stdout)["status"], "complete")
+
+    def test_frontend_design_locations_agree_across_recon_and_reminders(self):
+        from installer.skill_profiles import design_markers
+
+        self.write_manifest("frontend", self.root / "package.json")
+        (self.project / ".git").mkdir()
+        page = self.root / "Page.tsx"
+        page.touch()
+
+        def check(paths, boundary):
+            output = self.run_recon("frontend")
+            self.assertEqual(output.returncode, 0, output.stderr)
+            self.assertNotIn(MARKER, output.stdout)
+            self.assertEqual(json.loads(output.stdout)["design_candidates"]["guidance"], paths)
+            self.assertEqual(design_markers(page, boundary), paths)
+
+        check([], self.project)
+        self.assertFalse((self.root / ".docs").exists())
+        self.assertFalse((self.project / ".docs").exists())
+        for base in (self.root, self.project):
+            (base / ".docs").mkdir()
+            (base / ".docs/DESIGN.md").write_text(MARKER)
+            (base / "DESIGN.md").write_text(MARKER)
+        check([".docs/DESIGN.md", "DESIGN.md", "../.docs/DESIGN.md", "../DESIGN.md"], self.project)
+        (self.root / ".git").mkdir()
+        check([".docs/DESIGN.md", "DESIGN.md"], self.root)
+        self.assertEqual(design_markers(page, self.project), [".docs/DESIGN.md", "DESIGN.md"])
+        (self.root / ".git").rmdir()
+        (self.project / ".git").rmdir()
+        check([".docs/DESIGN.md", "DESIGN.md"], self.project)
+        (self.project / ".git").mkdir()
+        (self.root / ".docs/DESIGN.md").unlink()
+        (self.root / ".docs").rmdir()
+        (self.root / ".docs").symlink_to(self.project / ".docs", target_is_directory=True)
+        (self.project / ".docs/DESIGN.md").unlink()
+        (self.project / ".docs/DESIGN.md").symlink_to(self.project / "DESIGN.md")
+        check(["DESIGN.md", "../DESIGN.md"], self.project)
+
+    def test_frontend_design_hints_are_local_bounded_and_content_free(self):
+        self.write_manifest("frontend", self.root / "package.json")
+        (self.project / ".git").mkdir()
+        (self.project / "DESIGN.md").write_text("private design notes")
+        ui = self.root / "src/components/ui"
+        ui.mkdir(parents=True)
+        (ui / "Button.tsx").write_text("private implementation")
+        (ui / "input").mkdir()
+        (ui / "private-example.tsx").touch()
+        (self.root / "src/tokens.css").touch()
+        (self.root / "components").symlink_to(ui, target_is_directory=True)
+        (ui / "dialog.tsx").symlink_to(self.project / "DESIGN.md")
+        result = self.run_recon("frontend")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        hints = json.loads(result.stdout)["design_candidates"]
+        self.assertEqual(hints["guidance"], ["../DESIGN.md"])
+        self.assertEqual(hints["styles"], ["src/tokens.css"])
+        self.assertEqual(hints["controls"]["src/components/ui"], ["button", "input"])
+        self.assertNotIn("components", hints["controls"])
+        for marker in ("private design notes", "private implementation", "private-example"):
+            self.assertNotIn(marker, result.stdout)
+        for i in range(160):
+            (ui / f"private-{i}.tsx").touch()
+        limited = json.loads(self.run_recon("frontend").stdout)
+        self.assertEqual(limited["status"], "partial")
+        self.assertIn("src/components/ui", " ".join(limited["limitations"]))
+
     def test_required_manifests_cannot_redirect_outside_the_project(self) -> None:
         for skill, filename in self.manifests.items():
             with self.subTest(skill=skill):
@@ -311,6 +419,28 @@ class ReconReadBoundaryTests(unittest.TestCase):
         result = json.loads(process.stdout)
         self.assertEqual(result["status"], "partial")
         self.assertIn("regular", " ".join(result["limitations"]))
+
+    def test_python_reports_literal_bounded_script_names_and_partial_metadata(self):
+        manifest = self.root / "pyproject.toml"
+        names = ["Run_CLI", "run-cli", "a.b"]
+        scripts = "".join(f'"{name}" = "private:entry"\n' for name in names)
+        manifest.write_text('[project.scripts]\n' + scripts)
+        output = self.run_recon("python")
+        self.assertEqual(output.returncode, 0)
+        report = json.loads(output.stdout)
+        self.assertEqual(report["runtime"]["declared_script_names"], sorted(names))
+        self.assertEqual(report["status"], "complete")
+        manifest.write_text('[project]\nrequires-python = "' + "1" * 2048 +
+                            '"\n[project.scripts]\n"bad/name" = "private:entry"\n' + scripts +
+                            "".join(f'job_{i} = "private:entry"\n' for i in range(4000)))
+        output = self.run_recon("python")
+        self.assertEqual(output.returncode, 0)
+        report = json.loads(output.stdout)
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(len(report["runtime"]["declared_script_names"]), 48)
+        self.assertIsNone(report["runtime"]["requires_python"])
+        self.assertNotIn("bad/name", output.stdout)
+        self.assertNotIn("private:entry", output.stdout)
 
     def test_python_oversized_inputs_are_unavailable_before_parsing(self) -> None:
         padding = " " * (1024 * 1024)

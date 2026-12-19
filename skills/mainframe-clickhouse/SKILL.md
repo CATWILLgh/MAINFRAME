@@ -1,32 +1,26 @@
 ---
 name: mainframe-clickhouse
-description: ClickHouse queries, ingestion, schema, cost, deletion, and recovery. Use for ClickHouse integration and operations.
+description: ClickHouse integration, queries, cost, ingestion, schema changes, deletion, operations and recovery.
 ---
 
 # Use ClickHouse within a verified boundary
 
-Before connecting, resolve the endpoint, routing or tunnel, intended environment,
-database/table, credential identity, and requested operation from applicable
-project configuration and caller authority. A credential permits authentication;
-it does not authorize an operation. Use `mainframe-infrastructure` for broader
-deployment coordination and `mainframe-secrets` for credential delivery when
-available. Do not print credentials or dump connection configuration.
-
-Establish the boundary before executing SQL:
+Resolve the endpoint and route, environment, database/table, credential
+identity and authorized operation from project configuration and caller scope.
+Use `mainframe-infrastructure` for broader deployment and `mainframe-secrets`
+for credential delivery. Keep credentials and connection configuration private.
 
 | Target | Operating boundary |
 | --- | --- |
-| Production | Scoped authorized reads with resource bounds; changes require authority for the exact operation and an adequate recovery boundary. |
+| Production | Bound authorized reads. Verify exact write authority and recovery before changes. |
 | Shared staging/test | Preserve other users, persistent data, and shared capacity. Test naming does not authorize resets. |
-| Verified disposable fixture | Create, change, or remove only the resources covered by explicit disposal authority; use representative tests without unnecessary production ceremony. |
-| Unknown or conflicting identity | Do not write, reset, or run an expensive query. Resolve identity through configuration and the smallest permitted metadata read; continue offline work. |
+| Verified disposable fixture | Use representative tests. Create, change or remove only resources covered by explicit disposal authority. |
+| Unknown or conflicting identity | Do not write, reset, or run an expensive query. Resolve identity through configuration and the smallest permitted metadata read. Continue offline work. |
 
-Loopback addresses, local clients, containers, SSH tunnels, a database named
-`test`, and a read-only account do not prove a disposable server. Verify the
-actual destination and storage ownership. A separate test schema on a production
-cluster still shares production resources. Reuse established authority; do not
-ask again merely because the operation is sensitive. Do not invent ClickHouse
-disposal permission from a policy covering another database.
+Trace local clients, containers, loopback and tunnels to the server and storage
+owner. A test schema on production still consumes production capacity. Neither
+a read-only account nor another database's disposal policy grants write or
+cleanup authority.
 
 ## Read only the relevant method
 
@@ -38,22 +32,18 @@ disposal permission from a policy covering another database.
 | Capacity, maintenance, incident cancellation, backup, or restore | [Operations and recovery](references/operations.md) |
 | Version-sensitive syntax, settings, engine behavior, or missing details | [Official source map](references/sources.md), then applicable current documentation |
 
-Use fully qualified targets and the established client. Inspect the actual
-version, engine, effective settings, and topology only as needed for the task.
-Do not transfer PostgreSQL transaction, uniqueness, or rollback assumptions to
-ClickHouse. A read-only query can still overload a cluster or expose sensitive
-data. A client success response may acknowledge queued work rather than its
-completion.
+Use the established client and fully qualified targets. Check the relevant
+version, engine, settings and topology. PostgreSQL transaction, uniqueness and
+rollback assumptions can fail here. Bound read cost and disclosure even for
+read-only users.
 
-Never bypass a denial by switching to an admin identity, disabling limits,
-guessing another endpoint, or adding `ON CLUSTER`. Do not use table drops,
-partition removal, forced merges, Keeper edits, or data-file deletion as generic
-debugging. If an operation's outcome is uncertain, establish its status before
-retrying or declaring failure. Stop only the blocked action and return the exact
-missing fact or authority.
+Never bypass denial with admin access, disabled limits, guessed endpoints
+or `ON CLUSTER`. Never use drops, partition removal, forced merges, Keeper
+edits or data-file deletion as generic fixes. Reconcile uncertain outcomes
+before retrying or declaring failure.
+Continue independent work and identify the specific missing fact or authority.
 
-Complete the authorized result with proportionate evidence: identify the target,
-scope, applied resource/recovery bounds, observed result, and material uncertainty.
-Distinguish accepted work, local completion, replica/shard completion, reader
-correctness, and physical removal when relevant. Do not claim production safety
-from a local test or a successful health check.
+Report target, scope, cost and recovery bounds, evidence and uncertainty.
+Distinguish acceptance, local completion, replica/shard completion, reader
+correctness and physical removal. Local tests or health checks alone cannot
+establish production safety.

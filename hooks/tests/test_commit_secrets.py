@@ -124,6 +124,47 @@ assert module.check_context_free_metadata('git commit -F ' + fifo).block_reason 
         subprocess.run([sys.executable, "-c", script, str(SOURCE), str(self.root), str(fifo)],
                        check=True, timeout=3)
 
+    def test_commit_comments_newlines_and_script_arguments(self):
+        (self.root / "fixture").write_text(_token())
+        self.git("add", "fixture")
+        for command in ("# git commit -m ignored", "pwd # ; git commit -m ignored", "false && git commit -m x",
+                        "false && git commit -m 'text; more'; echo ok", "true || git commit -m x",
+                        "bash script.sh git commit", "bash script.sh -c 'git commit -m ignored'"):
+            with self.subTest(command=command):
+                self.assertEqual(self.check(command), DETECTOR.CheckResult())
+        for command in ("printf ready\ngit commit -m ok", "pwd # 'comment\ngit commit -m ok",
+                        "git commit -m ok > log", "git commit -m ok 2>/dev/null",
+                        "git commit -m ok > log 2>&1", r"echo ready\&" + "\ngit commit -m ok",
+                        "git commit -m ok # --dry-run", "git commit -m 'line\n# quoted'",
+                        "false && echo nope; git commit -m ok", "bash -o pipefail -lc 'git commit -m ok'"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.check(command).block_reason)
+
+    def test_commit_at_a_shell_boundary_still_inspects_the_index(self):
+        (self.root / "fixture").write_text(_token())
+        self.git("add", "fixture")
+        for command in ("git commit>log", "git commit; pwd", "git commit&&echo done",
+                        "bash -lc 'git commit'", "</dev/null git commit -m ok",
+                        "git commit -m ok < '-h'", "cat <<'SCRIPT' | sh\ngit commit -m ok\nSCRIPT"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.check(command).block_reason)
+        for command in ("sh <<'EOF' </dev/null\ngit commit -m ignored\nEOF",
+                        "cat <<'EOF' | sh </dev/null\ngit commit -m ignored\nEOF",
+                        "echo ready; false && git commit -m ignored",
+                        "cat <<'EXAMPLE' | wc -l\ngit commit -m ignored\nEXAMPLE"):
+            self.assertEqual(self.check(command), DETECTOR.CheckResult())
+
+    def test_help_and_unrelated_oversized_input_need_no_commit_inspection(self):
+        (self.root / "fixture").write_text(_token())
+        self.git("add", "fixture")
+        for command in ("git commit -h", "git commit --help", "printf " + "x" * 100001,
+                        "env -i true; printf '%s' 'git commit example '"):
+            with self.subTest(command=command[:25]):
+                self.assertEqual(self.check(command), DETECTOR.CheckResult())
+        self.assertIsNone(DETECTOR.check_context_free_metadata("git commit -h -m " + _token()).block_reason)
+        self.assertIsNotNone(self.check("git commit -m -h").block_reason)
+        self.assertIsNotNone(self.check("git commit -m " + _token() + " -- -h").block_reason)
+
     def test_staged_secret_blocks_without_exposing_value(self) -> None:
         token = _token()
         (self.root / ".env").write_text(f"TOKEN={token}\n", encoding="utf-8")

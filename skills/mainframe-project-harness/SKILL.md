@@ -1,117 +1,78 @@
 ---
 name: mainframe-project-harness
-description: Audit project agent configuration or repair broken skill discovery, conflicting instructions, hooks, permissions, or tool policies. Diagnose goal checks that repeat on an unchanged blocker.
+description: Audit or repair project agent instructions, discovery, hooks, permissions or tool policies. Diagnose repeated goal checks on unchanged blockers.
 ---
 
 # Maintain the project harness
 
-Start with the configuration implicated by the request or observed fault. Use
-current native tool contracts and established project evidence; consult official
-documentation when discovery, precedence, permissions, or reload behavior is
-uncertain or version-sensitive. Reuse current evidence already available.
+Use project evidence and current native contracts. Check official docs
+for uncertain or version-sensitive discovery, precedence, permissions or reloads.
 
-When ZCode Desktop keeps verifying the same blocked goal, use the
-[goal controls](references/zcode-goals.md) to distinguish a resumable pause
-from another verification attempt.
+For recurring ZCode Desktop blocker checks go directly to
+[goal controls](references/zcode-goals.md). Scope other checks to the symptom.
 
 ## Establish the effective harness
 
-Read only the global configuration that can affect the project. Treat it as a preserved baseline and record its exact source and effect without changing it.
+Trace affected global, project and nested rules. Preserve the global baseline.
+Record sources, scope, precedence, discovery gaps and automatic or on-demand
+loading. For project-wide audits, inventory discoverable instructions, imports,
+settings, permissions, skills, agents, hooks, commands, workflows, MCP declarations
+and tool policies. Inspect relevant bodies. Follow references, symlinks and
+generated copies to canonical owners. Exclude secrets.
 
-For a local repair, trace only the affected instruction chain and its owners.
-For an explicit project-wide harness audit, inventory discoverable components
-and inspect the relevant bodies, including:
-
-- root and nested instructions, overrides, and imports;
-- project settings and permissions;
-- skills and agent definitions;
-- hooks, commands, and workflows;
-- MCP declarations and tool policies, without reading secret values;
-- references, includes, symlinks, generated copies, and their canonical sources.
-
-Reconstruct the actual chain from the global baseline through the project root to relevant subtrees. Distinguish always-loaded instructions from components loaded only when selected or invoked. Identify which source wins, where each rule applies, and which material is not discoverable.
-
-When an instruction names a missing tool, compare the instruction the session
-received with the tools it can discover or invoke under its active grants.
-Trace each to its owner. An empty lookup alone cannot identify a disabled
-setting or justify asking the user to change permissions.
+Compare missing-tool instructions with actual session discovery and invocation
+grants. Trace both owners. An empty lookup cannot prove a disabled setting or
+justify a permission change. Resolve ambiguous skills by the recipient's
+advertised qualified name. Distinguish explicit commands from callable skills.
 
 Treat archives, backups, Trash, fixtures, caches, dependencies, and vendor trees as inactive unless documented discovery rules actually include them.
 
 ## Diagnose an affected hook event
 
-When a hook is missing, appears twice, or has an unexpected effect, identify
-the affected event, workspace, and product surface. Use the host's effective
-hook diagnostics when available. For each relevant callback, identify its
-source and owner, event, matcher, enabled and trust state, handler, and timeout.
-Check which declarations are loaded and how precedence, merging, or
-deduplication affects dispatch.
-
-Distinguish declarations, effective registrations, and observed executions for
-the same event occurrence. Where execution is observed, check the handler's
-result and which output or effect the host actually applied. If runtime evidence
-is missing, report the limits of static findings. Use a targeted, harmless probe
-only within existing authority and only when the callbacks it could trigger are
-known and safe to run. Route any authorized correction to the owning project
-configuration or the canonical source that generates it.
+For missing, duplicate or unexpected behavior, isolate one event, workspace
+and product surface. Use available host diagnostics. Compare declarations,
+effective registrations and observed executions for that occurrence.
+Check each callback's source, owner, event, matcher, enabled and trust state,
+handler and timeout. Trace loading, precedence, merging and deduplication
+through dispatch to the handler result and effect the host actually applied.
+State the limits of static evidence. Probe only with a focused, authorized,
+harmless action whose possible callbacks are known and safe.
 
 ## Surface conflicts proactively
 
-Verify a suspected conflict against actual scope and precedence before reporting it. Do not manufacture a problem from harmless inheritance, intentional specialization, or wording that has the same effect.
+Check scope and precedence before calling inheritance, specialization or
+equivalent wording a conflict. Promptly report defects and conflicts with
+sources, winning rule, reason, effect, owner and remaining safe work.
+Continue valid authorized work. Exclude unrelated configurations, products,
+projects, histories, authentication and telemetry.
 
-When a real conflict or harness defect is found, report it proactively to the current recipient or your immediate caller. State:
+## Correct the owning source
 
-- the exact sources involved;
-- the effective behavior and why it wins;
-- the practical consequence for the current task or project;
-- the owner and correct edit location;
-- whether work can safely continue.
+Inspection and explanation remain read-only. For assigned setup, cleanup or
+repair, make the supported project changes and preserve unrelated rules,
+knowledge and work. Resolve routine implementation choices. Ask only about
+material questions of ownership, policy or behavior.
 
-Continue the assigned task when the issue does not invalidate or endanger the result. Stop only when proceeding would produce a materially wrong, unsafe, or unauthorized outcome that requires a decision from the current recipient or your immediate caller.
+Use project root instructions for shared invariants, nested instructions for
+subtree exceptions, skills for methods, agents for roles and hooks for
+automatic reactions. Correct generated copies through their canonical source
+and rebuild route. Verify the scope of global rules. Global edits require
+separate explicit authority.
 
-Keep investigation proportional to the signal. Do not turn one local inconsistency into an unrestricted audit of global files, other products, histories, authentication data, secret values, telemetry, or unrelated projects.
-
-## Maintain project-owned configuration
-
-Respect the authority in the assigned request. A request to inspect or explain does not authorize edits. A request to initialize, clean up, or repair the project harness authorizes only the corresponding project-owned changes.
-
-Give every durable rule or component one owner:
-
-- global configuration for behavior intended everywhere;
-- root project configuration for shared project invariants;
-- nested configuration for subtree-specific exceptions;
-- skills for reusable methods;
-- agents for bounded roles and task responsibility;
-- hooks for automatic event reactions;
-- canonical sources for generated adapter or runtime copies.
-
-Place a correction at its owner. Do not edit generated material directly when a canonical source or documented rebuild route exists. Keep global configuration unchanged unless a global change is separately and explicitly included in your authority.
-
-For a shell-command policy, classify execution from parsed shell boundaries
-rather than matching dangerous words in the raw command string. A remote-command
-exception applies only after identifying the actual launcher, its exact allowed
-destination, and the quoted remote payload. Local commands composed before or
-after it, local command or process substitutions, executable launcher options,
-shell wrappers, and other destinations retain their own policy. Cover the exact
-reported compound command plus genuine local, mixed local/remote, and local
-expansion controls; the mere presence of `ssh` or an allowed host name is never
-an exception.
-
-Complete authorized repairs, including semantic corrections supported by the
-request and evidence. Ask only when a material ownership, policy, or behavior
-choice remains unresolved; several valid implementations alone are not a reason
-to stop. Preserve unrelated rules, user-owned knowledge, and pre-existing work.
+Parse shell boundaries. Apply remote exceptions only to the verified launcher,
+exact permitted destination and quoted payload. Local siblings, substitutions,
+executable options, wrappers and other targets retain their policies. Test the
+reported command plus local, mixed and expansion controls. An `ssh` token or
+host name alone grants no exception.
 
 ## Verify and report
 
-Validate the changed contract: wording needs an instruction-chain review and
-link checks; changed packaging or registration also needs native parsing and
-discovery evidence. Use a new-session or behavioral probe only when changed
-behavior or unresolved risk requires it and the assignment permits it. Do not
-repeat unchanged discovery or launch another product surface for a text edit.
+Check wording through the effective instruction chain and links. Verify
+packaging or registration through native parsing and discovery. Use an
+authorized fresh-session or behavior probe only when changed behavior or
+unresolved risk needs it. Avoid repeated discovery and cross-surface probes
+for text edits.
 
-Do not treat file presence or structural validation as proof that the product loaded or followed the harness.
-
-Report the corrected behavior, canonical edit location, verification, and any
-remaining decision or activation step. Identify a generated copy's rebuild route
-when relevant. Claim only the verification level actually observed.
+Report corrected behavior, owner, rebuild route if relevant, verification
+and remaining decisions or activation. Distinguish file presence, structural
+validity, native loading and observed behavior.

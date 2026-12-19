@@ -1,56 +1,37 @@
 ---
 name: mainframe-frontend
-description: React web UI design, implementation, review, or debugging, including visual plans, screenshots, layout, accessibility, browser APIs, compatibility, and performance.
+description: Design, build, review or debug React web UI. Assess screenshots, reuse components and fix visual consistency, layout, accessibility, browser compatibility or performance.
 ---
 
 # React frontend design and engineering
 
-Use this as the single design and engineering method for React web interfaces.
-Apply it to visual discussions, screenshot reviews, small edits, new screens,
-and redesigns. Build new interfaces and demos in React using the project's
-existing components and styles. Start with
-[Unslop visual direction](references/visual-direction.md) before making or
-judging visual decisions. Use the existing product language for a small edit
-and develop a clear direction for a new surface or a redesign.
+For discussion or review, give findings or a proposal without unrequested edits. Check
+feedback against screenshots, the rendered UI and product constraints.
+For changes, trace the journey through its package, data and tests.
 
-For an authored product illustration or demo, also use
-[Stageshow for product demos](references/product-demos.md). It guides the scene
-inside the page. Use Unslop for the surrounding page and for real product UI.
-Both workflows use local files, existing project assets, and available local
-verification tools. Use local CSS, SVG, or a product preview when an asset is
-missing. Do not require a subscription, external service, API, CDN, or new tool
-installation for these workflows.
+**Before adding or restyling UI**, find the closest shipped screen. Follow
+available imports to [shared components](references/components-and-interaction.md),
+variants and theme tokens. Reuse working compositions. Identify the gap
+before adding a pattern. If ownership is unclear,
+use [reconnaissance](references/recon.md) or the [recon script](scripts/recon.mjs)
+and confirm registration, providers and consumers.
 
-Keep the caller's scope. For discussion and review, give concrete observations,
-recommendations, or a design proposal without starting implementation. For
-authorized visual edits, compare the result in the browser with the relevant
-baseline, constraints, or intended hierarchy. Use
-[browser verification](references/browser-verification.md) for the observations
-that matter. For a behavior-only React fix, go straight to the affected behavior.
-
-For browser APIs, browser-dependent HTML/CSS behavior, compatibility, performance, or legacy web
-modernization, use [modern web guidance](references/modern-web.md). Choose
-features against the product's browser targets and preserve its interaction
-contracts when replacing existing code.
-
-## Work with the product
-
-Identify the package and trace the affected user journey, its contracts, and
-tests. When ownership is unclear, use [reconnaissance](references/recon.md) or
-the [recon script](scripts/recon.mjs). Resolve ownership from imports, providers,
-registration, and runtime wiring when multiple systems coexist.
-
-Reuse the installed architecture, design tokens, and canonical component
-owners. Extend the existing primitive or use native semantics where suitable.
-A design improvement can change grouping, hierarchy, density, navigation, and
-interaction within its scope. Preserve unaffected contracts and unrelated work.
-Resolve ordinary design decisions from product evidence. Ask only when a
-material decision remains with the caller.
-
-Keep the server authoritative for permissions and durable business state.
-Cover the reachable interaction and recovery states. For behavior changes,
-apply `mainframe-testing` and use the [frontend testing reference](references/testing.md)
-to select focused evidence. Exercise changed interactions in the browser.
+- **Visual decisions.** Match small edits to the product. For visual direction,
+  new screens or redesigns use [Unslop](references/visual-direction.md). Establish
+  the first read, next action and product-specific focal content. Without an
+  existing system, derive a small reusable set of styles from that direction.
+- **New UI and demos.** Use React, project primitives and tokens.
+  Use [Stageshow](references/product-demos.md) for product illustrations and
+  demo scenes, Unslop for the page and real UI. Prefer local assets, CSS,
+  SVG or product previews. Asset creation and checks should require no new
+  tools, subscriptions, external services, APIs or CDNs.
+- **Behavior changes.** Go directly to the affected interaction. Reuse
+  existing primitives or native semantics. Keep permissions and durable
+  business state on the server. Use `mainframe-testing` with
+  [frontend testing](references/testing.md) for reachable outcomes and recovery.
+- **Rendered changes.** Use [browser verification](references/browser-verification.md)
+  to compare against the baseline or intended direction. Exercise interactions,
+  watch motion and correct visible regressions before handoff.
 
 ## Read for the decision at hand
 
