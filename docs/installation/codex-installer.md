@@ -6,7 +6,7 @@ the user-facing file-only invocation unchanged.
 
 See [local Rust acceleration](native-hook-releases.md#local-desktop-acceleration)
 for eligible builds. For the [dev-server advisory](native-hook-releases.md#dev-server-advisory)
-use the scoped procedure on Desktop `0.177.4`, `0.177.1` and `0.173.0-alpha.4.1`.
+use the scoped procedure on Desktop `0.173.0-alpha.4.1` and the current range.
 For an existing Desktop installation, use the [instruction-only route](components/instructions.md#update-only-an-existing-managed-instruction)
 when the request covers only the global rules.
 
@@ -14,21 +14,20 @@ when the request covers only the global rules.
 
 On macOS or Linux, use Python 3.11 or newer and Git. Select the surface running
 this request under the [surface rule](verification.md#desktop-and-cli).
-The **Desktop 0.177.4** mapping was reviewed on 2026-12-14. Its bundled
-engine discovered the standard and accelerated catalogs in disposable homes.
-Confirm trust and activation in the running profile.
-[Current evidence](native/codex.md#desktop-01774-delegation-advice)
-Do not upgrade Codex,
-switch the user's model, or claim another version is verified. `plan` works
-read-only. On an unmapped runtime it reports `full_delivery_supported: false`.
-Its file comparison can help inspect drift. Full apply and verification require
-a supported mapping. To support a different version,
-revalidate the affected native contract and update the maintained module with
-its evidence, rather than bypassing the version check or writing a second installer.
+The current [Desktop range](README.md#desktop-version-policy) starts at engine
+**0.177.1**. The latest [catalog and hook review](native/codex.md#desktop-01790-alpha51-catalog-and-hooks)
+covers **0.179.0-alpha.5.1**. Confirm trust and activation in the running
+profile. An unreviewed in-range build produces a warning. Keep its discovery,
+permission and hook checks pending until observed. Leave Codex and the user's
+model selection unchanged.
+
+Outside the range and legacy mappings, full apply and verify are blocked.
+A read-only plan may report `full_delivery_supported: false` or stop on an
+incompatible registration, including retained local acceleration.
 
 CLI remains limited to the inspected **0.153.4** mapping. Desktop admits
 **0.153.4**, **0.159.0-alpha.12.1**, **0.159.2**, **0.165.0-alpha.1.2**,
-**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**
+**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and the current Desktop range
 for full delivery of the supported MAINFRAME components, including complete
 skill packages, roles, explicit commands and native hooks. The mapping
 accounts for every entry in the [canonical inventory](../../ADAPTATION.example.json).
@@ -53,21 +52,21 @@ Quality completion checks now bind both primary `Stop` and worker
 One positive revalidation requests a repair continuation. A still-positive
 retry emits a visible unresolved warning and retains state. Other hooks can
 still request continuation. The plan reports completion-advice limitations for
-quality and Fallow and workdir limitations for both shell guards. Engine
-**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4** also check relative destructive
+quality and Fallow and workdir limitations for both shell guards. Engines
+**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and the current Desktop range also check relative destructive
 targets and staged secrets when Bash identifies a separate local workdir in its
 payload. Its host fallback directory alone cannot establish the command's
 execution environment.
 
-The three read-only role files retain their methods. The child on the extended
-Desktop mappings inherits its parent's permissions, so the plan reports the
-read-only guarantee as unsupported.
+The three read-only role files retain their methods. On reviewed builds in
+the current range the child inherits its parent's permissions. Treat the
+read-only guarantee as unsupported on these builds and unverified on others.
 
 New hook definitions require native review/trust after delivery. The installer
 preserves existing trust state, hook order, deliberate disables, foreign files,
 user roles and configuration; it never writes native trust hashes. Discovery,
 recipient delivery and native execution remain pending until observed on this
-surface. Other nearby versions and current-version CLI are not admitted.
+surface. Desktop review does not qualify a CLI release.
 
 On bounded routes, `preserved_hook_files` lists older quality or bridge files
 kept outside the update scope. The installer checks ownership, digest and mode.
@@ -131,7 +130,7 @@ installation or full native mapping. See the [text-update comparison](native/cod
 ### Deliver one skill on Desktop
 
 Desktop **0.165.0-alpha.1.2**, **0.166.0-alpha.5.1**, **0.167.0-alpha.3.2**,
-**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**
+**0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and the current Desktop range
 support the explicit skill-only route for an existing same-source installation
 with a matching ownership receipt and schema-2 adaptation state. The tagged
 reader supports complete packages under `$CODEX_HOME/skills`. Builds
@@ -177,7 +176,7 @@ runtime.
 
 ### Deliver the backlog command and guard on Desktop
 
-On **0.165.0-alpha.1.2**, **0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**,
+On **0.165.0-alpha.1.2**, **0.167.0-alpha.4.1**, **0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and the current Desktop range,
 an existing same-source installation with a matching receipt and schema-2 state
 can receive the canonical `todo` command and `mainframe-todo-limits` detector
 through the bounded route.
@@ -290,12 +289,12 @@ advisory delivery is absent.
 The report also names two pre-shell partials. Destructive operations keep
 their command-structural Git and root/home deletion guards. Commit secrets keep
 literal and absolute-file metadata inspection. On **0.167.0-alpha.4.1**,
-**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4**,
+**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and the current Desktop range,
 both can inspect local workdir overrides when the event identifies one. The
 four pre-shell detectors share one `mainframe-pre-shell` process. A clean
 check is silent and individual disable markers apply inside the bridge.
 Desktop **0.165.0-alpha.1.2**, **0.167.0-alpha.4.1**,
-**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, **0.177.1**, and **0.177.4** retain the
+**0.169.0-alpha.11.1**, **0.173.0-alpha.4.1**, and the current Desktop range retain the
 immediate Fallow advisory described above.
 
 ## Finish the current-surface installation pass

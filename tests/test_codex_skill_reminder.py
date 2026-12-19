@@ -91,6 +91,28 @@ class ReminderTests(unittest.TestCase):
         (self.home/'config.toml').write_text('[[skills.config]]\npath = '+json.dumps(str(self.skill))+'\nenabled = false\n')
         self.assertIsNone(self.invoke());self.assertFalse(self.state.exists())
 
+    def test_disabled_name_excludes_only_that_method_across_roots(self):
+        self.install_methods("testing")
+        local = self.project / ".agents/skills/another-dir/SKILL.md"
+        local.parent.mkdir(parents=True)
+        local.write_text("---\nname: demo-engineering\n---\n")
+        (self.project / "AGENTS.md").write_text("Use demo-engineering for substantive work.")
+        (self.home / "config.toml").write_text('[[skills.config]]\nname = " mainframe-testing "\nenabled = false\n')
+        config = self.project / ".codex/config.toml"
+        config.parent.mkdir()
+        config.write_text('[[skills.config]]\nname = "demo-engineering"\nenabled = false\n')
+        available, project = reminder.catalog(self.home, self.project)
+        self.assertNotIn("mainframe-testing", available)
+        self.assertIsNone(project)
+        self.assertIn("mainframe-python-backend", self.invoke())
+
+    def test_ambiguous_disabled_selectors_never_enable_advice(self):
+        for selector in ('name = " "', 'name = 1', 'name = "other"\npath = "/tmp/example"'):
+            with self.subTest(selector=selector):
+                (self.home / "config.toml").write_text(f'[[skills.config]]\n{selector}\nenabled = false\n')
+                self.assertIsNone(self.invoke())
+        self.assertFalse(self.state.exists())
+
     def test_project_method_precedence_and_user_only(self):
         skill=self.project/'.agents/skills/demo-engineering/SKILL.md';skill.parent.mkdir(parents=True)
         skill.write_text('---\nname: demo-engineering\ndescription: project\n---\n')

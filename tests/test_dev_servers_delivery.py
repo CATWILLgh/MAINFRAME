@@ -209,7 +209,7 @@ class DevServersDeliveryTests(unittest.TestCase):
 
     def test_full_upgrade_preserves_prior_scoped_binary_and_rejects_missing_bytes(self):
         previous = {"codex": "0.173.0-alpha.4.1", "zcode": "4.1.2.11125"}
-        for product, version in VERSIONS.items():
+        for product, version in (("codex", "0.200.0"), ("zcode", "4.10.0.1")):
             with self.subTest(product=product):
                 self.seed(product)
                 self.invoke(product, "apply", *self.flags(), version=previous[product])

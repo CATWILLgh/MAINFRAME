@@ -17,6 +17,7 @@ import tempfile
 import tomllib
 
 from . import native_dispatch
+from .desktop import CODEX
 from .codex_skill_reminder import ROLE_MATCHER
 from .dev_servers import (NAME as DEV_SERVERS, controlled_hooks, dev_servers_handoff, retain_dev_servers,
                           retained_registration, retirement_report, retire_marker, retire_registration)
@@ -48,12 +49,10 @@ READ_ONLY_ROLE_ACTION = "Verify parent permission overrides preserve the read-on
 DISABLED_HOOK_ACTION = "Enable the hook only on request, then verify its callback."
 READ_ONLY_ROLE_LIMIT = "The role profile and method are delivered. The native child inherits parent permissions; its role file cannot enforce read-only access."
 KNOWN_RUNTIME = "0.153.4"
-# Exact Desktop mapping revalidated against the tagged native schemas/sources.
-# This is delivery compatibility, not observed lifecycle/role acceptance.
+# Earlier mappings retain only their individually inspected capabilities.
 TOOL_CWD_DESKTOP_RUNTIME = "0.167.0-alpha.4.1"
-CURRENT_DESKTOP_RUNTIME = "0.177.4"
-TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, "0.169.0-alpha.11.1", "0.173.0-alpha.4.1", "0.177.1", CURRENT_DESKTOP_RUNTIME}
-DELEGATION_ADVICE_RUNTIMES = {"0.177.1", "0.177.4"}
+CURRENT_DESKTOP_RUNTIME = CODEX.reviewed[-1]
+TOOL_CWD_DESKTOP_RUNTIMES = {TOOL_CWD_DESKTOP_RUNTIME, "0.169.0-alpha.11.1", "0.173.0-alpha.4.1"}
 EXTENDED_DESKTOP_RUNTIMES = {"0.165.0-alpha.1.2"} | TOOL_CWD_DESKTOP_RUNTIMES
 INSPECTED_DESKTOP_RUNTIMES = {"0.159.2", "0.159.0-alpha.12.1"} | EXTENDED_DESKTOP_RUNTIMES
 # Current Desktop PreToolUse command/deny transport was observed unchanged.
@@ -89,14 +88,18 @@ TOOL_CWD_LIMITATIONS = {
 }
 
 
+def extended_desktop(version: str | None) -> bool:
+    return version in EXTENDED_DESKTOP_RUNTIMES or CODEX.includes(version)
+
+
 def mapping_supported(version: str | None, surface: str | None) -> bool:
     return version == KNOWN_RUNTIME or (
-        surface == "desktop" and version in INSPECTED_DESKTOP_RUNTIMES
+        surface == "desktop" and (version in INSPECTED_DESKTOP_RUNTIMES or CODEX.includes(version))
     )
 
 
 def runtime_tools(version: str | None, surface: str | None) -> tuple[str, ...]:
-    return CODE_QUALITY_TOOLS + FALLOW_TOOLS if surface == "desktop" and version in EXTENDED_DESKTOP_RUNTIMES else RUNTIME_TOOLS
+    return CODE_QUALITY_TOOLS + FALLOW_TOOLS if surface == "desktop" and extended_desktop(version) else RUNTIME_TOOLS
 
 
 def _validate_mapping(source: dict) -> None:
@@ -426,6 +429,16 @@ class Codex:
         self.surface = surface
         self.promote_selection = promote_selection
 
+    @property
+    def selection_binding(self):
+        return self.version in SELECTION_BINDING_RUNTIMES or (
+            self.surface == "desktop" and CODEX.includes(self.version)
+        )
+
+    @property
+    def tool_cwd_override(self):
+        return self.version in TOOL_CWD_DESKTOP_RUNTIMES or CODEX.includes(self.version)
+
     def allowed(self, path: Path) -> bool:
         if not path.is_absolute() or ".." in path.parts:
             return False
@@ -487,9 +500,9 @@ class Codex:
         for path, (data, mode, component, retain) in self.command_artifacts(source).items():
             add(path, data, component, mode, retain)
         for name in HOOK_NAMES:
-            if name == "mainframe-subagent-selection" and self.version not in SELECTION_BINDING_RUNTIMES:
+            if name == "mainframe-subagent-selection" and not self.selection_binding:
                 continue
-            if name == "mainframe-fallow-quality" and not (self.surface == "desktop" and self.version in EXTENDED_DESKTOP_RUNTIMES):
+            if name == "mainframe-fallow-quality" and not (self.surface == "desktop" and extended_desktop(self.version)):
                 continue
             source_path = self.root / source["components"]["hooks"][name]["source"]
             add(self.hooks / "detectors" / source_path.name, source_path.read_bytes(), "hooks." + name)
@@ -543,7 +556,7 @@ class Codex:
 
     def native_hook_groups(self, previous: dict | None = None, *, native_sha256=None, dispatch_sha256=None) -> dict:
         """Native registrations shared by planning and catalog verification."""
-        extended = self.surface == "desktop" and self.version in EXTENDED_DESKTOP_RUNTIMES
+        extended = self.surface == "desktop" and extended_desktop(self.version)
         if previous is None:
             previous = self.receipt()
             native_sha256 = previous.get("native_selection_sha256") if extended else None
@@ -555,7 +568,7 @@ class Codex:
                          for group in prior_groups.get("PostToolUse", []))
         shell = hook_command(self.hooks, PRE_SHELL_TRANSPORT,
                              self.event_state, runtime_bin(self.home),
-                             dispatch_sha256=dispatch_sha256, tool_cwd_override=self.surface == "desktop" and self.version in TOOL_CWD_DESKTOP_RUNTIMES)
+                             dispatch_sha256=dispatch_sha256, tool_cwd_override=self.surface == "desktop" and self.tool_cwd_override)
         groups = {"PreToolUse": [
             {"matcher": "^Bash$", "hooks": [{"type": "command", "command": shell,
               "timeout": 5, "additionalContextLimit": 6000},
@@ -578,7 +591,7 @@ class Codex:
         "Stop": [{"hooks": [{"type": "command",
               "command": hook_command(self.hooks, "mainframe-code-quality", self.event_state, runtime_bin(self.home)),
               "timeout": 180}]}]}
-        if self.version in SELECTION_BINDING_RUNTIMES:
+        if self.selection_binding:
             selection = self.selection_group(native_sha256)
             recorded, interpreter = self._recorded_selection(previous)
             if (recorded and native_sha256 == previous.get("native_selection_sha256")
@@ -593,7 +606,7 @@ class Codex:
                 groups["PreToolUse"][0]["hooks"] = [{"type": "command",
                     "command": hook_command(self.hooks, PRE_EVENT_TRANSPORT, self.event_state,
                                             runtime_bin(self.home),
-                                            dispatch_sha256=dispatch_sha256, tool_cwd_override=self.version in TOOL_CWD_DESKTOP_RUNTIMES),
+                                            dispatch_sha256=dispatch_sha256, tool_cwd_override=self.tool_cwd_override),
                     "timeout": 7, "additionalContextLimit": 1600}]
             if not split_post:
                 groups["PostToolUse"][0]["hooks"] = [{"type": "command",
@@ -609,7 +622,7 @@ class Codex:
             groups["SubagentStop"] = [{"hooks": [{
                 "type": "command", "command": hook_command(self.hooks, "mainframe-code-quality", self.event_state, runtime_bin(self.home)),
                 "timeout": 180}]}]
-            if self.version in DELEGATION_ADVICE_RUNTIMES:
+            if CODEX.includes(self.version):
                 groups["PostToolUse"].append({"matcher": SELECTION_MATCHER, "hooks": [{
                     "type": "command",
                     "command": hook_command(self.hooks, "mainframe-skill-reminder", self.event_state, dispatch_sha256=dispatch_sha256),
@@ -623,7 +636,7 @@ class Codex:
 
     def plan_todo(self):
         """Deliver the explicit backlog command and its pre-edit guard only."""
-        if self.surface != "desktop" or self.version not in EXTENDED_DESKTOP_RUNTIMES:
+        if self.surface != "desktop" or not extended_desktop(self.version):
             raise Conflict("Todo delivery is not validated for this Codex runtime and surface.")
         if regular_bytes(self.journal) is not None:
             raise Conflict(f"Interrupted transaction needs recovery: {self.journal}")
@@ -711,7 +724,7 @@ class Codex:
                          "native_acceptance": "Reload for todo skill discovery in the slash menu; explicit $todo <prose> is documented. Literal /todo invocation remains unobserved. Review and trust the new PreToolUse hook; native acceptance remains pending."}
 
     def plan_skill(self, name: str):
-        if self.surface != "desktop" or self.version not in SKILL_DELIVERY_DESKTOP_RUNTIMES:
+        if self.surface != "desktop" or (self.version not in SKILL_DELIVERY_DESKTOP_RUNTIMES and not CODEX.includes(self.version)):
             raise Conflict("Skill-only delivery is not validated for this Codex runtime and surface.")
         return plan_skill_delivery(self, name, "codex", self.skills / name, self.skill_artifacts)
 
@@ -739,9 +752,9 @@ class Codex:
 
     def _selection_release(self, previous, prepare):
         """Keep existing Python trust, bind a release only on a full Desktop mapping."""
-        if self.version not in SELECTION_BINDING_RUNTIMES:
+        if not self.selection_binding:
             return None, None, "not mapped"
-        if self.surface != "desktop" or self.version not in EXTENDED_DESKTOP_RUNTIMES:
+        if self.surface != "desktop" or not extended_desktop(self.version):
             return None, None, "Python"
         prior_digest = previous.get("native_selection_sha256")
         if previous and not prior_digest and not self.promote_selection:
@@ -852,7 +865,7 @@ class Codex:
         preserved = []
         if not remove:
             if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
-                    self.surface != "desktop" or self.version not in EXTENDED_DESKTOP_RUNTIMES):
+                    self.surface != "desktop" or not extended_desktop(self.version)):
                 raise Conflict("Local acceleration requires a fully mapped Codex Desktop runtime.")
             if self.surface == "desktop" and self.version in CONTENT_UPDATE_RUNTIMES:
                 preserved = native_dispatch.preserve_bounded_transport(
@@ -1013,17 +1026,20 @@ class Codex:
             pending = {} if keep_dev_servers else {
                 ("hooks", DEV_SERVERS): "Use the version-scoped Desktop dev-server installation."
             }
-            if self.version not in SELECTION_UPDATE_RUNTIMES | EXTENDED_DESKTOP_RUNTIMES:
+            if self.version not in SELECTION_UPDATE_RUNTIMES and not (
+                    self.surface == "desktop" and extended_desktop(self.version)):
                 pending[("hooks", "mainframe-subagent-selection")] = "Subagent-selection controls and binding require runtime validation; tested on Desktop 0.163.0-alpha.11."
             limitations = LIMITATIONS
             role_limits = {}
-            if self.surface == "desktop" and self.version in EXTENDED_DESKTOP_RUNTIMES:
-                limitations = TOOL_CWD_LIMITATIONS if self.version in TOOL_CWD_DESKTOP_RUNTIMES else EXTENDED_LIMITATIONS
+            unreviewed = self.surface == "desktop" and CODEX.needs_review(self.version)
+            if self.surface == "desktop" and extended_desktop(self.version):
+                limitations = TOOL_CWD_LIMITATIONS if self.tool_cwd_override else EXTENDED_LIMITATIONS
                 role_limits = {name: READ_ONLY_ROLE_LIMIT for name in READ_ONLY_ROLES}
-                unsupported.update({("agents", name): reason for name, reason in role_limits.items()})
+                if not unreviewed:
+                    unsupported.update({("agents", name): reason for name, reason in role_limits.items()})
             for name, limitation in limitations.items():
                 component = ("hooks", name)
-                if mapping_supported(self.version, self.surface):
+                if mapping_supported(self.version, self.surface) and not unreviewed:
                     unsupported[component] = limitation + f" Confirmed mapping for Codex {self.version}."
                 else:
                     pending[component] = "Recheck this hook limitation for the current runtime."
@@ -1086,17 +1102,14 @@ class Codex:
         report["changes"] = [change.summary() for change in changes if change.needed]
         if not remove:
             report["unsupported_full_contracts"] = {
-                **(limitations if mapping_supported(self.version, self.surface) else {}),
-                **role_limits,
+                **({**limitations, **role_limits} if mapping_supported(self.version, self.surface) and not unreviewed else {}),
                 **{name: reason for (_, name), reason in unsupported_dsh_plugins(source).items()},
             }
-            report["retained_partial_bindings"] = {
-                "mainframe-destructive-operations": limitations["mainframe-destructive-operations"],
-                "mainframe-commit-secrets": limitations["mainframe-commit-secrets"],
-                "mainframe-code-quality": limitations["mainframe-code-quality"]
-            }
-            if self.surface == "desktop" and self.version in EXTENDED_DESKTOP_RUNTIMES:
-                report["retained_partial_bindings"]["mainframe-fallow-quality"] = limitations["mainframe-fallow-quality"]
+            partial = ["mainframe-destructive-operations", "mainframe-commit-secrets", "mainframe-code-quality"]
+            if self.surface == "desktop" and extended_desktop(self.version):
+                partial.append("mainframe-fallow-quality")
+            prefix = CODEX.evidence_prefix(self.version) if self.surface == "desktop" else ""
+            report["retained_partial_bindings"] = {name: prefix + limitations[name] for name in partial}
         if not remove and selection_status == "pending download":
             path = self.selection_executable(native_sha256)
             prior = previous.get("native_selection_sha256")

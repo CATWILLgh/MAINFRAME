@@ -63,6 +63,11 @@ def probe(engine: Path, expected_version: str, build=None, *, dev_servers=False)
                 skill_result = native.rpc("skills/list", {"cwds": [str(workspace)], "forceReload": True})
                 hook_result = native.rpc("hooks/list", {"cwds": [str(workspace)]})
                 native.rpc("config/read", {"cwd": str(workspace), "includeLayers": False})
+                # Exercise a real name selector without disabling the whole catalog.
+                disabled = "mainframe-testing"
+                with config.open("a") as stream:
+                    stream.write(f'\n[[skills.config]]\nname = "{disabled}"\nenabled = false\n')
+                filtered = native.rpc("skills/list", {"cwds": [str(workspace)], "forceReload": True})
         result = summarize(adapter, inventory(source), skill_result, hook_result, workspace)
         for category in ("skills", "commands", "hooks"):
             missing = [name for name, row in result[category].items() if not row["discovered"]]
@@ -88,7 +93,17 @@ def probe(engine: Path, expected_version: str, build=None, *, dev_servers=False)
                 expected = json.loads(raw) if raw.startswith('"') else raw
                 if skill.get("description") != expected:
                     raise AssertionError(f"Native description differs for {name}")
-        diagnostics = [entry for group in (*skill_result["data"], *hook_result["data"])
+        catalog, = filtered["data"]
+        if Path(catalog["cwd"]).resolve() != workspace:
+            raise AssertionError("Skill policy probe inspected the wrong workspace.")
+        names = result["skills"].keys() | result["commands"].keys()
+        expected = sorted((name, "user", str(adapter.skills / name / "SKILL.md"), name != disabled)
+                          for name in names)
+        actual = sorted((s["name"], s["scope"], s["path"], s["enabled"])
+                        for s in catalog["skills"] if s["name"] in names)
+        if disabled not in names or actual != expected:
+            raise AssertionError("User skill name disable did not isolate the selected skill.")
+        diagnostics = [entry for group in (*skill_result["data"], *hook_result["data"], catalog)
                        for field in ("errors", "warnings", "diagnostics") for entry in group.get(field, [])]
         if diagnostics:
             raise AssertionError("Native discovery returned diagnostics.")
@@ -97,6 +112,7 @@ def probe(engine: Path, expected_version: str, build=None, *, dev_servers=False)
             "binary_sha256": sha256(engine.read_bytes()).hexdigest(),
             "discovered": {category: len(result[category]) for category in ("skills", "commands", "hooks")},
             "diagnostics": len(diagnostics),
+            "disabled_by_name": disabled,
             "hook_trust": sorted({row.get("trustStatus", "unreported")
                                   for group in hook_result["data"] for row in group["hooks"]}),
             "scope": "disposable app-server catalog/config parsing; no model turns, hook execution, trust or live-profile acceptance",

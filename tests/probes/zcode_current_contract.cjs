@@ -4,7 +4,9 @@ const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
 
-const checkPayload = process.argv[3] === '4.2.0.11320' && process.argv[4] === '--payload';
+const current = process.argv[3] === '4.2.1.11467';
+const series42 = current || process.argv[3] === '4.2.0.11320';
+const checkPayload = series42 && process.argv[4] === '--payload';
 assert.equal(process.argv.length, checkPayload ? 5 : 4, 'Usage: node zcode_current_contract.cjs /path/to/zcode.cjs BUILD');
 const [, , bundle, build] = process.argv;
 const pins = new Map([
@@ -15,6 +17,7 @@ const pins = new Map([
   ['4.0.0.10870', '0de95ddd65d7712a3beeccc8ee6de53ea0ce96338eb427e52b2717ba2f3afe19'],
   ['4.1.2.11125', '4d21a0e0fce9d961c80de5f11045cf56d7ccc890aae76f513f3437901e284b1d'],
   ['4.2.0.11320', 'cef22d5b7c8fd5dcc068a6638fe1c588b07c65a1e84b75565d5b221569357c9b'],
+  ['4.2.1.11467', '9241ffb15cec3daeea518936fe6ce9d64fb9963b51b9c6c9f006a3773eeb0f31'],
 ]);
 assert.ok(pins.has(build), `Unreviewed ZCode build ${build}: inspect the public contract before adding a pin`);
 const bytes = readFileSync(bundle);
@@ -194,10 +197,11 @@ if (build === '4.0.0.10870' || build === '4.1.2.11125' || build === '3.18.2.1044
     console.error(error);
     process.exitCode = 1;
   });
-} else if (build === '4.2.0.11320') {
+} else if (series42) {
   async function verify42() {
     const payload = checkPayload ? JSON.parse(readFileSync(0, 'utf8')) : null;
     const ports = { source, region, fn, includes, payload };
+    if (current) ports.bindings = require('./zcode_421_bindings.cjs')(ports);
     await require('./zcode_420_hooks.cjs')(ports);
     await require('./zcode_420_lifecycle.cjs')(ports);
     await require('./zcode_420_discovery.cjs')(ports);
@@ -284,7 +288,7 @@ if (build === '4.0.0.10870' || build === '4.1.2.11125' || build === '3.18.2.1044
 }
 
 function reportSuccess() {
-  const check = build === '4.2.0.11320'
+  const check = series42
     ? 'hook transport, lifecycle, discovery, roles and child boundary'
     : 'hook, exact edit response, Stop cap, selection and child-boundary';
   console.log(`ZCode ${build} source-only ${check} probes passed.`);

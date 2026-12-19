@@ -1,5 +1,39 @@
 # ZCode bundled runtime hook evidence
 
+## Desktop 4.2.1.11467
+
+Reviewed on 2026-12-19. The [4.2.1 release notes](https://zcode.z.ai/en/changelog)
+describe persistent workflow auto-continue preferences, a usage-limit pause
+notice, tighter Git directory permissions and a command quoting fix. Keep
+workflow choices with the user and retain literal process arguments for hooks.
+The [task reload command](https://zcode.z.ai/en/docs/commands#reload-the-current-task)
+also gives existing tasks a way to pick up changed hooks and roles. Follow the
+[idle-task limits](zcode.md#applying-changes) to avoid interrupting work.
+
+The installed macOS plist reports `4.2.1.11467`. The
+[probe](../../../tests/probes/zcode_current_contract.cjs) requires SHA-256
+`9241ffb15cec3daeea518936fe6ce9d64fb9963b51b9c6c9f006a3773eeb0f31`
+before extracting [this build's functions](../../../tests/probes/zcode_421_bindings.cjs).
+Run from the repository root with the local application installed.
+
+```sh
+python3 -B tests/probes/zcode_payload.py | node tests/probes/zcode_current_contract.cjs /Applications/ZCode.app/Contents/Resources/glm/zcode.cjs 4.2.1.11467 --payload
+```
+
+The same [4.2.0 fixtures](#desktop-42011320-hook-transport) passed with synthetic
+ports and with the current rendered payload in memory. The loaders read the
+rules, 27 skills, one automation projection, ten commands and seven roles.
+Hook dispatch, failure routing and Stop limits still match. The child
+constructor still omits the primary hook runner and the Agent input still
+lacks per-call model and effort controls. A role's `skills` field still
+restricts both discovery and loading.
+
+Separate inspection of Desktop's `app.asar` traced `/reload` to
+`zcodeAgentService.restartSessionRuntime` and `sessionLifecycle.restart`.
+The pinned runtime probe checks the `session/lifecycle/restart` handler,
+release followed by activation and resumption with persisted messages.
+These checks do not start Desktop, run a live restart or observe a model turn.
+
 ## Desktop 4.2.0.11320 hook transport
 
 The macOS application's plist identifies build `4.2.0.11320`. Its shipped

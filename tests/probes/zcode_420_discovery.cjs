@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const nodePath = require('node:path').posix;
 const vm = require('node:vm');
 
-module.exports = async function verifyZCode42Discovery({ source, region, fn, includes, payload }) {
+module.exports = async function verifyZCode42Discovery({ bindings, source, region, fn, includes, payload }) {
   const home = '/fixture/home';
   const project = '/fixture/project';
   const cwd = `${project}/nested`;
@@ -56,7 +56,8 @@ module.exports = async function verifyZCode42Discovery({ source, region, fn, inc
         return [...dirs,...files.keys()].filter(child=>nodePath.dirname(child)===path).map(entry);
       }};
     const os={homedir:()=>home};
-
+  `);
+  run(bindings?.discovery ?? `
     const NC=nodePath,qae=fs,IKs=".git",Wae=fs,Ybe=os,uy=nodePath,_ft="user_instructions_read_failed";
     const ${region('XKs=["AGENTS.md"]', ',Iwn=')},${region('lZs=new Set(["ENOENT","EISDIR","ENOTDIR"])', ';r(CXr,')};
     const ${region('Iwn=class{', ';r(Xbe,')};
@@ -184,6 +185,7 @@ module.exports = async function verifyZCode42Discovery({ source, region, fn, inc
     }
   }
 
+  if (bindings) return bindings.verifyDiscovery();
   includes(region('async resolveContextSources(t){', 'async resolveEnvironment(t){'), [
     'await eZs({...t.userInstructions,workingDirectory:t.userInstructions.workingDirectory??n,projectRoot:t.userInstructions.projectRoot??i??void 0},o,this.env)',
     'userInstructions:c',

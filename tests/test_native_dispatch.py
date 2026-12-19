@@ -568,6 +568,8 @@ class NativeDispatchTests(unittest.TestCase):
         self.assertFalse(adapter.receipt()["hook_groups"]["PreToolUse"][0]["hooks"][0]["enabled"])
         self.assertEqual(role.read_text(), "custom role")
         role.write_bytes(original)
+        adapter.version = ZCODE
+        options[3] = adapter.version
         self.apply(adapter)
         self.assertFalse(adapter.plan()[0])
         self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
@@ -575,7 +577,10 @@ class NativeDispatchTests(unittest.TestCase):
             self.assertEqual(adapter.receipt().get(pin), self.checksum if BINARY else None)
         role.write_text("custom role")
         adapter.index.rename(adapter.index.with_suffix(".saved"))
-        invoke("apply", "--python-hooks")
+        options[3] = "4.10.0.1"
+        rollback = invoke("apply", "--python-hooks")
+        self.assertIn("compatibility_warning", rollback)
+        self.assertIn("/reload", rollback["reload_option"])
         self.assertTrue(invoke("verify", "--python-hooks")["scoped_update_matches"])
         self.assertFalse(adapter.index.exists())
         self.assertNotIn("dispatch_sha256", adapter.receipt())
@@ -596,6 +601,12 @@ class NativeDispatchTests(unittest.TestCase):
         original = path.read_bytes()
         adapter.version = "0.177.1"
         report = self.apply(adapter, dispatch_build=(self.binary, self.checksum))
+        accelerated = path.read_bytes()
+        for version in (CODEX, "0.200.0-alpha.10.2"):
+            adapter.version = version
+            self.apply(adapter)
+            self.assertEqual(adapter.receipt()["dispatch_sha256"], self.checksum)
+            self.assertEqual(path.read_bytes(), accelerated)
         groups = json.loads(path.read_bytes())["hooks"]
         self.assertIn("mainframe-pre-shell", report["dispatch_activation"]["callbacks"]["PreToolUse"])
         self.assertEqual(len(groups["PreToolUse"][0]["hooks"]), 2)

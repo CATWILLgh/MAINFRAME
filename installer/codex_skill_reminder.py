@@ -183,6 +183,7 @@ def catalog(home, project, cwd=None, skill_roots=None):
             if parent.is_relative_to(project):
                 layers.append(parent / '.codex/config.toml')
     disabled = set()
+    disabled_names = set()
     for layer in dict.fromkeys(layers):
         if layer.is_symlink():
             return {}, None
@@ -193,6 +194,12 @@ def catalog(home, project, cwd=None, skill_roots=None):
         config = tomllib.loads(text or '')
         for row in config.get('skills', {}).get('config', []):
             if isinstance(row, dict) and row.get('enabled') is False:
+                if 'name' in row:
+                    name = row['name']
+                    if 'path' in row or not isinstance(name, str) or not name.strip():
+                        return {}, None
+                    disabled_names.add(name.strip())
+                    continue
                 raw = row.get('path')
                 if not isinstance(raw, str) or not Path(raw).expanduser().is_absolute():
                     return {}, None
@@ -220,6 +227,8 @@ def catalog(home, project, cwd=None, skill_roots=None):
             if not match:
                 continue
             name = match[1]
+            if name in disabled_names:
+                continue
             policy_path = directory / 'agents/openai.yaml'
             if policy_path.exists() or policy_path.is_symlink():
                 if policy_path.is_symlink() or policy_path.parent.is_symlink():

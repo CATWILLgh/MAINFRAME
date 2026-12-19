@@ -3,24 +3,12 @@ const assert = require('node:assert/strict');
 const nodePath = require('node:path').posix;
 const vm = require('node:vm');
 
-module.exports = async function verifyZCode42Roles({ source, region, fn, includes, payload }) {
+module.exports = async function verifyZCode42Roles({ bindings, source, region, fn, includes, payload }) {
   const context = vm.createContext({ nodePath }, { codeGeneration: { strings: false, wasm: false } });
   const run = script => vm.runInContext(script, context, { timeout: 1000 });
   const value = async script => JSON.parse(await run(`(async()=>JSON.stringify(await (${script})))()`));
   run(`
     const r=value=>value, Fr=(_,message)=>new Error(message), Wn={};
-    const wFe="custom:", $c={safeParse:()=>({success:false})};
-    const ${region('zAs=new Set(', ';r(Zie,')};
-    ${region('function rct(', 'var wFe,')}
-    ${fn('Zie', 'function eAr(')}
-    ${region('function F8r(', 'var $8r=')}
-    const ${region('KUs=new Set(', ';r(Kse,')};
-    ${region('function Kse(', 'var KUs,')}
-    const ${region('nAr=["general-purpose","Explore"]', ';r(eun,')};
-    ${region('function eun(', 'var ict,')}
-    ${fn('Hmn', 'var idt,')}
-    ${region('function rvi(', 'var W9n=')}
-
     const storage="/fixture/home/.zcode", workspace="/fixture/project", extra="/fixture/additional";
     const userRole=storage+"/agents/synthetic-reader.md";
     const projectRole=workspace+"/.zcode/agents/workspace-reader.markdown";
@@ -48,6 +36,20 @@ module.exports = async function verifyZCode42Roles({ source, region, fn, include
         name:nodePath.basename(file),isFile:()=>true
       }))
     };
+  `);
+  run(bindings?.roles ?? `
+    const wFe="custom:", $c={safeParse:()=>({success:false})};
+    const ${region('zAs=new Set(', ';r(Zie,')};
+    ${region('function rct(', 'var wFe,')}
+    ${fn('Zie', 'function eAr(')}
+    ${region('function F8r(', 'var $8r=')}
+    const ${region('KUs=new Set(', ';r(Kse,')};
+    ${region('function Kse(', 'var KUs,')}
+    const ${region('nAr=["general-purpose","Explore"]', ';r(eun,')};
+    ${region('function eun(', 'var ict,')}
+    ${fn('Hmn', 'var idt,')}
+    ${region('function rvi(', 'var W9n=')}
+
     async ${fn('q4i', 'function W4i(')}
     ${fn('TKc', 'function IKc(')}
     async ${fn('CKc', 'var $4i,')}
@@ -139,6 +141,7 @@ module.exports = async function verifyZCode42Roles({ source, region, fn, include
     }
   }
   await verifyModelSelection(value, model);
+  if (bindings) return bindings.verifyRoles();
   verifyRoleLinkage({ source, region, fn, includes });
 };
 

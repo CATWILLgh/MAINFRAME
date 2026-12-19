@@ -35,6 +35,35 @@ Products without a maintained installer require separately assigned adapter
 development. Use native pages to orient that work and to verify adapter
 behavior against the current product.
 
+## Desktop version policy
+
+The [Desktop ranges](../../installer/desktop.py) use the bundled Codex engine
+or the ZCode build from the application plist. Compare numeric fields in order.
+A Codex prerelease precedes its stable release. Older individual mappings keep
+their existing scope. Codex CLI and DSH use separate rules.
+
+For builds in range, `desktop_compatibility` reports the minimum, the latest
+reviewed build and whether this exact build was reviewed. A
+`compatibility_warning` allows delivery with the usual configuration, ownership,
+dependency and convergence checks. Stop on conflicts. Treat native limitations
+as provisional on unreviewed builds. Verify discovery, trust and activation on
+the target surface before relying on them. A full update invalidates earlier
+native proof when the version changes. Scoped updates cover only their scope.
+
+Follow these steps when updating MAINFRAME for a new Desktop release.
+
+1. Compare the [Codex changelog](https://developers.openai.com/codex/changelog/)
+   or [ZCode changelog](https://zcode.z.ai/en/changelog) with the last review.
+   Inspect the actual engine schemas or shipped bundle for changes to loaders,
+   permissions, event data, lifecycle and delegation.
+2. Revisit partial mappings and existing features that could improve them.
+   Adapt affected bindings first. Check fresh delivery, upgrades, preserved
+   user choices, conflicts and repeat verification in disposable profiles.
+   Run the relevant native probes and record their limits in the native guide.
+3. Add a reviewed build only after those checks. Raise the minimum only when
+   required by the adapter, with an explicit decision about older installations.
+   Keep the product guide and compatibility table in sync.
+
 ## Adapter development and acceptance
 
 For separately assigned adaptation, load only what the current decision needs.

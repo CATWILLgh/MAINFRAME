@@ -10,17 +10,17 @@ import tempfile
 import tomllib
 
 from .core import Change, Conflict, digest, json_change, observed, reconcile_files, regular_bytes
+from .desktop import DESKTOPS
 from .shared import inventory
 from .state import reconcile_state, set_component
 
 NAME = "mainframe-dev-servers"
 COMPONENT = "hooks." + NAME
-VERSIONS = {"codex": "0.177.4", "zcode": "4.2.0.11320"}
 
 
 def supported(product, version):
-    return version == VERSIONS[product] or (product, version) in {
-        ("codex", "0.177.1"), ("codex", "0.173.0-alpha.4.1"), ("zcode", "4.1.2.11125"),
+    return DESKTOPS[product].includes(version) or (product, version) in {
+        ("codex", "0.173.0-alpha.4.1"), ("zcode", "4.1.2.11125"),
     }
 
 
@@ -41,7 +41,7 @@ def controlled_hooks(names, receipt, hooks_dir):
 
 
 def retain_dev_servers(adapter, product, receipt, artifacts, remove):
-    """Keep the elected binary during a full update of its exact Desktop mapping."""
+    """Keep the elected binary during a full update of a compatible Desktop mapping."""
     if remove or adapter.surface != "desktop" or not supported(product, adapter.version):
         return False
     _, old = _owned_executable(receipt, adapter.hooks)
@@ -70,7 +70,7 @@ def retirement_report(previous, remove, product):
     if remove or not any(row.get("component") == COMPONENT for row in previous.get("files", {}).values()):
         return {}
     return {"dev_servers_retirement": f"This full mapping removes the version-scoped development server hook. "
-            f"Reinstall it with --dev-servers on {product} Desktop {VERSIONS[product]}."}
+            f"Reinstall it with --dev-servers on {product} Desktop {DESKTOPS[product].minimum} or later."}
 
 
 def _binary_path(hooks, checksum):
@@ -213,7 +213,7 @@ def dev_servers_handoff(product, version, disabled):
 
 def plan_dev_servers(adapter, product, source_binary=None, checksum=None, *, remove=False):
     if adapter.surface != "desktop" or (not remove and not supported(product, adapter.version)):
-        raise Conflict(f"The development server hook requires {product} Desktop {VERSIONS[product]}.")
+        raise Conflict(f"The development server hook requires {product} Desktop {DESKTOPS[product].minimum} or later.")
     if regular_bytes(adapter.journal) is not None:
         raise Conflict("Recover the interrupted installation before changing the development server hook.")
     receipt_snapshot = observed(adapter.receipt_path)
