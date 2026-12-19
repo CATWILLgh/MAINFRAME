@@ -64,6 +64,8 @@ jobs:
       - name: Test hooks
         run: |
           rustfmt --version
+          # Load the parser before the hook's one-second per-edit budget applies.
+          time printf 'fn main() {}\n' | rustfmt --edition 2024 --emit stdout
           python3 -B -m unittest discover -s hooks/tests -p 'test_*.py'
 
       - name: Test credential helper
