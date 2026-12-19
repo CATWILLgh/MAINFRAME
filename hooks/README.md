@@ -1008,8 +1008,8 @@ prove a live app has trusted or activated it.
 ## Adapt `mainframe-skill-reminder`
 
 After confirmed delegation, remind the caller to verify the result against
-the original goal and check combined effects. On Codex Desktop 0.177.1 and
-0.177.4 use [the V2 spawn post event](../docs/installation/native/codex.md#desktop-01774-delegation-advice).
+the original goal and check combined effects. On Codex Desktop 0.177.1 or
+later use [the V2 spawn post event](../docs/installation/native/codex.md#desktop-01774-delegation-advice).
 Require the returned child path to match the requested task. Missing caller
 context, failure or ambiguous evidence stays silent. Deliver fixed text once
 per caller, session, working directory and turn, including nested callers.
@@ -1017,7 +1017,7 @@ Use the existing expiring hash store with a separate claim so this consumes
 no skill suggestions. Never copy the assignment or child metadata into
 advice or state. This reminder cannot enforce review.
 
-On [ZCode Desktop 4.2.0.11320](../docs/installation/native/zcode-evidence.md#desktop-42011320-hook-transport)
+On [ZCode Desktop 4.2.0.11320](../docs/installation/native/zcode-evidence.md#desktop-42011320-hook-transport) or later
 send the same text to the primary caller once per session and turn.
 Match successful `Agent` or `Task` results at background launch or
 foreground completion. Ordinary children have no hook runner. Use the
@@ -1046,7 +1046,9 @@ on format changes. This approximation must not be reused for blocking guards.
 
 Use readable native skills and explicit invocation policy; an on-disk skill is
 not proof that the budgeted native catalog displayed it. Include its canonical
-path so the recipient can read it. Respect disabled skills and user-only commands. Existing unreadable or complex
+path so the recipient can read it. Respect user-only commands. Honor explicit skill disables
+by name or absolute path in readable configuration layers. A valid name
+disables only that skill. Ambiguous selectors suppress suggestions. Existing unreadable or complex
 invocation-policy metadata stays silent; the bounded fallback accepts only a
 simple explicit opt-in mapping, rather than guessing YAML semantics.
 A uniquely identified project engineering skill must be bound by project guidance.

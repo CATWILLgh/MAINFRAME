@@ -20,12 +20,29 @@ if os.name != "posix":
     raise SystemExit(2)
 
 from installer.codex import (Codex, HOOK_NAMES, CONTENT_UPDATE_RUNTIMES,
-                             EXTENDED_DESKTOP_RUNTIMES, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
+                             extended_desktop, DETECTOR_UPDATE_RUNTIMES, SELECTION_UPDATE_RUNTIMES, TEXT_UPDATE_RUNTIMES,
                              desktop_version, native_version, mapping_supported, runtime_tools)
+from installer.desktop import DESKTOPS, ZCODE
 from installer.native_bundle import Bundle
 from installer.dev_servers import NAME as DEV_SERVERS, controlled_hooks
 from installer.core import Conflict, installation_lock, restore, transact
 from installer.runtime import OPENSPEC_TOOLS, ensure as ensure_runtime, status as runtime_status, tools_for_hook
+
+
+def show_delivery(report, args):
+    version = report.get("runtime_version")
+    policy = DESKTOPS.get(args.product) if args.surface == "desktop" else None
+    if policy and policy.includes(version):
+        report["desktop_compatibility"] = {
+            "minimum": policy.minimum, "latest_reviewed": policy.reviewed[-1],
+            "build_reviewed": version in policy.reviewed,
+        }
+        if version not in policy.reviewed:
+            report["compatibility_warning"] = (
+                "This build meets the Desktop minimum but has no individual review. "
+                "Confirm discovery, permissions and hook behavior before relying on them."
+            )
+    show(report, args.details)
 
 
 def show(report, details=False):
@@ -205,7 +222,7 @@ def main(argv=None):
         else:
             executable = args.executable or shutil.which("codex")
             version = native_version(executable) if executable else None
-    if args.native_selection and version not in EXTENDED_DESKTOP_RUNTIMES:
+    if args.native_selection and not extended_desktop(version):
         raise Conflict("--native-selection requires a fully mapped Codex Desktop selection runtime.")
     adapter = Codex(root, args.home, codex_home, version, surface=args.surface,
                     promote_selection=args.native_selection)
@@ -261,7 +278,7 @@ def main(argv=None):
                         for row in native["hooks"].values()
                     )
                 )
-        show(report, args.details)
+        show_delivery(report, args)
         return 0 if args.action == "plan" or (report["structure_matches"] and report.get("native_discovery_passed", True)) else 1
     with installation_lock(adapter.lock_path):
         if args.action == "recover":
@@ -312,7 +329,7 @@ def main(argv=None):
                 adapter.clean_directories(adapter.receipt())
             report["applied"] = True
             report["native_acceptance"] = "Record current-surface discovery and any user activation/reload handoff; do not start model probes. See docs/installation/codex-installer.md." if not remove else "Cached inline commands remain neutral without implementation."
-        show(report, args.details)
+        show_delivery(report, args)
     return 0
 
 
@@ -361,7 +378,13 @@ def scoped_delivery(args, adapter, *, hook_tools=()):
             add_runtime_status(report, adapter, tools)
         if args.action == "verify":
             report["scoped_update_matches"] = not report["changes"]
-    show(report, args.details)
+    if adapter.version:
+        report.setdefault("runtime_version", adapter.version)
+    if (args.product == "zcode" and ZCODE.includes(adapter.version)
+            and (args.skill or args.instructions_only or args.dispatch)):
+        from installer.zcode import RELOAD_OPTION
+        report["reload_option"] = RELOAD_OPTION
+    show_delivery(report, args)
     return 0 if args.action != "verify" or (
         report["scoped_update_matches"] and not report.get("missing_skill_references")
         and report.get("runtime_support", {}).get("ready", True)
@@ -370,13 +393,11 @@ def scoped_delivery(args, adapter, *, hook_tools=()):
 
 def zcode_main(args, root, parser):
     from installer.zcode import (ZCode,
-        SCOPED_DISPATCH_RUNTIME,
-        FULL_MAPPING_RUNTIMES as ZCODE_FULL_MAPPING_RUNTIMES,
+        mapping_supported as zcode_mapping_supported,
         CONTENT_UPDATE_RUNTIMES as ZCODE_CONTENT_UPDATE_RUNTIMES,
         SKILL_DELIVERY_RUNTIMES as ZCODE_SKILL_DELIVERY_RUNTIMES,
         PROJECT_HARNESS_SKILL_RUNTIME as ZCODE_PROJECT_HARNESS_SKILL_RUNTIME,
         supports_single_skill as zcode_supports_single_skill,
-        TODO_DELIVERY_RUNTIMES as ZCODE_TODO_DELIVERY_RUNTIMES,
         SKILL_REMINDER as ZCODE_SKILL_REMINDER,
         runtime_tools as zcode_runtime_tools,
         desktop_version as zcode_version)
@@ -388,6 +409,7 @@ def zcode_main(args, root, parser):
     target_home = args.home.resolve()
     target_config = (args.zcode_home or target_home / ".zcode").resolve()
     version = None
+    full_mapping = False
     if args.action in ("plan", "apply", "verify"):
         # Simulate a build only for an isolated home and config with no selected app.
         version = args.runtime_version
@@ -398,23 +420,25 @@ def zcode_main(args, root, parser):
             if version and version != observed_version:
                 raise Conflict("Supplied ZCode build conflicts with the selected Desktop application")
             version = observed_version
-        permitted = (ZCODE_TODO_DELIVERY_RUNTIMES if args.todo else
-                     ZCODE_FULL_MAPPING_RUNTIMES | ZCODE_CONTENT_UPDATE_RUNTIMES | ZCODE_SKILL_DELIVERY_RUNTIMES)
-        supported = (zcode_supports_single_skill(version, args.skill)
-                     if args.skill is not None else version in permitted)
+        full_mapping = zcode_mapping_supported(version)
+        supported = full_mapping or (
+            not args.todo and version in ZCODE_CONTENT_UPDATE_RUNTIMES | ZCODE_SKILL_DELIVERY_RUNTIMES
+        )
+        if args.skill is not None:
+            supported = zcode_supports_single_skill(version, args.skill)
         if not args.dev_servers and not args.rebind_credential_index and not supported:
             raise Conflict(f"Revalidate the maintained ZCode mapping for this operation on build {version}. "
                            "Check the version-specific scoped routes in the ZCode installation guide.")
     from installer.zcode import HOOK_NAMES as ZCODE_HOOK_NAMES
     if args.hook and args.hook not in (*ZCODE_HOOK_NAMES, DEV_SERVERS, ZCODE_SKILL_REMINDER):
         parser.error("Unknown maintained ZCode hook")
-    scoped_dispatch = args.dispatch and version == SCOPED_DISPATCH_RUNTIME
+    scoped_dispatch = args.dispatch and ZCODE.includes(version)
     adapter = ZCode(root, target_home, target_config, version, args.surface, args.adopt_existing,
                     require_credential_index=not (scoped_dispatch or args.rebind_credential_index or args.dev_servers
                                                   or args.instructions_only
                                                   or args.hook == DEV_SERVERS or args.action == "recover"))
     if args.instructions_only:
-        if version not in ZCODE_FULL_MAPPING_RUNTIMES:
+        if not full_mapping:
             raise Conflict("Instruction-only delivery requires a fully mapped ZCode Desktop runtime.")
         return scoped_delivery(args, adapter)
     if scoped_dispatch:
@@ -433,7 +457,7 @@ def zcode_main(args, root, parser):
             # Reject ineligible homes before the scoped transaction opens its lock.
             adapter.plan_skill(args.skill)
         return scoped_delivery(args, adapter)
-    package_tools = zcode_tools + OPENSPEC_TOOLS if version in ZCODE_FULL_MAPPING_RUNTIMES else zcode_tools
+    package_tools = zcode_tools + OPENSPEC_TOOLS if full_mapping else zcode_tools
     if args.action in ("plan", "verify"):
         changes, report = adapter.plan(args.instructions_reviewed, **args.dispatch)
         support = add_runtime_status(report, adapter, package_tools)
@@ -444,7 +468,7 @@ def zcode_main(args, root, parser):
             adapter.validate_skill_delivery(changes, adapter.receipt())
             report["delivery_mode"] = "existing-installation bounded content delivery; Markdown skills, existing global instruction and destructive detector only"
         if args.action == "verify": report["structure_matches"] = not report["changes"] and support["ready"]
-        show(report, args.details)
+        show_delivery(report, args)
         return 0 if args.action == "plan" or report["structure_matches"] else 1
     with installation_lock(adapter.lock_path):
         if args.action == "recover":
@@ -483,7 +507,7 @@ def zcode_main(args, root, parser):
                 adapter.clean_directories(adapter.receipt())
             report["applied"] = True
             report["native_acceptance"] = "This apply command did not run native probes; existing evidence is preserved only for unchanged artifacts."
-        show(report, args.details)
+        show_delivery(report, args)
     return 0
 
 

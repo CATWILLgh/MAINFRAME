@@ -14,6 +14,7 @@ import sys
 import tempfile
 
 from . import native_bundle, native_dispatch
+from .desktop import ZCODE
 from .dev_servers import (NAME as DEV_SERVERS, supported as supports_dev_servers, controlled_hooks,
                           dev_servers_handoff, retain_dev_servers, retained_registration,
                           retirement_report, retire_marker, retire_registration)
@@ -25,16 +26,13 @@ from .shared import (QUALITY_RULES, inventory, _instruction, plan_skill_delivery
 from .state import reconcile_state, set_component
 
 KNOWN_RUNTIME = "3.11.2.6792"
-CURRENT_DESKTOP_RUNTIME = "4.2.0.11320"
-# Explicit acceleration and rollback on 4.2 retain their original hooks-only scope.
-SCOPED_DISPATCH_RUNTIME = "4.2.0.11320"
-EXTENDED_HOOK_RUNTIMES = {"3.17.1.9553", "3.18.0.10300", "3.18.2.10443", "4.1.2.11125", CURRENT_DESKTOP_RUNTIME}
+CURRENT_DESKTOP_RUNTIME = ZCODE.reviewed[-1]
+EXTENDED_HOOK_RUNTIMES = {"3.17.1.9553", "3.18.0.10300", "3.18.2.10443", "4.1.2.11125"}
 FULL_MAPPING_RUNTIMES = {KNOWN_RUNTIME, "3.14.4.7912"} | EXTENDED_HOOK_RUNTIMES
 CONTENT_UPDATE_RUNTIMES = {"3.14.3.7762"}
 SKILL_DELIVERY_RUNTIMES = {"3.14.5.7961"}
 SINGLE_SKILL_RUNTIMES = FULL_MAPPING_RUNTIMES | {"3.17.2.9661"}
 PROJECT_HARNESS_SKILL_RUNTIME = "4.0.0.10870"
-TODO_DELIVERY_RUNTIMES = FULL_MAPPING_RUNTIMES
 TODO_HOOK = "mainframe-todo-limits"
 ROOT_START_MATCHER = "startup|clear|resume|fork"
 SHELL_HOOK_NAMES = ("mainframe-secret-access", "mainframe-rg-short-replace", "mainframe-destructive-operations", "mainframe-commit-secrets")
@@ -43,7 +41,6 @@ PRE_EVENT_TRANSPORT = "mainframe-before-shell"
 POST_EDIT_TRANSPORT = "mainframe-post-edit"
 SKILL_REMINDER = "mainframe-skill-reminder"
 DELEGATION_MATCHER = "Agent|Task"
-DELEGATION_RUNTIME = "4.2.0.11320"
 HOOK_NAMES = (*SHELL_HOOK_NAMES, "mainframe-code-quality", "mainframe-commit-checkpoint", TODO_HOOK, "mainframe-fallow-quality")
 RUNTIME_TOOLS = CODE_QUALITY_TOOLS
 HOOK_RENAMES = {
@@ -76,17 +73,30 @@ HOOK_SCOPE = "Primary runtime mapping. Ordinary Agent/Task subagents do not inhe
 DELEGATION_LIMIT = (UNSUPPORTED[SKILL_REMINDER] + " PostToolUse retains delegation advice for the primary caller only.")
 AUTOMATION_SKILL_COMMANDS = {"mainframe-tickets-find"}
 NATIVE_AGENT_SETTING_KEYS = ("color", "model", "thoughtLevel", "injectAgentsMd")
+RELOAD_OPTION = (
+    "If /reload is available, send it alone only in an idle task with no queued messages, "
+    "active goal, background jobs, subagents or workflows. It interrupts work and clears the queue. "
+    "Otherwise use a new session."
+)
 OPEN_SESSION_ACTION = "Open a new ZCode Desktop session to load the delivered registrations."
 REFRESH_SKILLS_ACTION = "In ZCode Settings, refresh Skills once, then open a new Desktop session to load the delivered registrations."
 
 
+def mapping_supported(version: str | None) -> bool:
+    return version in FULL_MAPPING_RUNTIMES or ZCODE.includes(version)
+
+
+def extended_desktop(version: str | None) -> bool:
+    return version in EXTENDED_HOOK_RUNTIMES or ZCODE.includes(version)
+
+
 def runtime_tools(version: str | None, surface: str | None) -> tuple[str, ...]:
-    extended = version in EXTENDED_HOOK_RUNTIMES
+    extended = extended_desktop(version)
     return CODE_QUALITY_TOOLS + FALLOW_TOOLS if extended and surface == "desktop" else RUNTIME_TOOLS
 
 
 def supports_single_skill(version: str | None, name: str) -> bool:
-    return version in SINGLE_SKILL_RUNTIMES or (
+    return version in SINGLE_SKILL_RUNTIMES or ZCODE.includes(version) or (
         version == PROJECT_HARNESS_SKILL_RUNTIME and name == "mainframe-project-harness"
     )
 
@@ -462,7 +472,7 @@ class ZCode:
         detectors = {self.hooks / "detectors" / (name + ".py"): (
             (self.root / "hooks" / (name + ".py")).read_bytes(), 0o600, "hooks." + name, False)
             for name in names if name != "mainframe-fallow-quality"
-            or self.version in EXTENDED_HOOK_RUNTIMES}
+            or extended_desktop(self.version)}
         detectors[self.hooks / "bridge.py"] = (
             Path(__file__).with_name("zcode_hook.py").read_bytes(), 0o600, "hook transport", False)
         detectors.update(quality_support(self.root, self.hooks))
@@ -486,7 +496,7 @@ class ZCode:
             add(self.commands / (name + ".md"), command_body(text), "commands." + name)
             if name in AUTOMATION_SKILL_COMMANDS:
                 add(self.skills / name / "SKILL.md", command_skill_body(text, name), "commands." + name)
-        hook_files = self.hook_artifacts(delegation=self.version == DELEGATION_RUNTIME)
+        hook_files = self.hook_artifacts(delegation=ZCODE.includes(self.version))
         for path, (data, mode, component, retain) in hook_files.items():
             add(path, data, component, mode, retain)
         helper = self.home / ".local/bin/mainframe-secret"
@@ -565,7 +575,8 @@ class ZCode:
         if not isinstance(cfg, dict):
             raise Conflict("ZCode config must be a JSON object.")
         hooks = cfg.setdefault("hooks", {})
-        if not isinstance(hooks, dict) or not isinstance(hooks.get("events", {}), dict):
+        if (not isinstance(hooks, dict) or not isinstance(hooks.get("events", {}), dict)
+                or not isinstance(hooks.get("enabled", True), bool)):
             raise Conflict("ZCode hooks configuration has an unsupported shape.")
         events = hooks.setdefault("events", {})
         for event, groups in events.items():
@@ -586,7 +597,7 @@ class ZCode:
             return json.dumps({key: value for key, value in callback.items() if key != "enabled"}, sort_keys=True)
         def group_key(group):
             return {**group, "hooks": [callback_key(hook) for hook in group["hooks"]]}
-        if self.version in EXTENDED_HOOK_RUNTIMES:
+        if extended_desktop(self.version):
             for event, groups in prior_groups.items():
                 for index, group in enumerate(groups):
                     matches = [candidate for candidate in events.get(event, [])
@@ -628,7 +639,7 @@ class ZCode:
                                        for group in prior_shell for hook in group.get("hooks", []))
             if shell_split_disabled:
                 desired_groups["PreToolUse"][:1] = prior_shell
-            if self.version in EXTENDED_HOOK_RUNTIMES:
+            if extended_desktop(self.version):
                 desired_groups["PostToolUse"].append({"matcher": "Write|Edit", "hooks": [hook_registration(
                     self.hooks, "mainframe-fallow-quality", self.event_state, 10000, runtime_bin(self.home))]})
             # Preserve independently disabled native callbacks until the user
@@ -651,10 +662,10 @@ class ZCode:
                         if group.get("matcher") == "Write|Edit" and hook.get("args", [])[-2:-1] == [POST_EDIT_TRANSPORT]:
                             post["enabled"] = hook["enabled"]
                 desired_groups["PostToolUse"].insert(0, {"matcher": "Write|Edit", "hooks": [post]})
-            if self.version == DELEGATION_RUNTIME:
+            if ZCODE.includes(self.version):
                 desired_groups["PostToolUse"].append({"matcher": DELEGATION_MATCHER, "hooks": [
                     hook_registration(self.hooks, SKILL_REMINDER, self.event_state, 2000)]})
-            if self.version in EXTENDED_HOOK_RUNTIMES:
+            if extended_desktop(self.version):
                 _refresh_owned_groups(events, prior_groups, desired_groups)
         for event, groups in prior_groups.items():
             current = events.get(event, [])
@@ -818,7 +829,7 @@ class ZCode:
         preserved = []
         if not remove:
             if (dispatch_build or python_hooks or previous.get("dispatch_sha256")) and (
-                    self.surface != "desktop" or self.version not in EXTENDED_HOOK_RUNTIMES):
+                    self.surface != "desktop" or not extended_desktop(self.version)):
                 raise Conflict("Local acceleration requires a fully mapped ZCode Desktop runtime.")
             if self.surface == "desktop" and self.version in CONTENT_UPDATE_RUNTIMES | SKILL_DELIVERY_RUNTIMES:
                 bridge = previous.get("files", {}).get(str(self.hooks / "bridge.py"), {})
@@ -883,7 +894,7 @@ class ZCode:
             new_receipt["fingerprint"] = fingerprint
             target = {"product": "zcode", "surface": self.surface, "version": self.version,
                       "config_home": str(self.zcode), "mainframe_root": str(self.root), "installer": "maintained ZCode adapter",
-                      "hook_scope": HOOK_SCOPE}
+                      "hook_scope": ZCODE.evidence_prefix(self.version) + HOOK_SCOPE}
         if old_state[0] or not remove:
             unchanged = bool(
                 not remove
@@ -893,14 +904,17 @@ class ZCode:
                 and not any(change.needed for change in changes)
             )
             state_source = source if not remove else inventory(self.root, "zcode")
-            limitations = CURRENT_UNSUPPORTED if self.version in EXTENDED_HOOK_RUNTIMES else UNSUPPORTED
-            if self.version == DELEGATION_RUNTIME:
+            limitations = CURRENT_UNSUPPORTED if extended_desktop(self.version) else UNSUPPORTED
+            if ZCODE.includes(self.version):
                 limitations = {**limitations, SKILL_REMINDER: DELEGATION_LIMIT}
-            unsupported = {
-                **unsupported_dsh_plugins(state_source),
-                **{("hooks", n): why for n, why in limitations.items()},
-            } if not remove else {}
-            pending = {} if self.version in EXTENDED_HOOK_RUNTIMES else {("hooks", "mainframe-subagent-selection"): "Native subagent-selection binding is pending adapter validation; currently delivered only to Codex."}
+            unreviewed = ZCODE.needs_review(self.version)
+            unsupported = unsupported_dsh_plugins(state_source) if not remove else {}
+            if not remove and not unreviewed:
+                unsupported.update({("hooks", n): why for n, why in limitations.items()})
+            pending = {} if extended_desktop(self.version) else {("hooks", "mainframe-subagent-selection"): "Native subagent-selection binding is pending adapter validation; currently delivered only to Codex."}
+            if unreviewed:
+                pending.update({("hooks", n): "Recheck this hook limitation on the installed build."
+                                for n in limitations})
             if not remove and not keep_dev_servers and supports_dev_servers("zcode", self.version):
                 pending[("hooks", DEV_SERVERS)] = "Use --dev-servers with a trusted build to install the scoped advisory."
             delivered = [(cat, n) for cat, group in state_source["components"].items() for n in group
@@ -969,20 +983,21 @@ class ZCode:
                         verified[row["verification"]] += 1
         retirement = {} if keep_dev_servers else retirement_report(previous, remove, "zcode")
         partial = ["mainframe-code-quality"]
-        if self.version in EXTENDED_HOOK_RUNTIMES:
+        if extended_desktop(self.version):
             partial.append("mainframe-fallow-quality")
-        if self.version == DELEGATION_RUNTIME:
+        if ZCODE.includes(self.version):
             partial.append(SKILL_REMINDER)
+        prefix = ZCODE.evidence_prefix(self.version)
         return changes, {**retirement, "dispatch_sha256": dispatch_sha256, "planned_delivery": planned,
                          **native_bundle.report(metrics),
                          **({"preserved_hook_files": preserved} if preserved else {}),
                          "planned_verification": verified,
                          "unsupported_full_contracts": ({
-                             **limitations,
+                             **({} if unreviewed else limitations),
                              **{name: reason for (_, name), reason in unsupported_dsh_plugins(state_source).items()},
                          } if not remove else {}),
-                         "retained_partial_bindings": {name: limitations[name] for name in partial} if not remove else {},
-                         "hook_scope": HOOK_SCOPE,
+                         "retained_partial_bindings": {name: prefix + limitations[name] for name in partial} if not remove else {},
+                         "hook_scope": prefix + HOOK_SCOPE,
                          "read_only_role_limits": None if remove else (
                              "Read-only roles exclude Edit and Write. Parent-authorized Bash and MCP tools "
                              "may remain available. Verify the actual tool boundary."
@@ -1061,9 +1076,9 @@ class ZCode:
 
     def plan_dispatch(self, *, dispatch_build=None, python_hooks=False):
         """Upgrade the owned hook stack without generating roles, skills or unrelated settings."""
-        if (self.version != SCOPED_DISPATCH_RUNTIME or self.surface != "desktop"
+        if (not ZCODE.includes(self.version) or self.surface != "desktop"
                 or bool(dispatch_build) == python_hooks or regular_bytes(self.journal) is not None):
-            raise Conflict("Scoped hook delivery requires a reviewed Desktop build and no interrupted update.")
+            raise Conflict("Scoped hook delivery requires a compatible Desktop build and no interrupted update.")
         snapshot = observed(self.receipt_path)
         receipt = self.receipt(snapshot)
         state_snapshot = observed(self.state_path)
@@ -1107,9 +1122,9 @@ class ZCode:
             raise Conflict("Recover the interrupted ZCode transaction first.")
         receipt_snapshot = observed(self.receipt_path)
         previous = self.receipt(receipt_snapshot)
-        if (self.surface != "desktop" or self.version not in TODO_DELIVERY_RUNTIMES
+        if (self.surface != "desktop" or not mapping_supported(self.version)
                 or not previous or previous.get("source") != str(self.root)):
-            raise Conflict("ZCode /todo delivery requires a reviewed build and an existing same-source Desktop installation.")
+            raise Conflict("ZCode /todo delivery requires a compatible build and an existing same-source Desktop installation.")
         source = inventory(self.root, "zcode")
         state_snapshot = observed(self.state_path)
         state = json.loads(state_snapshot[0] or b"{}")
@@ -1231,7 +1246,7 @@ class ZCode:
         return changes, {
             "delivery_mode": "existing-installation /todo only",
             "target": str(self.zcode), "runtime_version": self.version, "surface": self.surface,
-            "hook_scope": HOOK_SCOPE, "hooks_globally_enabled": hooks.get("enabled") is True,
+            "hook_scope": ZCODE.evidence_prefix(self.version) + HOOK_SCOPE, "hooks_globally_enabled": hooks.get("enabled") is True,
             "instruction_review": None, "next_actions": state.get("next_actions", []),
             "changes": [{"path": str(change.path), "component": change.component,
                          "action": "create" if change.before is None else "update"} for change in changes],

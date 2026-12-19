@@ -11,7 +11,7 @@ import time
 
 from .codex import (HOOK_NAMES, PRE_SHELL_TRANSPORT, SHELL_HOOK_NAMES,
                     POST_EDIT_TRANSPORT, POST_EDIT_HOOKS, hook_binding_name, inventory,
-                    EXTENDED_DESKTOP_RUNTIMES, PRE_EVENT_TRANSPORT)
+                    extended_desktop, PRE_EVENT_TRANSPORT)
 from .core import Conflict
 
 
@@ -140,7 +140,7 @@ def summarize(adapter, source, skill_result, hook_result, cwd):
             bindings = (*bindings, PRE_EVENT_TRANSPORT)
         if name in POST_EDIT_HOOKS and (
             name != "mainframe-fallow-quality"
-            or (adapter.surface == "desktop" and adapter.version in EXTENDED_DESKTOP_RUNTIMES)
+            or (adapter.surface == "desktop" and extended_desktop(adapter.version))
         ):
             bindings = (*bindings, POST_EDIT_TRANSPORT)
         expected = [row for binding in bindings for row in expected_by_binding[binding]]

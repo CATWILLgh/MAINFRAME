@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const nodePath = require('node:path').posix;
 const vm = require('node:vm');
 
-module.exports = async function verifyZCode42Lifecycle({ source, region, fn, includes }) {
+module.exports = async function verifyZCode42Lifecycle({ bindings, source, region, fn, includes }) {
   const context = vm.createContext({ nodePath }, { codeGeneration: { strings: false, wasm: false } });
   const run = code => vm.runInContext(code, context, { timeout: 1000 });
-  run(`
+  run(bindings?.lifecycle ?? `
     const r=value=>value, Fr=(_,message)=>new Error(message), Wn={};
     const ${region('kc={SessionStart:', ',GD=')}, C2t={additionalContexts:[]}, wIc=4000;
     const ${region('EFn="Agent",kTe="Task",', ';r(FP,')};
@@ -27,17 +27,19 @@ module.exports = async function verifyZCode42Lifecycle({ source, region, fn, inc
     const _9r={safeParse:data=>({success:true,data})};
     const bTe=class {constructor(input){this.hooks=input.hooks;}};
   `);
-  // The actual runner unwraps process diagnostics, maps output, and merges effects.
-  includes(region('bTe=class{', 'async runBackgroundHook('), [
-    'A6o(n,h.matcher)', '{output:F,diagnostics:M}=pWa(O)', 'B=VIt(t.hookEventName,F);HIt(i,B)',
-  ]);
-  includes(region('Gqs=d.discriminatedUnion(', ',Jqs='), [
-    'hookEventName:d.literal(kc.PreToolUse),permissionDecision:d.enum(["allow","ask","deny"]).optional(),permissionDecisionReason:d.string().optional()',
-    'additionalContext:d.string().optional()',
-  ]);
-  includes(source, ['if(ie.permissionBehavior==="deny"||ie.preventContinuation)',
-    'st=z==="guarded"?e.getWorkingDirectory():void 0',
-    'workingDirectory:st??e.getWorkingDirectory(),workspaceRoot:e.getWorkspaceRoot()']);
+  if (!bindings) {
+    // The actual runner unwraps process diagnostics, maps output, and merges effects.
+    includes(region('bTe=class{', 'async runBackgroundHook('), [
+      'A6o(n,h.matcher)', '{output:F,diagnostics:M}=pWa(O)', 'B=VIt(t.hookEventName,F);HIt(i,B)',
+    ]);
+    includes(region('Gqs=d.discriminatedUnion(', ',Jqs='), [
+      'hookEventName:d.literal(kc.PreToolUse),permissionDecision:d.enum(["allow","ask","deny"]).optional(),permissionDecisionReason:d.string().optional()',
+      'additionalContext:d.string().optional()',
+    ]);
+    includes(source, ['if(ie.permissionBehavior==="deny"||ie.preventContinuation)',
+      'st=z==="guarded"?e.getWorkingDirectory():void 0',
+      'workingDirectory:st??e.getWorkingDirectory(),workspaceRoot:e.getWorkspaceRoot()']);
+  }
   const lifecycle = JSON.parse(await run(`(async()=>{
     const root="/fixture/project", sub=root+"/sub", requests=[];
     const process={type:"process",command:"/fixture/mainframe"};
@@ -106,7 +108,7 @@ module.exports = async function verifyZCode42Lifecycle({ source, region, fn, inc
   assert.equal(events.at(-1).stop_hook_active, true);
 
   // A handler may return a normally serialized error instead of throwing.
-  run(`
+  run(bindings?.failure ?? `
     const ${region('LGa=new Set([', ',FGa=')};
     ${fn('Gm', 'function cCt(')}
     ${fn('BGa', 'function UGa(')}
@@ -123,6 +125,6 @@ module.exports = async function verifyZCode42Lifecycle({ source, region, fn, inc
   ]) {
     assert.equal(run(`pEt(${JSON.stringify(tool)},${JSON.stringify(result)})`), failed);
   }
-  includes(source, ['let rn=pEt(I.name,ye),Jt=rn?kc.PostToolUseFailure:kc.PostToolUse',
+  if (!bindings) includes(source, ['let rn=pEt(I.name,ye),Jt=rn?kc.PostToolUseFailure:kc.PostToolUse',
     'cr=rn?await L4n(e,I,q,Fr(Wn.ToolExecutionFailed,Lu(Jn.modelContent??Jn.content)),A,i?.signal):await Ezo(']);
 };

@@ -4,13 +4,13 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const vm = require('node:vm');
 
-module.exports = async function verifyZCode42Hooks({ source, region, fn, includes }) {
+module.exports = async function verifyZCode42Hooks({ bindings, source, region, fn, includes }) {
   const context = vm.createContext({ nodePath: path.posix, path },
     { codeGeneration: { strings: false, wasm: false } });
   const run = code => vm.runInContext(code, context, { timeout: 1000 });
   const value = code => JSON.parse(run(`JSON.stringify(${code})`));
   const asyncValue = async code => JSON.parse(await run(`(async()=>JSON.stringify(await (${code})))()`));
-  run(`
+  run(bindings?.hooks ?? `
     const r=value=>value, Fr=(_,message)=>new Error(message), Wn={};
     const ${region('kc={SessionStart:', ',GD=')}, bIc=3, C2t={additionalContexts:[]};
     const ${region('EFn="Agent",kTe="Task",', ';r(FP,')};
@@ -39,7 +39,8 @@ module.exports = async function verifyZCode42Hooks({ source, region, fn, include
   await verifyLifecycle({ run, value, asyncValue });
   await verifyProcess({ asyncValue });
   await verifyDelegation({ asyncValue });
-  verifyShell({ run, value, fn, region, includes });
+  verifyShell({ bindings, run, value, fn, region, includes });
+  if (bindings) return bindings.verifyHooks();
   verifyLinkage({ source, region, fn, includes });
 };
 
@@ -198,8 +199,8 @@ function verifyLinkage({ source, region, fn, includes }) {
     'executionPort:t.executionPort', 'getWorkingDirectory:r(()=>e.workingDirectory']);
 }
 
-function verifyShell({ run, value, fn, region, includes }) {
-  run(`
+function verifyShell({ bindings, run, value, fn, region, includes }) {
+  run(bindings?.shell ?? `
     const VWo={platform:"linux"}, mTe={normalize:nodePath.normalize,default:path};
     const WWo={realpathSync:{native:()=>{throw new Error("Synthetic path");}}};
     ${fn('$It','function ')}
@@ -212,6 +213,7 @@ function verifyShell({ run, value, fn, region, includes }) {
     '/fixture/project');
   assert.deepEqual(value('HWo({...cwdResult,runtimeScope:"subagent"})'), {});
   assert.deepEqual(value('HWo({...cwdResult,exitCode:1})'), {});
+  if (bindings) return;
   includes(fn('Poc','function '), [
     'cwd:WTe(void 0,{operation:"execute",workingDirectory:t.workingDirectory,workspaceRoot:t.workspaceRoot})',
     'captureCwdAfterSuccess:e.run_in_background?void 0:!0',

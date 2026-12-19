@@ -3,20 +3,22 @@
 For changes limited to the installed global rules, use the
 [instruction-only route](components/instructions.md#update-only-an-existing-managed-instruction).
 
-On [4.2.0.11320](native/zcode-evidence.md#desktop-42011320-hook-transport),
-run the full installation below without acceleration flags. Existing acceleration
+The current [Desktop range](README.md#desktop-version-policy) starts at build
+**4.2.0.11320**. The latest [bundle review](native/zcode-evidence.md#desktop-42111467)
+covers **4.2.1.11467**. For builds in range, run the full installation below
+without acceleration flags. Existing acceleration
 is preserved. For [local acceleration or rollback](native-hook-releases.md#local-desktop-acceleration)
 use a separate scoped plan, apply and verify.
 
-Full updates on **4.1.2.11125** and **4.2.0.11320** preserve an installed dev-server advisory,
+Full updates on **4.1.2.11125** and the current Desktop range preserve an installed dev-server advisory,
 including its native callback toggle and disable marker. To add it to an
 existing installation, follow the [native hook delivery procedure](native-hook-releases.md#dev-server-advisory).
 
 Use this maintained route when the installation request is running in ZCode
 Desktop from this MAINFRAME checkout. The original inspected mapping targets macOS
 ZCode build **3.11.2.6792**. Full Desktop delivery is also supported on
-**3.14.4.7912**, **3.17.1.9553**, **3.18.0.10300**, **3.18.2.10443** and
-**4.1.2.11125** and **4.2.0.11320**. The [4.1.2 evidence](native/zcode-evidence.md#desktop-41211125-public-contract)
+**3.14.4.7912**, **3.17.1.9553**, **3.18.0.10300**, **3.18.2.10443**,
+**4.1.2.11125** and the current Desktop range. The [4.1.2 evidence](native/zcode-evidence.md#desktop-41211125-public-contract)
 covers the shipped hook, discovery and subagent contracts. The reviewed 3.17.1,
 3.18, 4.1.2 and 4.2 mappings include immediate Fallow advice from exact native
 Write/Edit responses. New conversation acceptance remains separate. The older **3.14.3.7762** route permits bounded
@@ -33,12 +35,19 @@ The agent does not develop the adapter during installation. Native mappings and
 known gaps belong to [zcode.md](native/zcode.md); mechanical behavior belongs to
 [installer/zcode.py](../../installer/zcode.py),
 [installer/zcode_hook.py](../../installer/zcode_hook.py), and shared installer
-modules. Unknown builds need a separately scoped compatibility check.
+modules. In-range builds without a review produce a warning. Keep native
+discovery, permission and hook checks pending until observed.
+
+After a scoped skill, instruction or hook dispatch update, the report offers
+[optional task reload](native/zcode.md#applying-changes) where available.
+Send `/reload` alone in an idle connected task only. It can interrupt work,
+pause goals and discard queued messages. The installer never runs it.
+Use a fresh task for full updates or changes to slash commands.
 
 ## Deliver one skill
 
 Skill-only delivery requires an existing same-source installation with a
-matching receipt and adaptation state. The inspected full-mapping builds and
+matching receipt and adaptation state. The full-mapping builds and
 Desktop **3.17.2.9661** admit individual approved skills. See the
 [3.17.2 reader evidence](native/zcode-evidence.md#desktop-31729661-private-skill-reader).
 
@@ -76,7 +85,7 @@ Refresh Skills in Desktop settings and open a new conversation for discovery.
 
 ## Deliver only /todo
 
-The inspected full-mapping builds also admit a narrow route for `/todo` in an
+The full-mapping builds also admit a narrow route for `/todo` in an
 existing, same-source receipted Desktop installation with matching adaptation
 state. On **3.17.1.9553**, the bundled command expander appends text supplied after
 `/todo` as user arguments; the workflow records or updates the active worktree's
@@ -273,7 +282,7 @@ No lifecycle command runs a native acceptance campaign.
 
 ## Skill reminders
 
-Desktop **4.2.0.11320** retains [delegation advice](../../hooks/README.md#adapt-mainframe-skill-reminder)
+The current Desktop range retains [delegation advice](../../hooks/README.md#adapt-mainframe-skill-reminder)
 for the primary caller through `PostToolUse` on Agent or Task. The existing
 `mainframe-skill-reminder` disable marker and native callback toggle apply.
 The full contract remains unsupported because callbacks lack the effective
@@ -283,7 +292,7 @@ through the native catalog.
 
 Bounded delivery on `3.14.3.7762` and `3.14.5.7961` cannot retire registrations
 and support files. If those artifacts are still installed, full reconciliation
-requires a reviewed full-mapping build. The existing
+requires a build that supports full delivery. The existing
 `install.py zcode disable --hook mainframe-skill-reminder` control can silence
 the older reminder on its own while keeping the Bash guards active.
 

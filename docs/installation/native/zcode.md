@@ -1,15 +1,18 @@
 # ZCode Desktop adaptation
 
-The current full Desktop delivery mapping is **4.2.0.11320**. Its
-[shipped runtime checks](zcode-evidence.md#desktop-42011320-hook-transport)
-cover hook dispatch, resource discovery and subagent settings. To exercise
+The latest reviewed full Desktop delivery mapping is **4.2.1.11467**. Its
+[shipped runtime checks](zcode-evidence.md#desktop-42111467)
+cover hook dispatch, resource discovery, task restart and subagent settings.
+The [installer](../zcode-installer.md) applies a minimum version policy.
+The source probes require a reviewed build and identical runtime bytes. To exercise
 current MAINFRAME output through the pinned loaders, pipe
 `python3 -B tests/probes/zcode_payload.py` into
-`node tests/probes/zcode_current_contract.cjs /path/to/zcode.cjs 4.2.0.11320 --payload`.
+`node tests/probes/zcode_current_contract.cjs /path/to/zcode.cjs 4.2.1.11467 --payload`.
 This uses in-memory files and checks global rules, 27 skills, one automation
 projection, ten command expansions and seven roles. It cannot prove live loading.
 
-Earlier full mappings include [4.1.2.11125](zcode-evidence.md#desktop-41211125-public-contract),
+Earlier full mappings include [4.2.0.11320](zcode-evidence.md#desktop-42011320-hook-transport),
+[4.1.2.11125](zcode-evidence.md#desktop-41211125-public-contract),
 [3.18.2.10443](zcode-evidence.md#desktop-318210443-hook-contract),
 3.18.0.10300 and [3.17.1.9553](zcode-evidence.md#desktop-31719553-full-delivery).
 Installed build **3.17.2.9661** has
@@ -68,10 +71,6 @@ Keep the native command for interactive use. Do not mirror other mutating or
 session-ownership commands into automatically selectable skills without a
 separate demonstrated noninteractive need.
 
-After creating or changing any ZCode skill file, keep one **Settings -> Skills
--> Refresh** handoff followed by a new Desktop session. A converged filesystem
-does not prove that the running app refreshed its skill catalog.
-
 Invoke a native command by itself, for example `/mainframe-project-skill`. ZCode treats
 everything after the built-in `/goal` as goal text, so `/goal /mainframe-project-skill`
 sets or replaces a goal instead of invoking `mainframe-project-skill`; slash commands do
@@ -91,6 +90,22 @@ not guess JSON, disable all skills, delete Codex files, or edit their shared
 bodies. Keep a command pending until its native invocation exists without an
 automatically selectable duplicate.
 
+## Applying changes
+
+After skill changes, refresh **Settings → Skills** once. Start a new Desktop
+task after a full update or a command change. Check the delivered names in the
+native catalog and command menu. Matching files alone cannot confirm discovery.
+
+On a connected task that offers [`/reload`](https://zcode.z.ai/en/docs/commands#reload-the-current-task),
+the user can reload rules, project memory, skills, hooks, subagents, MCP and
+plugins while keeping the conversation, model, permissions and mode. Use it
+only in an idle task with no queued or background work and no active goal.
+It interrupts replies, background commands, subagents and workflows, pauses
+goals and clears queued messages. Send `/reload` alone without references or
+attachments. Wait for the reload result and check the affected resource in
+that task. A successful restart alone does not establish that a hook fired.
+The documented list omits custom slash commands.
+
 ## Roles
 
 Use native `name` and `description`. The documented model field supports a
@@ -102,8 +117,8 @@ the exact skill-invocation tool remains available. Roles direct the agent to cal
 `Skill` for their required method. In 4.2 a role's `skills` list filters both
 discovery and loading, so omit it to keep supporting and project skills visible.
 Implementation roles check edits directly because child hooks may be absent.
-Native agent definitions need
-a new session; do not repeatedly poll for hot reload.
+Use a new task or [reload an idle task](#applying-changes) for changed
+agent definitions.
 
 Read-only roles disable direct Edit and Write. Parent-authorized Bash and
 MCP tools may remain available. The read-only instruction still applies,
@@ -124,7 +139,8 @@ Use the existing canonical detectors; a ZCode binding must normalize native
 input/output without changing detector semantics. Configuration-file hooks need
 `hooks.enabled: true`. Prefer a bounded synchronous `process` registration with
 separate `command` and `args`; native `timeoutMs` is milliseconds. Sessions capture
-hook configuration, so a change requires a new session. A disabled registration
+hook configuration, so [apply changes](#applying-changes) before testing.
+A disabled registration
 must not invoke a missing executable.
 [Hook documentation](https://zcode.z.ai/en/docs/hooks)
 
@@ -155,7 +171,7 @@ separate registrations because they consume different events and state.
 | `mainframe-subagent-selection` | Current Agent input has no per-call model or effort. Report unsupported without a strict runtime denial. Preserve native role model/thoughtLevel presets as configuration, without claiming preventive selection enforcement. |
 | `mainframe-todo-limits` | PreToolUse Write/Edit projects addressed content or replacements through the detector. An empty old string can create or fill a blank note. Fuzzy edits and shell writes are outside the preventive binding. |
 | `mainframe-commit-checkpoint` | PostToolUse Write/Edit provides bounded non-blocking advice. |
-| `mainframe-skill-reminder` | 4.2.0.11320 retains delegation advice for the primary caller after Agent or Task. Bash and Read callbacks lack effective skill policy and stay silent. |
+| `mainframe-skill-reminder` | Reviewed 4.2 builds retain delegation advice for the primary caller after Agent or Task. Bash and Read callbacks lack effective skill policy and stay silent. |
 
 Operation and read reminders both require an eligible skill. Native discovery
 resolves overrides and host-provided skill services inside the session. A hook's

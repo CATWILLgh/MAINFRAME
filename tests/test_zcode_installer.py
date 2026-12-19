@@ -115,6 +115,9 @@ class ZCodeInstallationTests(unittest.TestCase):
         target.write_text("# Existing local catalog\n")
         result = invoke("plan")
         self.assertEqual(result.returncode, 0, result.stderr)
+        options[3] = "4.10.0.1"
+        self.assertIn("compatibility_warning", json.loads(invoke("plan").stdout))
+        options[3] = moved.version
         paths = {Path(c["path"]) for c in json.loads(result.stdout)["changes"]}
         self.assertTrue({skill, moved.receipt_path} <= paths <= {skill, moved.receipt_path, moved.state_path})
         self.assertEqual(moved.receipt_path.read_bytes(), before)

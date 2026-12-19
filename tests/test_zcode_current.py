@@ -17,13 +17,14 @@ import unittest
 from unittest.mock import patch
 
 from installer import zcode_hook
+from installer.desktop import ZCODE
 from installer.core import Conflict, digest, encode_json, transact
 from installer.runtime import CODE_QUALITY_TOOLS, FALLOW_TOOLS
-from installer.zcode import ZCode, FULL_MAPPING_RUNTIMES, hook_registration
+from installer.zcode import ZCode, FULL_MAPPING_RUNTIMES, hook_registration, mapping_supported
 from installer.runtime import runtime_bin
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT = "4.2.0.11320"
+CURRENT = "4.2.1.11467"
 ZCODE_400 = "4.0.0.10870"
 ZCODE_412 = "4.1.2.11125"
 PROJECT_HARNESS = "mainframe-project-harness"
@@ -48,7 +49,8 @@ class CurrentZCodeInstallationTests(unittest.TestCase):
         self.adapter = ZCode(self.root, self.home, version=CURRENT)
 
     def test_current_full_delivery_maps_every_component_and_converges(self):
-        self.assertIn(CURRENT, FULL_MAPPING_RUNTIMES)
+        self.assertTrue(mapping_supported(CURRENT))
+        self.assertTrue(mapping_supported("4.2.0.11320"))
         self.assertIn(ZCODE_412, FULL_MAPPING_RUNTIMES)
         self.assertIn("3.18.2.10443", FULL_MAPPING_RUNTIMES)
         self.assertIn("3.18.0.10300", FULL_MAPPING_RUNTIMES)
@@ -900,9 +902,11 @@ class CurrentZCodeBundleTests(unittest.TestCase):
             bundle.write_text("throw new Error('fixture must never run');")
             for build, message in (("4.0.0.10871", "Unreviewed ZCode build"),
                                    ("4.1.2.11126", "Unreviewed ZCode build"),
+                                   ("4.10.0.1", "Unreviewed ZCode build"),
                                    (ZCODE_400, "Different bundle for ZCode"),
                                    (ZCODE_412, "Different bundle for ZCode"),
                                    ("4.2.0.11320", "Different bundle for ZCode"),
+                                   (CURRENT, "Different bundle for ZCode"),
                                    ("3.18.2.10443", "Different bundle for ZCode")):
                 with self.subTest(build=build):
                     result = subprocess.run(["node", str(probe), str(bundle), build],
@@ -918,12 +922,14 @@ class CurrentZCodeBundleTests(unittest.TestCase):
             self.skipTest("Current macOS ZCode bundle and Node are needed for this source-only probe")
         with (contents / "Info.plist").open("rb") as plist:
             build = plistlib.load(plist)["CFBundleVersion"]
+        if ZCODE.needs_review(build):
+            self.skipTest(f"ZCode {build} meets the delivery minimum but has no pinned source probe")
         probe = Path(__file__).with_name("probes") / "zcode_current_contract.cjs"
         result = subprocess.run([node, str(probe), str(bundle), build],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         contract = ("hook transport, lifecycle, discovery, roles and child boundary"
-                    if build == "4.2.0.11320" else "hook, exact edit response, Stop cap, selection and child-boundary")
+                    if build in {"4.2.0.11320", CURRENT} else "hook, exact edit response, Stop cap, selection and child-boundary")
         self.assertIn(f"ZCode {build} source-only {contract} probes passed.", result.stdout.splitlines())
 
     @unittest.skipUnless(shutil.which("node"), "Node is needed to run the source probe")

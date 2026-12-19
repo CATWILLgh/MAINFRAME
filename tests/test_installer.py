@@ -1185,6 +1185,89 @@ class InstallationTests(unittest.TestCase):
         self.assertFalse(Path(str(executable) + ".called").exists())
         self.assertEqual(json.loads(self.adapter.state_path.read_bytes())["target"]["surface"], "desktop")
 
+    def test_desktop_minimum_keeps_current_capabilities_on_later_builds(self):
+        from installer import zcode, dev_servers
+        for version in ("0.177.1", "0.177.2", "0.177.10", "0.179.0-alpha.5.1", "0.200.0", "1.0.0"):
+            with self.subTest(codex=version):
+                self.assertTrue(codex.mapping_supported(version, "desktop"))
+                self.assertFalse(codex.mapping_supported(version, "cli"))
+                self.assertTrue(dev_servers.supported("codex", version))
+                self.assertIn("fallow", codex.runtime_tools(version, "desktop"))
+        for version in ("0.177.0", "0.177.1-alpha.1", "0.99.99", "0.178", "0.178.0-", "0.178.0..1", "0.178.0\n"):
+            self.assertFalse(codex.mapping_supported(version, "desktop"), version)
+        for version in ("4.2.0.11320", "4.2.0.11321", "4.2.1.11467", "4.10.0.1", "5.0.0.1"):
+            with self.subTest(zcode=version):
+                self.assertTrue(zcode.supports_single_skill(version, "mainframe-sentry"))
+                self.assertTrue(dev_servers.supported("zcode", version))
+                self.assertIn("fallow", zcode.runtime_tools(version, "desktop"))
+        for version in ("4.2.0.11319", "4.2.0.9999", "4.2.1", "4.2.1.1x", "4.2.1.1.1", "4.2.1.-1"):
+            self.assertFalse(zcode.supports_single_skill(version, "mainframe-sentry"), version)
+
+    def test_unreviewed_desktop_update_preserves_bindings_and_invalidates_old_proof(self):
+        spec = importlib.util.spec_from_file_location("desktop_update", self.source / "install.py")
+        entrypoint = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(entrypoint)
+        for product, kind, current, newer in (
+            ("codex", Codex, "0.179.0-alpha.5.1", "0.200.0-alpha.10.2"),
+            ("zcode", ZCode, "4.2.1.11467", "4.10.1.1"),
+        ):
+            adapter = kind(self.source, self.home / product, version=current, surface="desktop")
+            self.addCleanup(adapter.clean_event_state)
+            options = ["--surface", "desktop", "--home", str(adapter.home), "--runtime-version"]
+
+            def invoke(action, version, *scope):
+                with patch("sys.stdout", new_callable=io.StringIO) as output:
+                    self.assertEqual(entrypoint.main([product, action, *options, version, *scope]), 0)
+                    return json.loads(output.getvalue())
+
+            with (self.subTest(product=product), patch.object(Path, "cwd", return_value=self.source),
+                  patch.object(entrypoint, "runtime_status", return_value={"ready": True}),
+                  patch.object(entrypoint, "ensure_runtime", return_value={"ready": True}) as prepare):
+                self.assertTrue(invoke("apply", current)["desktop_compatibility"]["build_reviewed"])
+                state = json.loads(adapter.state_path.read_bytes())
+                state["components"]["skills"]["mainframe-testing"]["verification"] = "passed"
+                adapter.state_path.write_text(json.dumps(state))
+                config = adapter.codex / "hooks.json" if product == "codex" else adapter.config
+                before = config.read_bytes()
+                disabled = adapter.hooks / ".disabled-mainframe-secret-access"
+                disabled.touch()
+                for action in ("plan", "apply", "verify"):
+                    report = invoke(action, newer)
+                    self.assertIn("compatibility_warning", report)
+                    self.assertFalse(report["desktop_compatibility"]["build_reviewed"])
+                    self.assertNotIn("mainframe-code-quality", report["unsupported_full_contracts"])
+                    self.assertIn(current, report["retained_partial_bindings"]["mainframe-fallow-quality"])
+                self.assertTrue(report["structure_matches"])
+                self.assertEqual(set(prepare.call_args.args[1]), {*codex.CODE_QUALITY_TOOLS, "fallow", "openspec"})
+                self.assertEqual(config.read_bytes(), before)
+                self.assertTrue(disabled.exists())
+                latest = json.loads(adapter.state_path.read_bytes())
+                self.assertEqual(latest["target"]["version"], newer)
+                self.assertEqual(latest["components"]["skills"]["mainframe-testing"]["verification"], "pending")
+                self.assertEqual(latest["components"]["hooks"]["mainframe-code-quality"]["delivery"], "pending")
+                for scope in (("--instructions-only",), ("--skill", "mainframe-testing"), ("--todo",)):
+                    scoped = invoke("plan", newer, *scope)
+                    self.assertIn("compatibility_warning", scoped)
+                    self.assertEqual("reload_option" in scoped, product == "zcode" and scope != ("--todo",))
+                self.assertEqual(config.read_bytes(), before)
+
+    def test_newer_desktop_does_not_overwrite_unrecognized_hook_settings(self):
+        for kind, version, hooks in (
+            (Codex, "0.200.0", {"PreToolUse": {"new_layout": []}}),
+            (ZCode, "4.10.0.1", {"enabled": "custom", "events": {}}),
+        ):
+            with self.subTest(version=version):
+                adapter = kind(self.source, self.home / version, version=version, surface="desktop")
+                self.addCleanup(adapter.clean_event_state)
+                config = adapter.codex / "hooks.json" if kind is Codex else adapter.config
+                config.parent.mkdir(parents=True, exist_ok=True)
+                original = json.dumps({"hooks": hooks}).encode()
+                config.write_bytes(original)
+                with self.assertRaisesRegex(Conflict, "hooks"):
+                    adapter.plan()
+                self.assertEqual(config.read_bytes(), original)
+                self.assertFalse(adapter.receipt_path.exists())
+
     def test_surface_errors_and_unknown_desktop_runtime_fail_before_writes(self):
         base = [sys.executable, "-B", str(self.source / "install.py"), "codex"]
         cases = [

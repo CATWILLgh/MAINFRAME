@@ -81,11 +81,11 @@ using the same options. For rollback, replace both build options with
 `--python-hooks` throughout. This returns the selected callbacks to Python.
 The [dev-server advisory](#dev-server-advisory) remains independently configured.
 
-- On extended full Desktop mappings except ZCode 4.2.0.11320, these options run a full update.
+- On extended full Desktop mappings except ZCode 4.2.0.11320 and later, these options run a full update.
   Later full updates retain the local digest. Codex uses the same binary for
   selection. Switch back to Python before selecting a pinned release with
   `--native-selection`.
-- On [ZCode 4.2.0.11320](native/zcode-evidence.md#desktop-42011320-hook-transport)
+- On [ZCode 4.2.0.11320](native/zcode-evidence.md#desktop-42011320-hook-transport) and later
   the options select a scoped update of an existing same-source Desktop
   installation. It requires owned hook files and the existing composite Bash
   and TODO registrations. It updates the bridge, detectors, selected executables,
@@ -224,8 +224,8 @@ disable settings, and verify an allowed and a denied selection there.
 
 ## Dev-server advisory
 
-Codex Desktop engines `0.177.4`, `0.177.1` and `0.173.0-alpha.4.1` and ZCode Desktop builds
-`4.2.0.11320` and `4.1.2.11125` support a scoped update to an existing installation from this
+The [current Desktop ranges](README.md#desktop-version-policy), Codex Desktop
+`0.173.0-alpha.4.1` and ZCode Desktop `4.1.2.11125` support a scoped update to an existing installation from this
 checkout. A single synchronous `SessionStart` registration matches `compact`
 and `resume`. Ordinary prompts, shell commands and new chats incur no callback.
 The [canonical hook](../../hooks/mainframe-dev-servers.rs) observes current

@@ -1,6 +1,6 @@
 # Codex orientation
 
-Last reviewed 2026-12-14 for Desktop engine `0.177.4`.
+Last reviewed 2026-12-19 for Desktop engine `0.179.0-alpha.5.1`.
 
 Use the [maintained Codex installer](../codex-installer.md) for its inspected
 runtime mapping. This page owns native evidence and revalidation decisions;
@@ -8,6 +8,43 @@ the installer owns repeatable packaging and lifecycle operations. Recheck the
 version, effective home/configuration layers, and requested Desktop/CLI surface.
 Revisit the relevant official contract when a mapping or observed behavior
 changes instead of repeating full adaptation research for an unchanged runtime.
+
+## Desktop 0.179.0-alpha.5.1 catalog and hooks
+
+ChatGPT Desktop `26.1215.41732` build `45005` on macOS ARM64 bundled
+[`0.179.0-alpha.5.1`](https://github.com/openai/codex/releases/tag/rust-v0.179.0-alpha.5.1).
+The package metadata and executable agreed. The engine SHA-256 was
+`226621cc5defa64283db7e38f9dca4ce3a83fc0502101b30a6f17a95eef19991`.
+The [disposable catalog probe](../../../tests/probes/codex_desktop_contract.py)
+found all 27 skills, ten command-shaped skills and ten hook identities.
+Local acceleration with the optional dev-server advisory yielded eleven
+hook identities. Both runs reported zero diagnostics and untrusted hooks.
+Neither exercised a model turn, live trust, callbacks or role enforcement.
+
+- A second `skills/list` after disabling `mainframe-testing` by name
+  reported that skill disabled and the other 36 user entries enabled at
+  their expected private paths. [Name and path selectors](https://github.com/openai/codex/blob/rust-v0.179.0-alpha.5.1/codex-rs/config/src/skills_config.rs#L103-L138)
+  already existed at the [0.177.1 minimum](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/config/src/skills_config.rs#L99-L134).
+  Keep reminders for unrelated skills. The native reader applies ordered
+  overrides, whereas the reminder conservatively honors explicit disables
+  in readable local layers. The [new catalog layout](https://github.com/openai/codex/blob/rust-v0.179.0-alpha.5.1/codex-rs/ext/skills/src/preparation.rs#L30-L35)
+  depends on configuration and model capabilities. Preserve that selection.
+- Compared with 0.177.4, the [generated command schemas](https://github.com/openai/codex/tree/rust-v0.179.0-alpha.5.1/codex-rs/hooks/schema/generated)
+  add only optional `workspace_roots` for PreToolUse, PostToolUse, Stop
+  and SubagentStop. The [readable roots](https://github.com/openai/codex/blob/rust-v0.179.0-alpha.5.1/codex-rs/core/src/hook_environment_executor.rs#L84-L109)
+  may be empty or multiple. They cannot establish the [actual shell directory](https://github.com/openai/codex/blob/rust-v0.179.0-alpha.5.1/codex-rs/core/src/hook_runtime.rs#L306-L328).
+  Leave `includeWorkspaceRoots` unset to preserve [hook trust hashes](https://github.com/openai/codex/blob/rust-v0.179.0-alpha.5.1/codex-rs/hooks/src/engine/discovery.rs#L1577-L1620).
+  Stop still lacks a non-blocking model advice channel.
+- [Spawn results](https://github.com/openai/codex/blob/rust-v0.179.0-alpha.5.1/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs#L189-L200)
+  retain the canonical child path through the [shared JSON serializer](https://github.com/openai/codex/blob/rust-v0.179.0-alpha.5.1/codex-rs/core/src/tools/handlers/multi_agents_common.rs#L71-L90).
+  [Role overrides](https://github.com/openai/codex/blob/rust-v0.179.0-alpha.5.1/codex-rs/core/src/agent/role.rs#L77-L117)
+  still leave the sandbox to the parent.
+
+The [stable 0.179.0 tag](https://github.com/openai/codex/releases/tag/rust-v0.179.0)
+has the same generated hook schemas and revises [pathless skill routing](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/ext/skills/src/prompt_catalog/mod.rs#L278-L294).
+The [0.180.0-alpha.8 preview](https://github.com/openai/codex/blob/rust-v0.180.0-alpha.8/codex-rs/hooks/src/engine/dispatcher.rs#L260-L292)
+adds native timing diagnostics for slow or failed hooks. These are source
+comparisons only. Desktop discovery above applies to the bundled engine.
 
 ## Desktop 0.177.4 delegation advice
 
